@@ -141,6 +141,12 @@ export interface ProspectingSettings {
   pagespeed_enabled: boolean;
   /** Durée de conservation du journal réseau, en jours. */
   http_log_days: number;
+  /** Lance automatiquement la tournée quotidienne à l'ouverture de Signal Desk. */
+  auto_daily_run: boolean;
+  /** Présentation dans les messages (après votre nom). */
+  sender_title: string;
+  /** Votre offre en une phrase, reprise dans les messages. */
+  pitch: string;
 }
 
 /** Tranches d'effectif INSEE (codes de la base SIRENE). */
@@ -291,6 +297,9 @@ export const DEFAULT_SETTINGS: AllSettings = {
     max_pages_per_site: 6,
     pagespeed_enabled: true,
     http_log_days: 90,
+    auto_daily_run: true,
+    sender_title: 'développeur web indépendant et consultant SEO',
+    pitch: "j'aide les TPE et PME à avoir un site rapide, bien référencé sur Google et qui leur amène des demandes de clients",
   },
 };
 

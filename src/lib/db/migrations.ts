@@ -773,6 +773,52 @@ CREATE TABLE agent_http_log (
 CREATE INDEX idx_agent_http_log_at ON agent_http_log(at);
 `,
   },
+  {
+    version: 6,
+    name: 'agent de prospection opérationnel',
+    sql: `
+ALTER TABLE prospect_candidates ADD COLUMN enseigne TEXT;
+ALTER TABLE prospect_candidates ADD COLUMN latitude REAL;
+ALTER TABLE prospect_candidates ADD COLUMN longitude REAL;
+ALTER TABLE prospect_candidates ADD COLUMN extra TEXT NOT NULL DEFAULT '{}';
+ALTER TABLE prospect_candidates ADD COLUMN outcome TEXT;
+ALTER TABLE prospect_candidates ADD COLUMN outcome_at TEXT;
+
+-- Messages : ajout du canal « appel » et du statut « planifié » (relances futures).
+CREATE TABLE outreach_drafts_v6 (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  candidate_id INTEGER REFERENCES prospect_candidates(id) ON DELETE CASCADE,
+  company_id INTEGER REFERENCES companies(id) ON DELETE SET NULL,
+  channel TEXT NOT NULL CHECK (channel IN ('email','linkedin','appel')),
+  step INTEGER NOT NULL DEFAULT 0,
+  recipient TEXT,
+  subject TEXT,
+  body TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'brouillon' CHECK (status IN ('planifie','brouillon','approuve','envoye','rejete','annule')),
+  scheduled_for TEXT,
+  approved_at TEXT,
+  sent_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+INSERT INTO outreach_drafts_v6 SELECT id, candidate_id, company_id, channel, step, recipient, subject, body, status, scheduled_for, approved_at, sent_at, created_at, updated_at FROM outreach_drafts;
+DROP TABLE outreach_drafts;
+ALTER TABLE outreach_drafts_v6 RENAME TO outreach_drafts;
+CREATE INDEX idx_outreach_drafts_status ON outreach_drafts(status, scheduled_for);
+CREATE INDEX idx_outreach_drafts_candidate ON outreach_drafts(candidate_id);
+
+-- Rendez-vous lus dans l'agenda (iCal) : chaque événement n'est traité qu'une fois.
+CREATE TABLE agent_calendar_events (
+  uid TEXT PRIMARY KEY,
+  starts_at TEXT,
+  summary TEXT,
+  candidate_id INTEGER REFERENCES prospect_candidates(id) ON DELETE SET NULL,
+  company_id INTEGER REFERENCES companies(id) ON DELETE SET NULL,
+  activity_id INTEGER,
+  seen_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+`,
+  },
 ];
 
 export async function migrate(db: Db): Promise<number> {

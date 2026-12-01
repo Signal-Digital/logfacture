@@ -40,6 +40,19 @@ jobs:
         working-directory: src-tauri
         run: cargo test --release -- --ignored appel_reel
 
+      - name: Sources réelles de l'agent (annuaire, OpenStreetMap)
+        run: npx vitest run tests/live-sources.test.ts
+        env:
+          LIVE: '1'
+
+      - name: Tournée réelle de démonstration (5 entreprises, informatif)
+        continue-on-error: true
+        timeout-minutes: 20
+        run: npx vitest run tests/live-sources.test.ts -t "tournée réelle"
+        env:
+          LIVE_TOUR: '1'
+          N: '5'
+
       - name: Compiler l'application et l'installateur
         run: npx tauri build
 

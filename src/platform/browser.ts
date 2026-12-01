@@ -48,10 +48,10 @@ export async function createBrowserPlatform(): Promise<Platform> {
   const db = createDb(await sqlJsDriver());
   const files = new MemoryFileStore();
   const unavailable = () => Promise.reject(new Error("Fonction disponible uniquement dans l'application Windows."));
-  return {
+  const platform: Platform = {
     kind: 'browser',
     ctx: { db, files },
-    info: { data_dir: '(mémoire du navigateur)', files_dir: '(mémoire)', db_path: '(mémoire)', default_backup_dir: '', version: '0.5.0', os: 'navigateur' },
+    info: { data_dir: '(mémoire du navigateur)', files_dir: '(mémoire)', db_path: '(mémoire)', default_backup_dir: '', version: '0.6.0', os: 'navigateur' },
     pickFile({ extensions }) {
       return new Promise((resolve) => {
         const input = document.createElement('input');
@@ -96,4 +96,7 @@ export async function createBrowserPlatform(): Promise<Platform> {
     },
     copyText: (t) => navigator.clipboard.writeText(t),
   };
+  // Mode démonstration uniquement (données en mémoire) : accès pour les tests d'interface automatisés.
+  (window as unknown as { __signalDeskDemo?: Platform }).__signalDeskDemo = platform;
+  return platform;
 }

@@ -1,46 +1,52 @@
 # Agent de prospection
 
-Module indépendant du CRM : il recherche des TPE et PME en France, analyse leur site, prépare des messages que **vous validez**, puis ajoute les prospects retenus à votre CRM et suit les rendez-vous. **Aucun service payant n'est utilisé.**
+Module indépendant du CRM (version 0.6.0) : il recherche des TPE et PME en France, trouve et analyse leur site, calcule un score sur 100, rédige des messages personnalisés que **vous validez et envoyez vous-même**, ajoute les prospects retenus au CRM, planifie les relances, détecte les rendez-vous pris et produit un rapport quotidien. **Aucun service payant n'est utilisé.**
 
-## État d'avancement
+## Mise en route (5 minutes)
 
-| Version | Contenu | État |
+1. **Commercial → Agent de prospection → Réglages** : activez l'agent (sans cela, aucun accès réseau). Vérifiez vos cibles (TPE et PME de 1 à 249 salariés, toute la France par défaut), votre présentation et votre offre.
+2. **Prise de rendez-vous** : collez votre lien de réservation (guide Google Agenda dans l'écran) et, si possible, l'adresse iCal secrète de votre agenda pour la détection automatique des rendez-vous.
+3. **Paramètres → Entreprise** : votre nom, email et téléphone figurent dans les messages ; **Paramètres → Emails** : votre signature.
+4. **Vue d'ensemble → Lancer la tournée maintenant**. Ensuite, la tournée se lance seule une fois par jour à l'ouverture de Signal Desk.
+
+## La journée type
+
+1. **Tournée** (automatique, 15 à 40 min, en arrière-plan) : relances du jour, rendez-vous de l'agenda, nouvelles entreprises, analyse, score, messages, rapport. Elle ne contacte personne.
+2. **Prospects détectés → À valider** : ouvrez une fiche (audit, score détaillé, coordonnées, messages). Décidez : **Valider et ajouter au CRM**, **Écarter**, ou **Rattacher** à une fiche existante si un doublon est signalé.
+3. **Messages → À envoyer** : relisez, modifiez si besoin, puis :
+   - **Email** : « Ouvrir dans ma messagerie » (le texte est aussi copié), envoyez, puis « J'ai envoyé l'email ». Le prospect passe à « Contacté » ; deux relances sont planifiées (J+4, J+10) dans l'agent et dans vos activités.
+   - **LinkedIn** : « Copier la note et ouvrir LinkedIn » (recherche du dirigeant), « Se connecter » → « Ajouter une note » → coller. Après acceptation : « Copier le message ». Puis « J'ai envoyé le message ».
+   - **Appel** : script prêt (accroche, constat, demande de rendez-vous, objections) ; « Appeler » puis « Appel passé ».
+4. **Réponses** (sur la fiche du prospect) : Intéressé, **Rendez-vous pris** (date → rendez-vous dans le CRM, statut « RDV / audit », pipeline mis à jour), Pas intéressé (→ Perdu), **STOP** (liste d'opposition). Toute réponse annule les relances prévues. Un créneau réservé via votre lien est détecté automatiquement si l'adresse iCal est renseignée.
+5. **Rapports** : le rapport du jour (copiable) résume la tournée, les meilleurs prospects, les messages en attente et les rendez-vous à venir.
+
+## Comment l'agent travaille
+
+| Étape | Source (gratuite) | Détail |
 |---|---|---|
-| 0.5.0 | Fondations : accès réseau sécurisé, réglages, liste d'opposition RGPD, conservation, journal réseau | **Livré** |
-| 0.6.0 | Recherche des TPE/PME dans l'annuaire officiel (API Recherche d'entreprises, base SIRENE), anti-doublon avec le CRM | À venir |
-| 0.7.0 | Identification des sites (OpenStreetMap + domaine vérifié par les mentions légales), audit SEO et technique, PageSpeed | À venir |
-| 0.8.0 | Score sur 100 détaillé, messages LinkedIn et email générés à partir de l'audit (sans IA payante) | À venir |
-| 0.9.0 | File de validation, envoi depuis votre messagerie, lien de rendez-vous, séquence de relances | À venir |
-| 0.10.0 | Rendez-vous détectés dans votre agenda (adresse iCal), statut RDV et pipeline mis à jour | À venir |
-| 0.11.0 | Rapport quotidien | À venir |
+| Recherche | API publique Recherche d'entreprises (État, base SIRENE / RNE) | Parcours département × secteur × tranche d'effectif, curseur mémorisé. Écarte : entreprises fermées, **opposées à la prospection ou à diffusion restreinte**, associations / fondations / organismes publics, réseaux et franchises (> 3 établissements), activités exclues (holdings, SCI…), concurrents (agences web, édition de logiciels, publicité), entreprises de moins de 12 mois, entreprises déjà détectées, **déjà dans votre CRM** ou en opposition |
+| Site | OpenStreetMap (commerces autour du siège) puis noms de domaine probables | Un site n'est retenu que s'il est **vérifié** (SIREN présent sur le site ou dans les mentions légales) ou **probable** (nom + ville). Pages « parking » écartées. Saisie manuelle possible |
+| Audit | Analyse locale de 3 à 6 pages (robots.txt respecté) + Google PageSpeed Insights | ~30 contrôles : HTTPS, mobile, vitesse, titre, description, H1, contenu, ville, images, sitemap, données structurées, CMS ancien, outil en ligne (Wix…), contact, mentions légales, cookies sans consentement, ancienneté du site… Chaque constat est relié à une prestation (création, refonte, SEO, performance, conformité, maintenance) |
+| Score /100 | Grille fixe | Besoin web 35, référencement 25, capacité de l'entreprise 20, possibilité de contact 10, adéquation 10. Détail affiché sur chaque fiche |
+| Messages | Modèles rédigés (sans IA en ligne) | Constats les plus parlants formulés simplement, lien de réservation, deux créneaux libres calculés d'après vos activités, mention RGPD ; note LinkedIn ≤ 300 caractères |
+| Rendez-vous | Adresse iCal de votre agenda | Événement rattaché au prospect par son email, son domaine ou son nom ; traité une seule fois |
 
-## Utilisation (version 0.5.0)
+## Garanties
 
-Barre latérale → **Commercial → Agent de prospection**.
+- **Validation humaine** : aucune fiche n'entre dans le CRM, aucun message n'est envoyé sans vous. Signal Desk n'envoie aucun email lui-même.
+- **CRM intact** : l'agent travaille dans ses propres tables ; il ajoute des fiches validées et des activités, ne modifie jamais une fiche existante (rattachement = note ajoutée).
+- **LinkedIn** : aucune connexion, aucune collecte, aucune automatisation.
+- **RGPD** : voir RGPD-PROSPECTION.md. Opposition vérifiée à la détection, à l'analyse, à la rédaction, à la validation et à l'envoi.
+- **Transparence** : chaque requête réseau est consignée (Journal réseau).
 
-1. **Réglages** → activez « Activer l'agent de prospection ». Tant que ce n'est pas fait, aucune requête ne sort de l'ordinateur.
-2. **Vue d'ensemble** → « Tester la connexion » : vérifie que l'annuaire public des entreprises répond.
-3. **Réglages** → cibles (tranches d'effectif TPE/PME, départements — vide = toute la France —, activités exclues), rythme quotidien, relances, conservation.
-4. **Réglages → Prise de rendez-vous** : collez votre lien de réservation (guide pas à pas pour Google Agenda dans l'écran).
-5. **Opposition et RGPD** : enregistrez toute demande « ne plus être contacté » (email, domaine ou SIREN).
-6. **Journal réseau** : chaque requête (date, motif, site, adresse, résultat, taille, durée).
+## Limites connues
 
-## Principes
-
-- **Validation humaine** : aucune fiche n'entre dans le CRM et aucun message ne part sans votre clic.
-- **CRM intact** : l'agent travaille dans ses propres tables (`prospect_*`, `site_audits`, `audit_findings`, `outreach_drafts`, `agent_*`, `prospecting_optout`). Il n'ajoute une fiche au CRM qu'après validation, via les fonctions existantes (contrôle des doublons compris), et ne modifie jamais une fiche existante.
-- **LinkedIn** : aucune connexion ni automatisation (interdites par les conditions d'utilisation de LinkedIn). Les messages sont préparés ; vous les envoyez vous-même.
-- **Gratuité** : annuaire public de l'État, OpenStreetMap, analyse locale, PageSpeed Insights (gratuit). Pas d'IA en ligne.
+- Sans service payant, le site d'une partie des TPE n'est pas retrouvé automatiquement (pas de site, nom de domaine sans rapport avec le nom). Ces entreprises sont classées « Aucun site » — souvent vos meilleures cibles pour une création — avec un bouton « Chercher sur Google » pour vérifier.
+- L'email n'est connu que s'il est publié sur le site de l'entreprise ; sinon, LinkedIn et téléphone restent proposés.
+- PageSpeed Insights sans clé a un quota gratuit limité : en cas de dépassement, la mesure est simplement omise.
+- La tournée et la détection des rendez-vous ne fonctionnent que lorsque Signal Desk est ouvert.
+- Les réponses aux emails ne sont pas lues automatiquement (votre messagerie reste privée) : indiquez-les sur la fiche.
 
 ## Sécurité du réseau
 
-Tout passe par une seule commande native (`net_fetch`, fichier `src-tauri/src/net.rs`) :
-
-- `http`/`https` uniquement, ports 80 et 443, pas d'identifiants dans l'adresse ;
-- GET et HEAD uniquement ; seuls les en-têtes `Accept` et `Accept-Language` sont transmis ; aucun cookie conservé ;
-- adresses privées, locales et réservées refusées, à la résolution DNS et à chaque redirection (protection contre la falsification de requêtes vers votre réseau local) ;
-- 5 redirections au plus, 30 s et 5 Mo maximum par réponse ;
-- intervalle minimal entre deux requêtes vers un même site ;
-- User-Agent générique (`SignalDesk/0.5.0 …`), sans aucune information vous concernant.
-
-L'interface reste bloquée par la CSP (`connect-src 'self' ipc:`) : elle ne peut contacter aucun site directement.
+Tout passe par une seule commande native (`net_fetch`, `src-tauri/src/net.rs`) : http/https uniquement, ports 80 et 443, GET et HEAD, en-têtes limités, aucun cookie, adresses privées et locales refusées (DNS et redirections), 5 redirections au plus, 90 s et 5 Mo maximum, cadence minimale par site, User-Agent générique sans information personnelle. L'interface reste bloquée par la CSP.

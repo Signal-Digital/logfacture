@@ -9,7 +9,7 @@ Fiche à reporter dans votre registre des activités de traitement (article 30 d
 | Base légale | Intérêt légitime (article 6.1.f) : prospection B2B en rapport avec l'activité professionnelle de la personne contactée |
 | Personnes concernées | Dirigeants et interlocuteurs professionnels d'entreprises |
 | Données | Données de l'entreprise (dénomination, SIREN/SIRET, activité, adresse, effectif, site) ; données professionnelles publiées : nom et fonction du dirigeant, email et téléphone professionnels publiés par l'entreprise ; source de chaque donnée ; historique des échanges |
-| Données exclues | Données sensibles ; données personnelles privées ; entreprises ayant demandé à ne pas figurer dans les fichiers de prospection (indicateur de non-diffusion de l'annuaire) |
+| Données exclues | Données sensibles ; données personnelles privées ; date de naissance des dirigeants (jamais conservée) ; entreprises opposées à la diffusion commerciale ou à diffusion restreinte (indicateurs de l'annuaire, vérifiés systématiquement) |
 | Sources | Annuaire des entreprises de l'État (base SIRENE / RNE), OpenStreetMap, site internet de l'entreprise |
 | Destinataires | Vous seul. Données stockées uniquement sur votre ordinateur ; aucune transmission à un tiers, aucune IA en ligne |
 | Durée de conservation | Prospect non converti : 36 mois maximum (réglable) après la détection ou le dernier contact, puis proposé à la suppression. Client : règles du CRM (obligations comptables). Liste d'opposition : conservée tant que nécessaire pour respecter l'opposition |

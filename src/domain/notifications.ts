@@ -35,6 +35,11 @@ export async function computeNotices(db: Db): Promise<Notice[]> {
   if (expiring.length) out.push({ key: 'quotes', level: 'warning', title: `${expiring.length} devis expire(nt) dans 7 jours`, detail: 'Pensez à relancer le client.', route: '/devis?statut=envoye' });
   const periods = await duePeriods(db);
   if (periods.length) out.push({ key: 'recurring', level: 'warning', title: `${periods.length} facture(s) récurrente(s) à préparer`, detail: 'Contrats dont l\'échéance de facturation est atteinte.', route: '/contrats' });
+  if (settings.prospecting.enabled) {
+    const q = (await db.get<{ n: number }>("SELECT COUNT(*) AS n FROM prospect_candidates WHERE status = 'qualifie'"))?.n ?? 0;
+    const m = (await db.get<{ n: number }>("SELECT COUNT(*) AS n FROM outreach_drafts WHERE status IN ('brouillon','approuve')"))?.n ?? 0;
+    if (q || m) out.push({ key: 'agent', level: 'info', title: `Agent de prospection : ${q} prospect(s) à valider, ${m} message(s) à envoyer`, detail: 'Relisez, validez, puis envoyez vous-même.', route: m ? '/agent?onglet=messages' : '/agent?onglet=prospects' });
+  }
   const b = settings.backup;
   const lastBackup = await db.get<{ at: string }>("SELECT MAX(at) AS at FROM audit_log WHERE entity_type = 'sauvegarde' AND action = 'creation'");
   const last = lastBackup?.at ?? b.last_auto_at;

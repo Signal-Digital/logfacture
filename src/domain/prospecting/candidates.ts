@@ -1,0 +1,539 @@
+/**
+ * Prospects détectés par l'agent : analyse, validation (ajout au CRM),
+ * messages, envois, réponses et relances.
+ *
+ * Règles : rien n'entre dans le CRM sans validation ; une fiche existante
+ * n'est jamais modifiée (on y ajoute seulement des notes et activités) ;
+ * aucun message n'est envoyé par Signal Desk lui-même : vous l'envoyez,
+ * puis vous confirmez l'envoi.
+ */
+import type { Db } from '@/lib/db';
+import { addDays, today } from '@/lib/format';
+import { BusinessError, assert, type Ctx } from '../context';
+import { logEvent } from '../audit';
+import { createActivity } from '../activities';
+import { createCompany, createContact, findDuplicates, getCompany, type DuplicateMatch } from '../companies';
+import { autoStatus, setCommercialStatus } from '../prospectStatus';
+import { getAllSettings, getSetting, type ProspectingSettings } from '../settings';
+import { addOptout, findOptout, purgeDateFrom } from './compliance';
+import { auditSite, loadAudit, saveAudit, type Finding } from './audit';
+import { findWebsite } from './website';
+import { computeScore, type ScoreResult } from './scoring';
+import { buildCallScript, buildEmail, buildFollowUp, buildLinkedIn, defaultSignature, proposeSlots, type DraftText, type MessageContext } from './messages';
+import { displayName } from './sirene';
+
+export type CandidateStatus = 'nouveau' | 'analyse' | 'qualifie' | 'ecarte' | 'ajoute_crm' | 'oppose';
+
+export const CANDIDATE_STATUS: Record<CandidateStatus, { label: string; tone: string }> = {
+  nouveau: { label: 'À analyser', tone: 'neutral' },
+  analyse: { label: 'Analysé', tone: 'info' },
+  qualifie: { label: 'Qualifié', tone: 'success' },
+  ecarte: { label: 'Écarté', tone: 'neutral' },
+  ajoute_crm: { label: 'Dans le CRM', tone: 'accent' },
+  oppose: { label: 'Opposition', tone: 'danger' },
+};
+
+export const WEBSITE_STATUS: Record<string, string> = {
+  inconnu: 'Non recherché',
+  trouve: 'Site probable',
+  verifie: 'Site vérifié',
+  absent: 'Aucun site',
+  a_verifier: 'À vérifier',
+  hors_ligne: 'Hors ligne',
+};
+
+export interface Candidate {
+  id: number;
+  siren: string | null;
+  siret: string | null;
+  name: string;
+  enseigne: string | null;
+  legal_form: string | null;
+  naf_code: string | null;
+  naf_label: string | null;
+  headcount_range: string | null;
+  created_on: string | null;
+  address: string | null;
+  postal_code: string | null;
+  city: string | null;
+  department: string | null;
+  website: string | null;
+  website_status: string;
+  email: string | null;
+  phone: string | null;
+  linkedin_url: string | null;
+  executives: string;
+  source: string;
+  source_ref: string | null;
+  status: CandidateStatus;
+  score: number | null;
+  score_detail: string | null;
+  reject_reason: string | null;
+  company_id: number | null;
+  duplicate_company_id: number | null;
+  found_at: string;
+  analysed_at: string | null;
+  decided_at: string | null;
+  last_contact_at: string | null;
+  purge_after: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  extra: string;
+  outcome: string | null;
+  outcome_at: string | null;
+}
+
+export interface Executive {
+  first_name: string;
+  last_name: string;
+  role: string;
+}
+
+export function executivesOf(c: Pick<Candidate, 'executives'>): Executive[] {
+  try {
+    const v = JSON.parse(c.executives);
+    return Array.isArray(v) ? v : [];
+  } catch {
+    return [];
+  }
+}
+
+export function scoreOf(c: Pick<Candidate, 'score_detail'>): ScoreResult | null {
+  try {
+    return c.score_detail ? JSON.parse(c.score_detail) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function getCandidate(db: Db, id: number): Promise<Candidate | undefined> {
+  return db.get<Candidate>('SELECT * FROM prospect_candidates WHERE id = ?', [id]);
+}
+
+export interface CandidateFilter {
+  status?: CandidateStatus | 'a_valider' | 'tous';
+  search?: string;
+  minScore?: number;
+  limit?: number;
+}
+
+export async function listCandidates(db: Db, f: CandidateFilter = {}): Promise<Candidate[]> {
+  const where: string[] = [];
+  const params: (string | number)[] = [];
+  if (f.status === 'a_valider') where.push("status = 'qualifie'");
+  else if (f.status && f.status !== 'tous') { where.push('status = ?'); params.push(f.status); }
+  if (f.search) {
+    where.push("(name LIKE ? OR IFNULL(enseigne,'') LIKE ? OR IFNULL(city,'') LIKE ? OR IFNULL(siren,'') LIKE ? OR IFNULL(website,'') LIKE ?)");
+    const q = `%${f.search.trim()}%`;
+    params.push(q, q, q, q, q);
+  }
+  if (f.minScore != null) { where.push('IFNULL(score, 0) >= ?'); params.push(f.minScore); }
+  params.push(f.limit ?? 500);
+  return db.all<Candidate>(
+    `SELECT * FROM prospect_candidates ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
+     ORDER BY CASE status WHEN 'qualifie' THEN 0 WHEN 'analyse' THEN 1 WHEN 'nouveau' THEN 2 ELSE 3 END, IFNULL(score, -1) DESC, found_at DESC LIMIT ?`,
+    params,
+  );
+}
+
+/** « 0478000000 » / « +33478000000 » → « 04 78 00 00 00 ». */
+export function formatPhoneFr(p: string | null): string | null {
+  if (!p) return p;
+  const d = p.replace(/[^\d+]/g, '').replace(/^\+33/, '0').replace(/^0033/, '0');
+  return /^0\d{9}$/.test(d) ? d.replace(/(\d{2})(?=\d)/g, '$1 ').trim() : p;
+}
+
+function bestEmail(emails: string[], website: string | null): string | null {
+  if (!emails.length) return null;
+  let host = '';
+  try {
+    host = website ? new URL(website).hostname.replace(/^www\./, '') : '';
+  } catch {
+    host = '';
+  }
+  const own = emails.filter((e) => host && e.endsWith('@' + host));
+  const pool = own.length ? own : emails;
+  return pool.find((e) => /^(contact|info|bonjour|hello|accueil|commercial|direction)@/.test(e)) ?? pool[0];
+}
+
+/** Analyse complète d'un prospect : site, audit, score. Ne contacte personne. */
+export async function analyseCandidate(ctx: Ctx, id: number, opts: { pagespeed?: boolean; onProgress?: (m: string) => void } = {}): Promise<{ score: number; status: CandidateStatus }> {
+  const c = await getCandidate(ctx.db, id);
+  assert(c, 'Prospect introuvable.');
+  if (c.status === 'oppose' || c.status === 'ecarte' || c.status === 'ajoute_crm') return { score: c.score ?? 0, status: c.status };
+  const s = await getSetting(ctx.db, 'prospecting');
+  opts.onProgress?.(`${displayName(c)} : recherche du site`);
+  const site = await findWebsite(ctx, { ...c, website: c.website }, { onProgress: opts.onProgress });
+  let findings: Finding[];
+  let email = c.email;
+  let phone = c.phone;
+  let linkedin = c.linkedin_url;
+  if (site.status !== 'absent' && site.home) {
+    opts.onProgress?.(`${displayName(c)} : audit de ${site.url}`);
+    const audit = await auditSite(ctx, site.home, site.legal, s, c.city, { pagespeed: opts.pagespeed, onProgress: opts.onProgress });
+    await saveAudit(ctx.db, id, audit);
+    findings = audit.findings;
+    email = email ?? bestEmail(audit.data.emails, site.url);
+    phone = phone ?? formatPhoneFr(audit.data.phones[0] ?? null);
+    linkedin = linkedin ?? audit.data.social.linkedin ?? null;
+  } else {
+    await saveAudit(ctx.db, id, null);
+    findings = (await loadAudit(ctx.db, id))?.findings ?? [];
+  }
+  if (await findOptout(ctx.db, { siren: c.siren, email, website: site.url })) {
+    await ctx.db.run("UPDATE prospect_candidates SET status = 'oppose', website = ?, website_status = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?", [site.url, site.status, id]);
+    return { score: 0, status: 'oppose' };
+  }
+  const score = computeScore({
+    websiteStatus: site.status,
+    findings,
+    headcount: c.headcount_range,
+    createdOn: c.created_on,
+    nafCode: c.naf_code,
+    hasEmail: !!email,
+    hasPhone: !!phone,
+    hasExecutive: executivesOf(c).length > 0,
+    today: today(),
+  });
+  const status: CandidateStatus = score.total >= s.min_score ? 'qualifie' : 'analyse';
+  await ctx.db.run(
+    `UPDATE prospect_candidates SET website = ?, website_status = ?, email = ?, phone = ?, linkedin_url = ?, score = ?, score_detail = ?, status = ?,
+       analysed_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
+       extra = json_set(extra, '$.website_how', ?) WHERE id = ?`,
+    [site.url, site.status, email, phone, linkedin, score.total, JSON.stringify(score), status, site.how, id],
+  );
+  return { score: score.total, status };
+}
+
+/** Saisie manuelle du site (ou correction) ; relancer ensuite l'analyse. */
+export async function setCandidateWebsite(db: Db, id: number, url: string): Promise<void> {
+  const v = url.trim();
+  if (v && !/^(https?:\/\/)?[a-z0-9.-]+\.[a-z]{2,}(\/.*)?$/i.test(v)) throw new BusinessError('Adresse de site invalide.');
+  await db.run("UPDATE prospect_candidates SET website = ?, website_status = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?", [v ? (/^https?:\/\//.test(v) ? v : `https://${v}`) : null, v ? 'a_verifier' : 'inconnu', id]);
+}
+
+export async function updateCandidateContact(db: Db, id: number, p: { email?: string | null; phone?: string | null; linkedin_url?: string | null }): Promise<void> {
+  if (p.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(p.email.trim())) throw new BusinessError('Adresse email invalide.');
+  if (p.linkedin_url && !/^https:\/\/([a-z]+\.)?linkedin\.com\//i.test(p.linkedin_url.trim())) throw new BusinessError("L'adresse LinkedIn doit commencer par https://www.linkedin.com/");
+  const sets: string[] = [];
+  const vals: (string | null)[] = [];
+  for (const k of ['email', 'phone', 'linkedin_url'] as const) {
+    if (k in p) { sets.push(`${k} = ?`); vals.push(p[k]?.trim() || null); }
+  }
+  if (!sets.length) return;
+  await db.run(`UPDATE prospect_candidates SET ${sets.join(', ')}, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?`, [...vals, id]);
+}
+
+export async function rejectCandidate(db: Db, id: number, reason: string): Promise<void> {
+  await db.tx(async (t) => {
+    await t.run("UPDATE prospect_candidates SET status = 'ecarte', reject_reason = ?, decided_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND status <> 'ajoute_crm'", [reason.trim() || null, id]);
+    await cancelPending(t, id);
+  });
+}
+
+/** Remet un prospect écarté dans la liste (statut selon son score). */
+export async function restoreCandidate(db: Db, id: number): Promise<void> {
+  const s = await getSetting(db, 'prospecting');
+  await db.run(
+    "UPDATE prospect_candidates SET status = CASE WHEN score IS NULL THEN 'nouveau' WHEN score >= ? THEN 'qualifie' ELSE 'analyse' END, reject_reason = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND status = 'ecarte'",
+    [s.min_score, id],
+  );
+}
+
+async function cancelPending(db: Db, candidateId: number): Promise<number> {
+  const r = await db.run("UPDATE outreach_drafts SET status = 'annule', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE candidate_id = ? AND status IN ('planifie','brouillon','approuve')", [candidateId]);
+  const c = await db.get<{ company_id: number | null }>('SELECT company_id FROM prospect_candidates WHERE id = ?', [candidateId]);
+  if (c?.company_id) {
+    await db.run("UPDATE activities SET status = 'annule', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE company_id = ? AND type = 'relance' AND status = 'a_faire' AND title LIKE 'Relance prospection%'", [c.company_id]);
+  }
+  return r.changes;
+}
+
+// ---------- Messages ----------
+
+export interface Draft {
+  id: number;
+  candidate_id: number | null;
+  company_id: number | null;
+  channel: 'email' | 'linkedin' | 'appel';
+  step: number;
+  recipient: string | null;
+  subject: string | null;
+  body: string;
+  status: 'planifie' | 'brouillon' | 'approuve' | 'envoye' | 'rejete' | 'annule';
+  scheduled_for: string | null;
+  approved_at: string | null;
+  sent_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DraftRow extends Draft {
+  candidate_name: string;
+  candidate_enseigne: string | null;
+  candidate_city: string | null;
+  candidate_status: CandidateStatus;
+  candidate_score: number | null;
+}
+
+async function messageContext(db: Db, c: Candidate): Promise<MessageContext> {
+  const all = await getAllSettings(db);
+  const busy = (await db.all<{ due_at: string }>("SELECT due_at FROM activities WHERE status IN ('a_faire','en_cours') AND due_at >= ? AND type IN ('rdv','reunion','appel','audit')", [today()])).map((x) => x.due_at);
+  const audit = await loadAudit(db, c.id);
+  return {
+    candidate: { ...c, executives: executivesOf(c) },
+    findings: audit?.findings ?? [],
+    company: all.company,
+    prospecting: all.prospecting,
+    signature: defaultSignature(all.company, all.email.signature, all.prospecting),
+    slots: proposeSlots(today(), busy),
+  };
+}
+
+/** Prépare les premiers messages d'un prospect (email si une adresse est connue, LinkedIn, appel si un numéro est connu). */
+export async function generateDrafts(db: Db, candidateId: number, opts: { replace?: boolean } = {}): Promise<number> {
+  const c = await getCandidate(db, candidateId);
+  assert(c, 'Prospect introuvable.');
+  if (c.status === 'oppose') throw new BusinessError("Ce prospect est sur la liste d'opposition.");
+  const existing = await db.all<Draft>('SELECT * FROM outreach_drafts WHERE candidate_id = ? AND step = 0', [candidateId]);
+  if (existing.some((d) => d.status === 'envoye') && !opts.replace) return 0;
+  if (opts.replace) await db.run("DELETE FROM outreach_drafts WHERE candidate_id = ? AND step = 0 AND status IN ('brouillon','approuve','rejete','annule')", [candidateId]);
+  else if (existing.some((d) => ['brouillon', 'approuve'].includes(d.status))) return 0;
+  const m = await messageContext(db, c);
+  const drafts: (DraftText & { recipient: string | null })[] = [];
+  if (c.email && !(await findOptout(db, { email: c.email }))) drafts.push({ ...buildEmail(m), recipient: c.email });
+  drafts.push({ ...buildLinkedIn(m), recipient: c.linkedin_url });
+  if (c.phone) drafts.push({ ...buildCallScript(m), recipient: c.phone });
+  for (const d of drafts) {
+    await db.run('INSERT INTO outreach_drafts (candidate_id, company_id, channel, step, recipient, subject, body) VALUES (?, ?, ?, ?, ?, ?, ?)', [candidateId, c.company_id, d.channel, d.step, d.recipient, d.subject, d.body]);
+  }
+  return drafts.length;
+}
+
+export async function listDrafts(db: Db, f: { status?: Draft['status'] | 'a_traiter'; candidateId?: number } = {}): Promise<DraftRow[]> {
+  const where: string[] = [];
+  const params: (string | number)[] = [];
+  if (f.status === 'a_traiter') where.push("d.status IN ('brouillon','approuve')");
+  else if (f.status) { where.push('d.status = ?'); params.push(f.status); }
+  if (f.candidateId) { where.push('d.candidate_id = ?'); params.push(f.candidateId); }
+  return db.all<DraftRow>(
+    `SELECT d.*, c.name AS candidate_name, c.enseigne AS candidate_enseigne, c.city AS candidate_city, c.status AS candidate_status, c.score AS candidate_score
+     FROM outreach_drafts d JOIN prospect_candidates c ON c.id = d.candidate_id
+     ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
+     ORDER BY CASE d.status WHEN 'approuve' THEN 0 WHEN 'brouillon' THEN 1 WHEN 'planifie' THEN 2 ELSE 3 END, IFNULL(d.scheduled_for, d.created_at), IFNULL(c.score, 0) DESC, d.step, d.channel
+     LIMIT 500`,
+    params,
+  );
+}
+
+export async function updateDraft(db: Db, id: number, p: { subject?: string | null; body?: string; recipient?: string | null }): Promise<void> {
+  const d = await db.get<Draft>('SELECT * FROM outreach_drafts WHERE id = ?', [id]);
+  assert(d, 'Message introuvable.');
+  if (d.status === 'envoye') throw new BusinessError('Un message envoyé ne peut plus être modifié.');
+  if (p.body !== undefined && !p.body.trim()) throw new BusinessError('Le message est vide.');
+  if (d.channel === 'email' && p.recipient && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(p.recipient.trim())) throw new BusinessError('Adresse email invalide.');
+  await db.run(
+    "UPDATE outreach_drafts SET subject = COALESCE(?, subject), body = COALESCE(?, body), recipient = CASE WHEN ? THEN ? ELSE recipient END, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?",
+    [p.subject ?? null, p.body ?? null, p.recipient !== undefined ? 1 : 0, p.recipient?.trim() || null, id],
+  );
+}
+
+export async function discardDraft(db: Db, id: number): Promise<void> {
+  await db.run("UPDATE outreach_drafts SET status = 'rejete', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND status IN ('planifie','brouillon','approuve')", [id]);
+}
+
+// ---------- Validation : ajout au CRM ----------
+
+/** Doublons potentiels dans le CRM, vérifiés au moment de la validation. */
+export async function crmDuplicatesFor(db: Db, c: Candidate): Promise<DuplicateMatch[]> {
+  return (await findDuplicates(db, { name: displayName(c), siret: c.siret ?? undefined, email: c.email ?? undefined, website: c.website ?? undefined, phone: c.phone ?? undefined })).filter((m) => m.score >= 60);
+}
+
+function streetOf(c: Candidate): string | null {
+  if (!c.address) return null;
+  let a = c.address;
+  if (c.postal_code) a = a.split(c.postal_code)[0];
+  return a.trim().replace(/,$/, '') || null;
+}
+
+function analysisNote(c: Candidate, findings: Finding[]): string {
+  const sc = scoreOf(c);
+  const lines = [
+    `Prospect détecté par l'agent (${c.source}, SIREN ${c.siren ?? '—'}).`,
+    `Score : ${c.score ?? '—'}/100${sc ? ` — ${sc.summary}` : ''}.`,
+    `Site : ${c.website ?? 'aucun site trouvé'} (${WEBSITE_STATUS[c.website_status] ?? c.website_status}).`,
+  ];
+  if (findings.length) {
+    lines.push('Constats :');
+    for (const f of findings.filter((x) => x.severity !== 'info').slice(0, 8)) lines.push(`– ${f.message}${f.evidence ? ` (${f.evidence})` : ''} → ${f.service}`);
+  }
+  return lines.join('\n');
+}
+
+/**
+ * Validation humaine : crée la fiche du CRM (prospect, contact dirigeant)
+ * ou rattache le prospect à une fiche existante (sans la modifier).
+ */
+export async function promoteCandidate(ctx: Ctx, id: number, opts: { attachTo?: number; force?: boolean } = {}): Promise<number> {
+  const c = await getCandidate(ctx.db, id);
+  assert(c, 'Prospect introuvable.');
+  if (c.company_id) return c.company_id;
+  if (c.status === 'oppose' || (await findOptout(ctx.db, { siren: c.siren, email: c.email, website: c.website }))) throw new BusinessError("Ce prospect est sur la liste d'opposition : il ne peut pas être ajouté.");
+  const audit = await loadAudit(ctx.db, id);
+  const findings = audit?.findings ?? [];
+  return ctx.db.tx(async (t) => {
+    let companyId: number;
+    if (opts.attachTo) {
+      const existing = await getCompany(t, opts.attachTo);
+      assert(existing, 'Fiche du CRM introuvable.');
+      companyId = existing.id;
+      await createActivity(t, { type: 'note', title: "Analyse de l'agent de prospection", notes: analysisNote(c, findings), company_id: companyId });
+    } else {
+      if (!opts.force) {
+        const dups = await crmDuplicatesFor(t, c);
+        if (dups.length) throw new BusinessError('Cette entreprise semble déjà présente dans votre CRM.', dups.slice(0, 3).map((d) => `${d.company.name} (${d.reasons.join(', ')})`));
+      }
+      const extra = (() => { try { return JSON.parse(c.extra); } catch { return {}; } })();
+      companyId = await createCompany(t, {
+        name: displayName(c),
+        kind: 'prospect',
+        is_individual: extra.is_individual ? 1 : 0,
+        legal_form: c.legal_form || null,
+        siren: c.siren,
+        siret: c.siret,
+        sector: c.naf_label ? c.naf_label[0].toUpperCase() + c.naf_label.slice(1) : null,
+        address_line1: streetOf(c),
+        postal_code: c.postal_code,
+        city: c.city,
+        country: 'France',
+        phone: c.phone,
+        email: c.email,
+        website: c.website,
+        source: 'Agent de prospection',
+        commercial_status: 'a_contacter',
+        notes: analysisNote(c, findings),
+      });
+      const e = executivesOf(c)[0];
+      if (e?.last_name) await createContact(t, { company_id: companyId, first_name: e.first_name || null, last_name: e.last_name, job_title: e.role || null, is_primary: 1 });
+    }
+    await t.run("UPDATE prospect_candidates SET status = 'ajoute_crm', company_id = ?, decided_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?", [companyId, id]);
+    await t.run('UPDATE outreach_drafts SET company_id = ? WHERE candidate_id = ?', [companyId, id]);
+    await logEvent(t, { entity: 'prospection', id, action: 'validation', summary: `${displayName(c)} ${opts.attachTo ? 'rattaché à une fiche existante' : 'ajouté au CRM'} après validation`, companyId });
+    return companyId;
+  });
+}
+
+// ---------- Envoi (par vous) et suivi ----------
+
+/** Vous avez envoyé le message (messagerie, LinkedIn ou téléphone) : on l'enregistre et on planifie les relances. */
+export async function markDraftSent(ctx: Ctx, draftId: number, opts: { note?: string } = {}): Promise<void> {
+  const db = ctx.db;
+  const d = await db.get<Draft>('SELECT * FROM outreach_drafts WHERE id = ?', [draftId]);
+  assert(d && d.candidate_id, 'Message introuvable.');
+  if (d.status === 'envoye') return;
+  if (d.status === 'annule' || d.status === 'rejete') throw new BusinessError('Ce message a été annulé.');
+  const c = await getCandidate(db, d.candidate_id);
+  assert(c, 'Prospect introuvable.');
+  if (!c.company_id) throw new BusinessError("Ajoutez d'abord ce prospect à votre CRM (validation), puis envoyez le message.");
+  if (await findOptout(db, { siren: c.siren, email: d.channel === 'email' ? d.recipient : null })) throw new BusinessError("Ce destinataire est sur la liste d'opposition : envoi impossible.");
+  if (d.channel === 'email' && !d.recipient) throw new BusinessError("Indiquez l'adresse email du destinataire.");
+  const s = await getSetting(db, 'prospecting');
+  const companyId = c.company_id;
+  await db.tx(async (t) => {
+    await t.run("UPDATE outreach_drafts SET status = 'envoye', approved_at = COALESCE(approved_at, strftime('%Y-%m-%dT%H:%M:%fZ','now')), sent_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?", [draftId]);
+    const label = d.channel === 'email' ? (d.step === 0 ? 'Email de prospection envoyé' : `Relance n° ${d.step} envoyée`) : d.channel === 'linkedin' ? 'Message LinkedIn envoyé' : 'Appel de prospection';
+    if (d.channel === 'linkedin') {
+      await createActivity(t, { type: 'note', title: label, notes: [d.body, opts.note].filter(Boolean).join('\n\n'), company_id: companyId });
+      await autoStatus(t, companyId, 'contacte', 'message LinkedIn envoyé');
+    } else {
+      await createActivity(t, { type: d.channel === 'email' ? 'email' : 'appel', title: label, notes: [d.subject, opts.note, d.channel === 'email' ? d.body : null].filter(Boolean).join('\n\n'), company_id: companyId, status: 'fait' });
+    }
+    if (d.channel === 'email' && d.step > 0) {
+      await t.run("UPDATE activities SET status = 'fait', done_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = (SELECT id FROM activities WHERE company_id = ? AND type = 'relance' AND status = 'a_faire' AND title LIKE 'Relance prospection%' ORDER BY due_at LIMIT 1)", [companyId]);
+    }
+    if (d.channel === 'email' && d.step === 0) {
+      // Relances : messages planifiés + activités dans l'agenda du CRM.
+      const m = await messageContext(t, c);
+      const steps = s.followup_days.slice(0, 2);
+      for (let i = 0; i < steps.length; i++) {
+        const due = addDays(today(), steps[i]);
+        const f = buildFollowUp(m, (i + 1) as 1 | 2, d.subject ?? '', today());
+        await t.run("INSERT INTO outreach_drafts (candidate_id, company_id, channel, step, recipient, subject, body, status, scheduled_for) VALUES (?, ?, 'email', ?, ?, ?, ?, 'planifie', ?)", [c.id, companyId, i + 1, d.recipient, f.subject, f.body, due]);
+        await createActivity(t, { type: 'relance', title: `Relance prospection n° ${i + 1} : ${displayName(c)}`, company_id: companyId, due_at: `${due}T09:00:00`, notes: "Le message de relance est prêt dans l'agent de prospection (onglet Messages)." });
+      }
+    }
+    await t.run("UPDATE prospect_candidates SET last_contact_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), purge_after = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?", [purgeDateFrom(today(), s.retention_months), c.id]);
+  });
+}
+
+/** Relances arrivées à échéance : elles passent dans la file de validation. */
+export async function releaseDueFollowUps(db: Db, todayIso = today()): Promise<number> {
+  return (await db.run(
+    `UPDATE outreach_drafts SET status = 'brouillon', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+     WHERE status = 'planifie' AND scheduled_for <= ? AND candidate_id IN (SELECT id FROM prospect_candidates WHERE outcome IS NULL AND status = 'ajoute_crm')`,
+    [todayIso],
+  )).changes;
+}
+
+export type ReplyKind = 'interesse' | 'rdv' | 'pas_interesse' | 'stop';
+
+export const REPLY_LABELS: Record<ReplyKind, string> = {
+  interesse: 'Intéressé',
+  rdv: 'Rendez-vous pris',
+  pas_interesse: 'Pas intéressé',
+  stop: 'Ne plus contacter (STOP)',
+};
+
+/** Réponse du prospect : les relances prévues sont annulées et le CRM est mis à jour. */
+export async function recordReply(ctx: Ctx, candidateId: number, kind: ReplyKind, opts: { rdvAt?: string; note?: string } = {}): Promise<void> {
+  const db = ctx.db;
+  const c = await getCandidate(db, candidateId);
+  assert(c, 'Prospect introuvable.');
+  if (kind === 'rdv' && (!opts.rdvAt || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(opts.rdvAt))) throw new BusinessError('Indiquez la date et l\'heure du rendez-vous.');
+  if (kind === 'stop') {
+    const email = (await db.get<{ recipient: string | null }>("SELECT recipient FROM outreach_drafts WHERE candidate_id = ? AND channel = 'email' AND recipient IS NOT NULL ORDER BY id LIMIT 1", [candidateId]))?.recipient ?? c.email;
+    if (email && !(await findOptout(db, { email }))) await addOptout(db, 'email', email, opts.note || 'Réponse STOP');
+    else if (c.siren && !(await findOptout(db, { siren: c.siren }))) await addOptout(db, 'siren', c.siren, opts.note || 'Réponse STOP');
+  }
+  const companyId = c.company_id ?? (kind === 'stop' || kind === 'pas_interesse' ? null : await promoteCandidate(ctx, candidateId, { force: false }));
+  await db.tx(async (t) => {
+    await cancelPending(t, candidateId);
+    await t.run("UPDATE prospect_candidates SET outcome = ?, outcome_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), last_contact_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?", [kind, candidateId]);
+    if (!companyId) return;
+    if (kind === 'interesse') {
+      await createActivity(t, { type: 'note', title: 'Réponse positive à la prospection', notes: opts.note ?? null, company_id: companyId });
+      await autoStatus(t, companyId, 'contacte', 'réponse positive');
+    } else if (kind === 'rdv') {
+      await createActivity(t, { type: 'rdv', title: `Rendez-vous découverte : ${displayName(c)}`, company_id: companyId, due_at: opts.rdvAt!.slice(0, 16) + ':00', duration_min: 30, notes: opts.note ?? null, priority: 'haute' });
+      await autoStatus(t, companyId, 'rdv', 'rendez-vous pris');
+    } else if (kind === 'pas_interesse') {
+      await setCommercialStatus(t, companyId, 'perdu', { reason: 'Pas de besoin actuellement', source: 'agent' });
+    } else {
+      await setCommercialStatus(t, companyId, 'perdu', { reason: 'Opposition à la prospection (STOP)', source: 'agent' });
+    }
+  });
+}
+
+export interface CandidateDetail {
+  candidate: Candidate;
+  executives: Executive[];
+  score: ScoreResult | null;
+  audit: Awaited<ReturnType<typeof loadAudit>>;
+  drafts: Draft[];
+  duplicates: DuplicateMatch[];
+  settings: ProspectingSettings;
+}
+
+export async function candidateDetail(db: Db, id: number): Promise<CandidateDetail | null> {
+  const c = await getCandidate(db, id);
+  if (!c) return null;
+  return {
+    candidate: c,
+    executives: executivesOf(c),
+    score: scoreOf(c),
+    audit: await loadAudit(db, id),
+    drafts: await db.all<Draft>('SELECT * FROM outreach_drafts WHERE candidate_id = ? ORDER BY step, channel, id', [id]),
+    duplicates: c.company_id ? [] : await crmDuplicatesFor(db, c),
+    settings: await getSetting(db, 'prospecting'),
+  };
+}

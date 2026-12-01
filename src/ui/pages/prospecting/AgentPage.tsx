@@ -1,36 +1,41 @@
 /**
- * Agent de prospection — vue d'ensemble, réglages, opposition RGPD et
- * journal réseau. Version 0.5.0 : fondations (aucune recherche automatique
- * n'est encore lancée).
+ * Agent de prospection : tournée quotidienne, prospects détectés, messages
+ * à valider, rapports, réglages, opposition RGPD et journal réseau.
  */
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Bot, CheckCircle2, Circle, Globe, PlugZap, ShieldBan, ShieldCheck, Trash2, UserRoundSearch, Wifi } from 'lucide-react';
+import { Globe, ShieldBan, ShieldCheck, Trash2 } from 'lucide-react';
 import { useApp, useData } from '../../core/app';
 import { useLeaveGuard } from '../../core/guard';
-import { Alert, Badge, Button, Card, Checkbox, Empty, Field, Kpi, Loading, PageHead, Switch, Tabs } from '../../components/ui';
+import { Alert, Badge, Button, Card, Checkbox, Empty, Field, Loading, PageHead, Switch, Tabs } from '../../components/ui';
 import { HEADCOUNT_RANGES, DEFAULT_EXCLUDED_NAF, setSetting, type ProspectingSettings } from '@/domain/settings';
 import { logEvent } from '@/domain/audit';
-import { agentOverview, setupChecklist } from '@/domain/prospecting/overview';
-import { listHttpLog, purgeHttpLog, testConnection, type ConnectionTest } from '@/domain/prospecting/net';
+import { listHttpLog, purgeHttpLog } from '@/domain/prospecting/net';
 import {
   OPTOUT_KINDS, addOptout, listExpiredCandidates, listOptouts, purgeExpiredCandidates, removeOptout, type OptoutKind, type OptoutResult,
 } from '@/domain/prospecting/compliance';
 import { formatDate, formatDateTime, formatFileSize, today } from '@/lib/format';
+import { MessagesTab, OverviewTab, ProspectsTab, ReportsTab } from './AgentTabs';
+import { useRunner } from './agentUi';
 
-type TabKey = 'apercu' | 'reglages' | 'rgpd' | 'journal';
+type TabKey = 'apercu' | 'prospects' | 'messages' | 'rapports' | 'reglages' | 'rgpd' | 'journal';
 
 export function AgentPage() {
   const [params, setParams] = useSearchParams();
   const tab = (params.get('onglet') as TabKey) || 'apercu';
   const setTab = (k: TabKey) => setParams(k === 'apercu' ? {} : { onglet: k }, { replace: true });
   const { settings } = useApp();
+  const p = useRunner();
+  const { data: counts } = useData(async (c) => ({
+    q: (await c.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM prospect_candidates WHERE status = 'qualifie'"))?.n ?? 0,
+    m: (await c.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM outreach_drafts WHERE status IN ('brouillon','approuve')"))?.n ?? 0,
+  }), [p.running]);
   return (
     <>
       <PageHead
         title="Agent de prospection"
-        subtitle="Recherche de TPE et PME, analyse de leur site, messages à valider et prise de rendez-vous — sans abonnement"
-        actions={settings.prospecting.enabled ? <Badge tone="success">Agent activé</Badge> : <Badge tone="neutral">Agent désactivé</Badge>}
+        subtitle="TPE et PME de toute la France : recherche, audit du site, score, messages à valider et prise de rendez-vous — sans abonnement"
+        actions={p.running ? <Badge tone="info">Tournée en cours…</Badge> : settings.prospecting.enabled ? <Badge tone="success">Agent activé</Badge> : <Badge tone="neutral">Agent désactivé</Badge>}
       />
       <div style={{ marginBottom: 16 }}>
         <Tabs<TabKey>
@@ -38,92 +43,23 @@ export function AgentPage() {
           onChange={setTab}
           tabs={[
             { key: 'apercu', label: "Vue d'ensemble" },
+            { key: 'prospects', label: 'Prospects détectés', count: counts?.q || undefined },
+            { key: 'messages', label: 'Messages', count: counts?.m || undefined },
+            { key: 'rapports', label: 'Rapports' },
             { key: 'reglages', label: 'Réglages' },
             { key: 'rgpd', label: 'Opposition et RGPD' },
             { key: 'journal', label: 'Journal réseau' },
           ]}
         />
       </div>
-      {tab === 'apercu' && <Overview goSettings={() => setTab('reglages')} />}
+      {tab === 'apercu' && <OverviewTab goSettings={() => setTab('reglages')} />}
+      {tab === 'prospects' && <ProspectsTab />}
+      {tab === 'messages' && <MessagesTab />}
+      {tab === 'rapports' && <ReportsTab />}
       {tab === 'reglages' && <SettingsTab />}
       {tab === 'rgpd' && <RgpdTab />}
       {tab === 'journal' && <JournalTab />}
     </>
-  );
-}
-
-const ROADMAP: { version: string; label: string; done: boolean }[] = [
-  { version: '0.5.0', label: 'Fondations : accès réseau sécurisé, réglages, opposition RGPD, journal', done: true },
-  { version: '0.6.0', label: "Recherche des TPE et PME dans l'annuaire officiel des entreprises", done: false },
-  { version: '0.7.0', label: 'Identification des sites et audit SEO / technique', done: false },
-  { version: '0.8.0', label: 'Score sur 100 et messages personnalisés', done: false },
-  { version: '0.9.0', label: 'File de validation, envoi, lien de rendez-vous et relances', done: false },
-  { version: '0.10.0', label: "Rendez-vous détectés dans votre agenda", done: false },
-  { version: '0.11.0', label: 'Rapport quotidien', done: false },
-];
-
-function Overview({ goSettings }: { goSettings: () => void }) {
-  const { ctx, settings, run, platform } = useApp();
-  const [test, setTest] = useState<ConnectionTest | null>(null);
-  const { data } = useData((c) => agentOverview(c.db, today()), []);
-  const steps = setupChecklist(settings.prospecting, test ? test.ok : null);
-  const candidates = data?.candidates ?? {};
-  const total = Object.values(candidates).reduce((a, b) => a + b, 0);
-  const doTest = async () => {
-    const r = await run(() => testConnection(ctx));
-    if (r) setTest(r);
-  };
-  return (
-    <div className="col" style={{ gap: 16 }}>
-      <Alert tone="info" title="Version 0.5.0 — fondations de l'agent">
-        Cette version installe le socle : accès réseau sécurisé (désactivé par défaut), réglages, liste d'opposition RGPD et journal de chaque requête.
-        La recherche automatique des entreprises arrive dans la prochaine version. Aucune fiche de votre CRM n'est modifiée par l'agent.
-      </Alert>
-      {platform.kind === 'browser' && <Alert tone="warning">Mode démonstration : l'accès réseau de l'agent n'est disponible que dans l'application Windows.</Alert>}
-      <div className="grid-4">
-        <Kpi hero label="Entreprises détectées" value={total} hint="Zone d'attente, hors CRM" icon={UserRoundSearch} />
-        <Kpi label="Messages à valider" value={data?.pendingDrafts ?? 0} icon={Bot} />
-        <Kpi label="Oppositions (RGPD)" value={data?.optouts ?? 0} icon={ShieldBan} />
-        <Kpi label="Requêtes réseau aujourd'hui" value={data?.httpToday ?? 0} hint={data?.httpErrorsToday ? `${data.httpErrorsToday} en erreur` : 'Toutes consignées dans le journal'} icon={Globe} tone={data?.httpErrorsToday ? 'warning' : undefined} />
-      </div>
-      <div className="grid-2">
-        <Card title="Mise en route" actions={<Button size="sm" icon={Wifi} onClick={doTest} disabled={!settings.prospecting.enabled}>Tester la connexion</Button>}>
-          <div className="col" style={{ gap: 12 }}>
-            {steps.map((s) => (
-              <div key={s.key} className="row top">
-                {s.done ? <CheckCircle2 size={18} color="var(--success)" /> : <Circle size={18} color="var(--muted)" />}
-                <div className="grow">
-                  <div className={s.done ? '' : 'strong'}>{s.label}</div>
-                  {!s.done && <div className="small muted">{s.hint}</div>}
-                </div>
-              </div>
-            ))}
-            {test && <Alert tone={test.ok ? 'success' : 'danger'}>{test.message} ({test.elapsed_ms} ms)</Alert>}
-            {!settings.prospecting.enabled && <div><Button variant="primary" icon={PlugZap} onClick={goSettings}>Ouvrir les réglages</Button></div>}
-          </div>
-        </Card>
-        <Card title="Feuille de route">
-          <div className="col" style={{ gap: 10 }}>
-            {ROADMAP.map((r) => (
-              <div key={r.version} className="row top">
-                {r.done ? <CheckCircle2 size={18} color="var(--success)" /> : <Circle size={18} color="var(--muted)" />}
-                <div className="grow">{r.label}</div>
-                <Badge tone={r.done ? 'success' : 'neutral'} plain>{r.version}</Badge>
-              </div>
-            ))}
-          </div>
-        </Card>
-      </div>
-      <Card title="Règles de fonctionnement">
-        <ul className="col" style={{ gap: 6, margin: 0, paddingLeft: 18 }}>
-          <li><b>Validation humaine obligatoire</b> : aucune fiche n'entre dans le CRM et aucun message ne part sans votre accord.</li>
-          <li><b>LinkedIn</b> : l'agent ne s'y connecte jamais (conditions d'utilisation). Il prépare le message, vous l'envoyez vous-même.</li>
-          <li><b>RGPD</b> : données professionnelles publiques uniquement, source conservée, liste d'opposition vérifiée avant chaque proposition, durée de conservation de {settings.prospecting.retention_months} mois.</li>
-          <li><b>Transparence</b> : chaque requête réseau est inscrite dans le journal (site, date, motif). Aucun service payant, aucune donnée envoyée à une IA en ligne.</li>
-          <li><b>Politesse</b> : respect de robots.txt et {settings.prospecting.crawl_delay_ms / 1000} s minimum entre deux pages d'un même site.</li>
-        </ul>
-      </Card>
-    </div>
   );
 }
 
@@ -148,7 +84,7 @@ function SettingsTab() {
   const badFollow = followList.some((n) => !Number.isInteger(n) || n < 1 || n > 60);
   const bookingBad = v.booking_url !== '' && !/^https:\/\/\S+$/.test(v.booking_url);
   const icsBad = v.calendar_ics_url !== '' && !/^https:\/\/\S+$/.test(v.calendar_ics_url);
-  const invalid = badDeps.length > 0 || badFollow || bookingBad || icsBad || v.headcount_ranges.length === 0;
+  const invalid = badDeps.length > 0 || badFollow || bookingBad || icsBad || v.headcount_ranges.length === 0 || !v.sender_title.trim() || !v.pitch.trim();
 
   const save = async () => {
     const next: ProspectingSettings = {
@@ -188,6 +124,19 @@ function SettingsTab() {
             Autorise Signal Desk à interroger l'annuaire public des entreprises et à consulter les sites des entreprises détectées.
             Désactivé, aucune requête ne sort de votre ordinateur. Toutes les requêtes sont visibles dans l'onglet « Journal réseau ».
           </p>
+          <Switch checked={v.auto_daily_run} onChange={(x) => set({ auto_daily_run: x })} label="Lancer automatiquement la tournée une fois par jour, à l'ouverture de Signal Desk" />
+        </div>
+      </Card>
+
+      <Card title="Vos messages">
+        <div className="col" style={{ gap: 12 }}>
+          <Field label="Votre présentation (après votre nom)" help={`Exemple : « Je suis ${settings.company.manager || 'Prénom Nom'}, ${v.sender_title} ».`}>
+            <input className="input" value={v.sender_title} onChange={(e) => set({ sender_title: e.target.value })} />
+          </Field>
+          <Field label="Votre offre en une phrase" help="Reprise dans les emails : « Mon métier : … ».">
+            <textarea className="input" rows={2} value={v.pitch} onChange={(e) => set({ pitch: e.target.value })} />
+          </Field>
+          <div className="small muted">Signature des emails : Paramètres → Emails. Nom, email et téléphone : Paramètres → Entreprise.</div>
         </div>
       </Card>
 
@@ -241,7 +190,7 @@ function SettingsTab() {
           <Field label="Lien public de réservation" help="Inséré dans chaque message : le prospect choisit lui-même un créneau." error={bookingBad ? "L'adresse doit commencer par https://" : null}>
             <input className="input" value={v.booking_url} placeholder="https://calendar.app.google/…" onChange={(e) => set({ booking_url: e.target.value.trim() })} />
           </Field>
-          <Field label="Adresse secrète iCal de votre agenda (facultatif)" help="Permettra de détecter automatiquement les rendez-vous pris (version 0.10.0). Elle reste sur votre ordinateur." error={icsBad ? "L'adresse doit commencer par https://" : null}>
+          <Field label="Adresse secrète iCal de votre agenda (facultatif)" help="Permet de détecter automatiquement les rendez-vous réservés par vos prospects. Elle reste sur votre ordinateur." error={icsBad ? "L'adresse doit commencer par https://" : null}>
             <input className="input" value={v.calendar_ics_url} placeholder="https://calendar.google.com/calendar/ical/…/basic.ics" onChange={(e) => set({ calendar_ics_url: e.target.value.trim() })} />
           </Field>
           <details>

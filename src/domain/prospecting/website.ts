@@ -1,0 +1,185 @@
+/**
+ * Identification du site d'une entreprise, sans service payant :
+ * 1. site déjà connu (saisi à la main) ;
+ * 2. OpenStreetMap (commerces cartographiés autour de l'adresse du siège) ;
+ * 3. déduction du nom de domaine à partir du nom ou de l'enseigne.
+ * Un site n'est retenu que s'il est vérifié : SIREN présent sur le site
+ * (mentions légales, obligatoires) → « vérifié » ; sinon nom + ville → « probable ».
+ */
+import type { NetResponse } from '@/lib/net';
+import type { Ctx } from '../context';
+import { agentFetch } from './net';
+import { fold, isParkedPage, parseHtml, type ParsedPage } from './html';
+
+export interface FetchedPage {
+  url: string;
+  res: NetResponse;
+  page: ParsedPage;
+}
+
+export interface WebsiteResult {
+  status: 'verifie' | 'trouve' | 'absent';
+  url: string | null;
+  how: string;
+  home?: FetchedPage;
+  legal?: FetchedPage;
+  attempts: number;
+}
+
+export interface CandidateIdentity {
+  name: string;
+  enseigne: string | null;
+  siren: string | null;
+  city: string | null;
+  postal_code: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  website?: string | null;
+}
+
+const LEGAL_WORDS = new Set(['sarl', 'sas', 'sasu', 'eurl', 'sa', 'sci', 'snc', 'selarl', 'selas', 'scop', 'ets', 'etablissements', 'etablissement', 'entreprise', 'societe', 'ste', 'groupe', 'holding', 'et', 'fils', 'cie', 'compagnie', 'france']);
+const STOP_WORDS = new Set(['de', 'du', 'des', 'la', 'le', 'les', 'l', 'd', 'a', 'au', 'aux', 'en', 'et', 'sur', 'chez']);
+
+function tokens(s: string): string[] {
+  return fold(s).split(' ').filter((t) => t && !LEGAL_WORDS.has(t));
+}
+
+/** Noms de domaine plausibles, du plus probable au moins probable. */
+export function domainGuesses(name: string, enseigne: string | null, max = 6): string[] {
+  const slugs = new Set<string>();
+  for (const src of [enseigne, name]) {
+    if (!src) continue;
+    const t = tokens(src);
+    const significant = t.filter((x) => !STOP_WORDS.has(x));
+    if (!significant.length) continue;
+    const joined = significant.join('');
+    const dashed = significant.join('-');
+    for (const sl of [joined, dashed, t.join('-')]) if (sl.length >= 4 && sl.length <= 40) slugs.add(sl);
+  }
+  const out: string[] = [];
+  for (const sl of slugs) for (const tld of ['fr', 'com']) out.push(`${sl}.${tld}`);
+  return [...new Set(out)].slice(0, max);
+}
+
+function sirenRegex(siren: string): RegExp {
+  return new RegExp(siren.split('').join('[\\s.\\u00a0]?'));
+}
+
+function isDnsError(msg: string): boolean {
+  return /dns|lookup|resolve|aucune adresse|name or service|no such host|nodename/i.test(msg);
+}
+
+async function getPage(ctx: Ctx, url: string, purpose: string, timeout = 12000): Promise<FetchedPage | { error: string }> {
+  try {
+    const res = await agentFetch(ctx, { url, headers: { accept: 'text/html,application/xhtml+xml', 'accept-language': 'fr-FR,fr;q=0.9' }, timeout_ms: timeout, max_bytes: 2_000_000, min_interval_ms: 1000 }, purpose);
+    return { url: res.url, res, page: parseHtml(res.body) };
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+function sameSite(a: string, b: string): boolean {
+  try {
+    const h = (u: string) => new URL(u).hostname.replace(/^www\./, '');
+    return h(a) === h(b);
+  } catch {
+    return false;
+  }
+}
+
+/** Lien vers les mentions légales (ou CGV) d'une page. */
+export function legalLink(home: FetchedPage): string | null {
+  const l = home.page.links.find((x) => /mentions|l[ée]gal|cgv|cgu|conditions g[ée]n[ée]rales|imprint|informations l[ée]gales/i.test(`${x.text} ${x.href}`));
+  if (!l) return null;
+  try {
+    const u = new URL(l.href, home.url).toString();
+    return sameSite(u, home.url) && /^https?:/.test(u) ? u : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Le site appartient-il bien à l'entreprise ? */
+export async function verifySite(ctx: Ctx, c: CandidateIdentity, home: FetchedPage): Promise<{ status: 'verifie' | 'trouve' | null; legal?: FetchedPage; how: string }> {
+  if (home.res.status >= 400 || !/html|^$/i.test(home.res.headers['content-type'] ?? 'text/html')) return { status: null, how: `réponse ${home.res.status}` };
+  if (isParkedPage(home.page, home.res.body)) return { status: null, how: 'nom de domaine non utilisé (page parking)' };
+  if (c.siren && sirenRegex(c.siren).test(home.page.text)) return { status: 'verifie', how: 'SIREN présent sur la page d\'accueil' };
+  let legal: FetchedPage | undefined;
+  const link = legalLink(home);
+  if (link) {
+    const r = await getPage(ctx, link, 'Vérification du site (mentions légales)');
+    if (!('error' in r) && r.res.status < 400) {
+      legal = r;
+      if (c.siren && sirenRegex(c.siren).test(r.page.text)) return { status: 'verifie', legal, how: 'SIREN présent dans les mentions légales' };
+    }
+  }
+  const hay = fold(`${home.page.title} ${home.page.text.slice(0, 15000)} ${legal?.page.text.slice(0, 15000) ?? ''}`);
+  const nameOk = [c.enseigne, c.name].some((n) => {
+    const t = n ? tokens(n).filter((x) => !STOP_WORDS.has(x) && x.length >= 3) : [];
+    return t.length > 0 && t.every((x) => hay.includes(x));
+  });
+  const placeOk = (c.city && hay.includes(fold(c.city))) || (c.postal_code && hay.includes(c.postal_code));
+  if (nameOk && placeOk) return { status: 'trouve', legal, how: 'nom et ville présents sur le site' };
+  return { status: null, legal, how: 'le site ne correspond pas à l\'entreprise' };
+}
+
+/** Cherche les sites cartographiés dans OpenStreetMap à proximité du siège. */
+export async function osmWebsites(ctx: Ctx, c: CandidateIdentity): Promise<string[]> {
+  if (c.latitude == null || c.longitude == null) return [];
+  const q = `[out:json][timeout:20];nwr(around:250,${c.latitude.toFixed(6)},${c.longitude.toFixed(6)})[~"^(contact:)?website$"~"."];out tags 40;`;
+  let res: NetResponse;
+  try {
+    res = await agentFetch(ctx, { url: `https://overpass-api.de/api/interpreter?data=${encodeURIComponent(q)}`, headers: { accept: 'application/json' }, timeout_ms: 25000, min_interval_ms: 2000 }, 'Recherche du site (OpenStreetMap)');
+  } catch {
+    return [];
+  }
+  if (res.status !== 200) return [];
+  let json: any;
+  try {
+    json = JSON.parse(res.body);
+  } catch {
+    return [];
+  }
+  const want = [c.enseigne, c.name].filter(Boolean).map((n) => tokens(n!).filter((x) => !STOP_WORDS.has(x) && x.length >= 3));
+  const out: string[] = [];
+  for (const el of json.elements ?? []) {
+    const t = el.tags ?? {};
+    const site = t.website ?? t['contact:website'];
+    if (!site) continue;
+    const label = fold(`${t.name ?? ''} ${t.brand ?? ''} ${t.operator ?? ''} ${site}`);
+    if (want.some((w) => w.length > 0 && w.every((x) => label.includes(x)))) out.push(/^https?:\/\//.test(site) ? site : `https://${site}`);
+  }
+  return [...new Set(out)].slice(0, 3);
+}
+
+export async function findWebsite(ctx: Ctx, c: CandidateIdentity, opts: { maxGuesses?: number; onProgress?: (m: string) => void } = {}): Promise<WebsiteResult> {
+  let attempts = 0;
+  const tryUrl = async (url: string, how: string): Promise<WebsiteResult | null | 'dns'> => {
+    attempts += 1;
+    const home = await getPage(ctx, url, 'Recherche du site');
+    if ('error' in home) return isDnsError(home.error) ? 'dns' : null;
+    const v = await verifySite(ctx, c, home);
+    if (!v.status) return null;
+    return { status: v.status, url: home.res.url, how: `${how} — ${v.how}`, home, legal: v.legal, attempts };
+  };
+  if (c.website) {
+    const r = await tryUrl(/^https?:\/\//.test(c.website) ? c.website : `https://${c.website}`, 'site saisi');
+    if (r && r !== 'dns') return r;
+  }
+  opts.onProgress?.('Recherche du site dans OpenStreetMap');
+  for (const url of await osmWebsites(ctx, c)) {
+    const r = await tryUrl(url, 'OpenStreetMap');
+    if (r && r !== 'dns') return r;
+  }
+  for (const domain of domainGuesses(c.name, c.enseigne, opts.maxGuesses ?? 6)) {
+    opts.onProgress?.(`Essai du domaine ${domain}`);
+    let r = await tryUrl(`https://www.${domain}/`, 'nom de domaine déduit');
+    if (r === 'dns') {
+      r = await tryUrl(`https://${domain}/`, 'nom de domaine déduit');
+      if (r === 'dns') continue;
+    }
+    if (!r) r = await tryUrl(`http://${domain}/`, 'nom de domaine déduit');
+    if (r && r !== 'dns') return r;
+  }
+  return { status: 'absent', url: null, how: 'aucun site trouvé (OpenStreetMap et noms de domaine probables)', attempts };
+}

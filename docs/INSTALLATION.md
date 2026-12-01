@@ -5,7 +5,7 @@
 1. Récupérez l'installateur :
    - soit l'artefact **SignalDesk-Windows** de la dernière exécution réussie du workflow GitHub Actions « Windows — tests et installateur » (onglet *Actions* du dépôt) ;
    - soit compilez-le vous-même (section 2).
-2. Lancez `Signal Desk_0.5.0_x64-setup.exe` (installation pour l'utilisateur courant, sans droits administrateur) ou le fichier `.msi`.
+2. Lancez `Signal Desk_0.6.0_x64-setup.exe` (installation pour l'utilisateur courant, sans droits administrateur) ou le fichier `.msi`.
 3. Windows SmartScreen peut afficher un avertissement car l'installateur n'est pas signé par un certificat de signature de code (payant). Cliquez sur « Informations complémentaires » puis « Exécuter quand même ».
 4. WebView2 est déjà présent sur Windows 10 (à jour) et 11. Sinon, l'installateur NSIS le télécharge depuis Microsoft (seule connexion réseau, au moment de l'installation).
 
@@ -60,8 +60,8 @@ powershell -ExecutionPolicy Bypass -File scripts\build-windows.ps1
 ```
 
 Résultat :
-- `src-tauri\target\release\bundle\nsis\Signal Desk_0.5.0_x64-setup.exe`
-- `src-tauri\target\release\bundle\msi\Signal Desk_0.5.0_x64_fr-FR.msi`
+- `src-tauri\target\release\bundle\nsis\Signal Desk_0.6.0_x64-setup.exe`
+- `src-tauri\target\release\bundle\msi\Signal Desk_0.6.0_x64_fr-FR.msi`
 
 ## 3. Lancer en développement
 
@@ -77,7 +77,8 @@ Mode navigateur (démonstration de l'interface uniquement, données en mémoire 
 
 | Commande | Portée |
 |---|---|
-| `npm test` | 96 tests : calculs, CRM, pipeline, devis, factures, avoirs, paiements, numérotation, PDF multipages, modèles importés, DOCX, signatures, sécurité, contrats, rapports, devis externes, statuts des prospects, agent de prospection (fondations) |
+| `npm test` | 103 tests : calculs, CRM, pipeline, devis, factures, avoirs, paiements, numérotation, PDF multipages, modèles importés, DOCX, signatures, sécurité, contrats, rapports, devis externes, statuts des prospects, agent de prospection (recherche, site, audit, score, messages, validation, relances, rendez-vous, rapport, RGPD) |
+| `LIVE=1 npx vitest run tests/live-sources.test.ts` | Annuaire des entreprises et OpenStreetMap réels (connexion requise) ; `LIVE_TOUR=1` : tournée réelle de 5 entreprises |
 | `cd src-tauri && cargo test` | 16 tests : SQLite paramétré, transactions, persistance, chemins de fichiers, sauvegarde / vérification / restauration, chiffrement, détection d'altération, garde-fous réseau |
 | `cd src-tauri && cargo test -- --ignored appel_reel` | Appel réel à l'annuaire public des entreprises (connexion Internet requise) |
 | `npm run typecheck` | Vérification TypeScript stricte |

@@ -28,7 +28,7 @@ const MAX_REDIRECTS: usize = 5;
 const DEFAULT_MAX_BYTES: u64 = 2 * 1024 * 1024;
 const HARD_MAX_BYTES: u64 = 5 * 1024 * 1024;
 const DEFAULT_TIMEOUT_MS: u64 = 15_000;
-const HARD_TIMEOUT_MS: u64 = 30_000;
+const HARD_TIMEOUT_MS: u64 = 90_000; // PageSpeed Insights peut prendre une minute
 const MIN_INTERVAL_MS: u64 = 250;
 const ALLOWED_HEADERS: &[&str] = &["accept", "accept-language"];
 

@@ -34,7 +34,14 @@ Chaque prospect a un statut qui suit le parcours de vente : **Nouveau → À con
 
 ## Agent de prospection
 
-Commercial → **Agent de prospection** (détails : AGENT-PROSPECTION.md). En version 0.5.0 : activez l'agent dans **Réglages** (sans cela, aucun accès réseau), testez la connexion, réglez vos cibles et votre lien de rendez-vous, enregistrez les oppositions RGPD et consultez le **Journal réseau**. La recherche automatique des entreprises arrive en 0.6.0.
+Commercial → **Agent de prospection** (mode d'emploi complet : AGENT-PROSPECTION.md).
+
+1. **Réglages** : activez l'agent, vérifiez cibles, présentation, offre et lien de rendez-vous.
+2. **Vue d'ensemble** : « Lancer la tournée maintenant » (ensuite automatique chaque jour à l'ouverture).
+3. **Prospects détectés** : ouvrez les fiches qualifiées, lisez l'audit et le score, **Valider et ajouter au CRM** ou **Écarter**.
+4. **Messages** : relisez, envoyez vous-même (messagerie, LinkedIn, téléphone), confirmez l'envoi : relances planifiées automatiquement.
+5. Sur la fiche du prospect, indiquez sa **réponse** (intéressé, rendez-vous pris, pas intéressé, STOP).
+6. **Rapports** : le bilan de chaque jour.
 
 ## Points clés
 

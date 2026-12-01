@@ -38,12 +38,7 @@ Mis à jour à chaque étape pour permettre de reprendre le développement sans 
 Voir docs/AGENT-PROSPECTION.md et docs/RGPD-PROSPECTION.md. Contraintes : aucun coût, validation humaine avant tout contact, aucune automatisation LinkedIn, CRM existant non modifié.
 
 - [x] 0.5.0 — Fondations : `net.rs` (réseau filtré), migration v5 (tables indépendantes), réglages `prospecting`, opposition, conservation, journal réseau, écran « Agent de prospection »
-- [ ] 0.6.0 — Recherche SIRENE (TPE/PME, toute la France, rotation, anti-doublon ; exclure `opposition_diffusion_commerciale` et la diffusion partielle)
-- [ ] 0.7.0 — Sites (OpenStreetMap + domaine vérifié) et audit SEO/technique, PageSpeed
-- [ ] 0.8.0 — Score sur 100, messages par modèles
-- [ ] 0.9.0 — Validation, envoi, lien de rendez-vous, relances
-- [ ] 0.10.0 — Rendez-vous via iCal
-- [ ] 0.11.0 — Rapport quotidien
+- [x] 0.6.0 — Agent opérationnel : recherche SIRENE (département × secteur × tranche, filtres opposition / réseaux / associations / concurrents / doublons CRM), sites (OpenStreetMap + domaines vérifiés par SIREN), audit (~30 contrôles + PageSpeed), score /100, messages (email, relances, LinkedIn, appel), validation → CRM, envoi par l'utilisateur, relances planifiées, réponses, rendez-vous via iCal, rapport quotidien, tournée automatique à l'ouverture (migration v6)
 
 ## Reprise du développement
 
@@ -56,3 +51,4 @@ Voir docs/RAPPORT.md (limites restantes et pistes). Commandes : `npm test`, `car
 - Fenêtre de signature Tauri : routeur restreint à l'écran de signature (isolation du CRM).
 - Test natif : binaire `cargo build` (devUrl) piloté par tauri-driver + WebKitWebDriver sous Xvfb.
 - v0.5.0 : l'appel réseau réel n'a pas pu être exécuté dans l'environnement de développement (proxy coupant la connexion, curl compris). Il est exécuté sur Windows par le workflow GitHub Actions (`cargo test -- --ignored appel_reel`).
+- v0.6.0 : essai réel de l'annuaire depuis l'environnement de développement — par défaut, l'annuaire renvoie d'abord les grands réseaux (hôtels, restauration rapide) : parcours par tranche d'effectif et exclusion des réseaux de plus de 3 établissements. Sur une page réelle, 15 entreprises sur 25 étaient opposées à la prospection (écartées). Sites et PageSpeed inaccessibles depuis cet environnement : vérifiés sur Windows par le workflow (tournée réelle de 5 entreprises, étape informative).

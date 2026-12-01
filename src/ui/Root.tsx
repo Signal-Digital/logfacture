@@ -18,6 +18,8 @@ import { Dashboard } from './pages/Dashboard';
 import { CompaniesPage } from './pages/Companies';
 import { CompanyDetail } from './pages/CompanyDetail';
 import { AgentPage } from './pages/prospecting/AgentPage';
+import { CandidateDetailPage } from './pages/prospecting/CandidateDetail';
+import { agentRunner, autoRunDue } from '@/domain/prospecting/runner';
 import { PipelinePage } from './pages/Pipeline';
 import { ActivitiesPage } from './pages/Activities';
 import { QuotesPage, QuoteNew, QuoteDetail } from './pages/Quotes';
@@ -129,10 +131,24 @@ function Shell() {
         const rec = await runRecurring(ctx.db);
         if (rec.prepared && automation.local_notifications) await platform.notify('Factures récurrentes', `${rec.prepared} brouillon(s) préparé(s)${rec.issued ? `, ${rec.issued} émise(s)` : ''}.`);
         await autoBackup();
+        await autoProspecting();
         if (expired || rec.prepared) invalidate();
       } catch (e) {
         console.error('Tâche de fond', e);
       }
+    };
+    // Tournée quotidienne de l'agent de prospection (si activée) : elle prépare, ne contacte personne.
+    const autoProspecting = async () => {
+      if (agentRunner.progress.running || !(await autoRunDue(ctx))) return;
+      agentRunner
+        .run(ctx, { reason: 'automatique' })
+        .then(async (r) => {
+          invalidate();
+          if (r?.run && (await getAllSettings(ctx.db)).automation.local_notifications) {
+            await platform.notify('Agent de prospection', `${r.pipeline.to_validate} prospect(s) à valider, ${r.pipeline.drafts_to_send} message(s) prêt(s) à envoyer.`);
+          }
+        })
+        .catch((e) => console.error('Tournée automatique', e));
     };
     const autoBackup = async () => {
       const s = await getAllSettings(ctx.db);
@@ -200,6 +216,7 @@ function getRouter(lock: () => void, canLock: boolean) {
         { path: 'clients', element: <CompaniesPage kind="client" /> },
         { path: 'pipeline', element: <PipelinePage /> },
         { path: 'agent', element: <AgentPage /> },
+        { path: 'agent/prospects/:id', element: <CandidateDetailPage /> },
         { path: 'activites', element: <ActivitiesPage /> },
         { path: 'devis', element: <QuotesPage /> },
         { path: 'devis/nouveau', element: <QuoteNew /> },

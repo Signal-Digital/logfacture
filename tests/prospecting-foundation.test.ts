@@ -34,7 +34,7 @@ describe('agent de prospection — fondations', () => {
     const { db } = await newCtx();
     const id = await createCompany(db, clientInput);
     const before = await getCompany(db, id);
-    expect(migrations[migrations.length - 1].version).toBe(5);
+    expect(migrations[migrations.length - 1].version).toBeGreaterThanOrEqual(5);
     const tables = (await db.all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table'")).map((t) => t.name);
     for (const t of ['prospect_searches', 'prospect_candidates', 'site_audits', 'audit_findings', 'outreach_drafts', 'agent_runs', 'agent_daily_reports', 'prospecting_optout', 'agent_http_log']) {
       expect(tables).toContain(t);
