@@ -15,14 +15,26 @@ const live = process.env.LIVE === '1';
 
 const nodeNet: NetClient = {
   async fetch(req) {
+    try {
+      return await rawFetch(req);
+    } catch (e: any) {
+      // Même forme de message que la commande native (« dns error » si le domaine n'existe pas).
+      const code = e?.cause?.code ?? '';
+      throw new Error(code === 'ENOTFOUND' || code === 'EAI_AGAIN' ? `Connexion impossible : dns error (${code})` : `Erreur réseau : ${code || e?.message}`);
+    }
+  },
+};
+
+async function rawFetch(req: Parameters<NetClient['fetch']>[0]) {
+  {
     const t = Date.now();
     const r = await fetch(req.url, { method: req.method ?? 'GET', headers: { 'user-agent': 'SignalDesk/test (prospection; respecte robots.txt)', ...(req.headers ?? {}) }, redirect: 'follow', signal: AbortSignal.timeout(req.timeout_ms ?? 30000) });
     const body = await r.text();
     const headers: Record<string, string> = {};
     r.headers.forEach((v, k) => (headers[k] = v));
     return { status: r.status, url: r.url, redirects: [], headers, body, bytes: body.length, truncated: false, elapsed_ms: Date.now() - t };
-  },
-};
+  }
+}
 
 describe.skipIf(!live)('sources réelles', () => {
   it("annuaire des entreprises : format attendu et filtres", async () => {
@@ -82,7 +94,30 @@ describe.skipIf(process.env.LIVE_TOUR !== '1')('tournée réelle', () => {
       const a = await loadAudit(ctx.db, c.id);
       console.log(`\n${c.score}/100 ${c.name} (${c.city}) — ${c.website ?? 'pas de site'} [${c.website_status}] ${c.email ?? ''} ${c.phone ?? ''}\n  ${(a?.findings ?? []).filter((f) => f.severity !== 'info').map((f) => f.message).join(' | ')}`);
     }
+    for (const l of await ctx.db.all<any>("SELECT host, path, status, error FROM agent_http_log WHERE purpose LIKE 'Recherche du site%' OR purpose LIKE 'Vérification%' ORDER BY id")) {
+      console.log(`  http ${l.host}${l.path.slice(0, 40)} → ${l.status ?? ''} ${l.error ?? ''}`);
+    }
     const d = (await listDrafts(ctx.db)).find((x) => x.channel === 'email');
     if (d) console.log(`\n--- EMAIL ---\n${d.subject}\n${d.body}`);
   }, 900000);
+});
+
+describe.skipIf(!live)('audit réel', () => {
+  it("audit d'un site public réel (pages, robots.txt, sitemap, PageSpeed)", async () => {
+    const { auditSite } = await import('@/domain/prospecting/audit');
+    const { parseHtml } = await import('@/domain/prospecting/html');
+    const ctx = await newCtx();
+    await patchSetting(ctx.db, 'prospecting', { enabled: true, max_pages_per_site: 3, crawl_delay_ms: 1000 });
+    ctx.net = nodeNet;
+    const s = await getSetting(ctx.db, 'prospecting');
+    const res = await nodeNet.fetch({ url: 'https://www.economie.gouv.fr/' });
+    expect(res.status).toBe(200);
+    const home = { url: res.url, res, page: parseHtml(res.body) };
+    expect(home.page.title.length).toBeGreaterThan(3);
+    const a = await auditSite(ctx, home, undefined, s, 'Paris', { pagespeed: true });
+    console.log('audit réel :', JSON.stringify({ title: a.data.title, cms: a.data.cms, pages: a.data.pages.length, sitemap: a.data.sitemap, robots: a.data.robots, pagespeed: a.data.pagespeed, pagespeed_error: a.data.pagespeed_error, findings: a.findings.map((f) => f.code) }));
+    expect(a.data.https).toBe(true);
+    expect(a.data.robots).toBe(true);
+    expect(a.findings.map((f) => f.code)).not.toContain('no_viewport');
+  }, 180000);
 });
