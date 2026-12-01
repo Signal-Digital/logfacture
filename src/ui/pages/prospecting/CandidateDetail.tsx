@@ -14,7 +14,7 @@ import { addOptout } from '@/domain/prospecting/compliance';
 import { displayName } from '@/domain/prospecting/sirene';
 import { HEADCOUNT_RANGES } from '@/domain/settings';
 import { formatDate } from '@/lib/format';
-import { DraftCard, ScoreBadge, useRunner } from './agentUi';
+import { DraftCard, ScoreBadge, linkedinSearchUrl, useRunner } from './agentUi';
 
 const SEV_TONE: Record<string, string> = { critique: 'danger', important: 'warning', mineur: 'info', info: 'neutral' };
 const SEV_LABEL: Record<string, string> = { critique: 'Critique', important: 'Important', mineur: 'Mineur', info: 'Info' };
@@ -107,7 +107,7 @@ export function CandidateDetailPage() {
               <div><span className="muted">LinkedIn : </span>{c.linkedin_url ? <a href="#" onClick={(e) => { e.preventDefault(); platform.openUrl(c.linkedin_url!); }}>profil</a> : '—'}</div>
               <div className="row wrap" style={{ marginTop: 6 }}>
                 <Button size="sm" icon={Search} onClick={() => platform.openUrl(`https://www.google.com/search?q=${encodeURIComponent(`${name} ${c.city ?? ''}`)}`)}>Chercher sur Google</Button>
-                <Button size="sm" icon={Search} onClick={() => platform.openUrl(`https://www.linkedin.com/search/results/people/?keywords=${encodeURIComponent(exec ? `${exec.first_name} ${exec.last_name} ${name}` : name)}`)}>Chercher sur LinkedIn</Button>
+                <Button size="sm" icon={Search} onClick={() => platform.openUrl(linkedinSearchUrl(exec, name))}>{exec ? 'Chercher le dirigeant sur LinkedIn' : "Chercher l'entreprise sur LinkedIn"}</Button>
               </div>
               <div className="tiny muted">Recherches ouvertes dans votre navigateur, par vous : l'agent ne consulte jamais LinkedIn.</div>
             </div>
@@ -169,7 +169,7 @@ export function CandidateDetailPage() {
           <Card title="Messages" actions={c.status !== 'oppose' && <Button size="sm" icon={RefreshCw} onClick={() => run(() => generateDrafts(ctx.db, id, { replace: true }), 'Messages régénérés')}>{data.drafts.length ? 'Régénérer' : 'Préparer les messages'}</Button>}>
             {!data.drafts.length ? <div className="muted">Aucun message préparé.</div> : (
               <div className="col" style={{ gap: 12 }}>
-                {data.drafts.map((d) => <DraftCard key={d.id} draft={d} candidateId={id} candidateName={name} inCrm={inCrm} linkedinUrl={c.linkedin_url} linkedinQuery={exec ? `${exec.first_name} ${exec.last_name} ${name}` : `${name} ${c.city ?? ''}`} />)}
+                {data.drafts.map((d) => <DraftCard key={d.id} draft={d} candidateId={id} candidateName={name} inCrm={inCrm} linkedinUrl={c.linkedin_url} linkedinSearch={linkedinSearchUrl(exec, name)} />)}
               </div>
             )}
           </Card>

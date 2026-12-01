@@ -275,6 +275,8 @@ export interface DraftRow extends Draft {
   candidate_name: string;
   candidate_enseigne: string | null;
   candidate_city: string | null;
+  candidate_executives: string;
+  candidate_linkedin: string | null;
   candidate_status: CandidateStatus;
   candidate_score: number | null;
 }
@@ -320,7 +322,7 @@ export async function listDrafts(db: Db, f: { status?: Draft['status'] | 'a_trai
   else if (f.status) { where.push('d.status = ?'); params.push(f.status); }
   if (f.candidateId) { where.push('d.candidate_id = ?'); params.push(f.candidateId); }
   return db.all<DraftRow>(
-    `SELECT d.*, c.name AS candidate_name, c.enseigne AS candidate_enseigne, c.city AS candidate_city, c.status AS candidate_status, c.score AS candidate_score
+    `SELECT d.*, c.name AS candidate_name, c.enseigne AS candidate_enseigne, c.city AS candidate_city, c.executives AS candidate_executives, c.linkedin_url AS candidate_linkedin, c.status AS candidate_status, c.score AS candidate_score
      FROM outreach_drafts d JOIN prospect_candidates c ON c.id = d.candidate_id
      ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
      ORDER BY CASE d.status WHEN 'approuve' THEN 0 WHEN 'brouillon' THEN 1 WHEN 'planifie' THEN 2 ELSE 3 END, IFNULL(d.scheduled_for, d.created_at), IFNULL(c.score, 0) DESC, d.step, d.channel

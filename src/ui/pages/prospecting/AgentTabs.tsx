@@ -7,12 +7,12 @@ import { Alert, Badge, Button, Card, Empty, Kpi, Loading, Progress } from '../..
 import { agentRunner } from '@/domain/prospecting/runner';
 import { setupChecklist } from '@/domain/prospecting/overview';
 import { testConnection, type ConnectionTest } from '@/domain/prospecting/net';
-import { CANDIDATE_STATUS, WEBSITE_STATUS, listCandidates, listDrafts, type CandidateStatus } from '@/domain/prospecting/candidates';
+import { CANDIDATE_STATUS, WEBSITE_STATUS, executivesOf, listCandidates, listDrafts, type CandidateStatus } from '@/domain/prospecting/candidates';
 import { listReports, reportText, type DailyReport } from '@/domain/prospecting/report';
 import { displayName } from '@/domain/prospecting/sirene';
 import { HEADCOUNT_RANGES } from '@/domain/settings';
 import { formatDate, formatDateTime } from '@/lib/format';
-import { DraftCard, ScoreBadge, useRunner } from './agentUi';
+import { DraftCard, ScoreBadge, linkedinSearchUrl, useRunner } from './agentUi';
 
 export function OverviewTab({ goSettings }: { goSettings: () => void }) {
   const { ctx, settings, run, platform, toast } = useApp();
@@ -211,7 +211,7 @@ export function MessagesTab() {
       {loading && !data ? <Loading /> : !data?.length ? <Card><Empty icon={Inbox} title="Aucun message" text={view === 'a_traiter' ? 'Les messages préparés par la tournée apparaîtront ici.' : undefined} /></Card> : (
         <div className="col" style={{ gap: 12 }}>
           {data.map((d) => (
-            <DraftCard key={d.id} draft={d} showCandidate candidateId={d.candidate_id!} candidateName={displayName({ name: d.candidate_name, enseigne: d.candidate_enseigne })} inCrm={d.candidate_status === 'ajoute_crm'} linkedinQuery={`${displayName({ name: d.candidate_name, enseigne: d.candidate_enseigne })} ${d.candidate_city ?? ''}`} />
+            <DraftCard key={d.id} draft={d} showCandidate candidateId={d.candidate_id!} candidateName={displayName({ name: d.candidate_name, enseigne: d.candidate_enseigne })} inCrm={d.candidate_status === 'ajoute_crm'} linkedinUrl={d.candidate_linkedin} linkedinSearch={linkedinSearchUrl(executivesOf({ executives: d.candidate_executives })[0], displayName({ name: d.candidate_name, enseigne: d.candidate_enseigne }))} />
           ))}
         </div>
       )}

@@ -46,6 +46,17 @@ export function stepLabel(d: Pick<Draft, 'channel' | 'step'>): string {
   return d.step === 0 ? 'Premier email' : `Relance n° ${d.step}`;
 }
 
+/**
+ * Recherche LinkedIn ouverte dans votre navigateur : le dirigeant (personnes) s'il est connu,
+ * sinon la page de l'entreprise (entreprises). Le nom de la ville est omis : il fait échouer la recherche.
+ */
+export function linkedinSearchUrl(exec: { first_name?: string; last_name?: string } | undefined, companyName: string): string {
+  const person = exec ? [exec.first_name, exec.last_name].filter(Boolean).join(' ').trim() : '';
+  return person
+    ? `https://www.linkedin.com/search/results/people/?keywords=${encodeURIComponent(person)}`
+    : `https://www.linkedin.com/search/results/companies/?keywords=${encodeURIComponent(companyName)}`;
+}
+
 function linkedinParts(body: string): { note: string; message: string } {
   const m = body.match(/INVITATION[^\n]*\n([\s\S]*?)\n\nMESSAGE APRÈS ACCEPTATION :\n([\s\S]*)$/);
   return m ? { note: m[1].trim(), message: m[2].trim() } : { note: body, message: body };
@@ -55,13 +66,14 @@ function linkedinParts(body: string): { note: string; message: string } {
  * Carte d'un message : relecture, modification, puis envoi PAR VOUS
  * (messagerie, LinkedIn, téléphone) et confirmation.
  */
-export function DraftCard({ draft, candidateName, candidateId, inCrm, linkedinUrl, linkedinQuery, showCandidate }: {
+export function DraftCard({ draft, candidateName, candidateId, inCrm, linkedinUrl, linkedinSearch, showCandidate }: {
   draft: Draft;
   candidateName: string;
   candidateId: number;
   inCrm: boolean;
   linkedinUrl?: string | null;
-  linkedinQuery?: string;
+  /** Adresse de recherche LinkedIn (cf. linkedinSearchUrl). */
+  linkedinSearch?: string;
   showCandidate?: boolean;
 }) {
   const { ctx, run, confirm, platform, toast } = useApp();
@@ -102,7 +114,7 @@ export function DraftCard({ draft, candidateName, candidateId, inCrm, linkedinUr
     } else if (draft.channel === 'linkedin') {
       await platform.copyText(linkedinParts(body).note);
       await ctx.db.run("UPDATE outreach_drafts SET status = 'approuve', approved_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND status = 'brouillon'", [draft.id]);
-      const url = linkedinUrl || `https://www.linkedin.com/search/results/people/?keywords=${encodeURIComponent(linkedinQuery ?? candidateName)}`;
+      const url = linkedinUrl || linkedinSearch || linkedinSearchUrl(undefined, candidateName);
       await platform.openUrl(url);
       toast("Note d'invitation copiée. Sur LinkedIn : « Se connecter » → « Ajouter une note » → coller.", 'info');
     } else {
