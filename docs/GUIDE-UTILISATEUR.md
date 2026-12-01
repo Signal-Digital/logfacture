@@ -32,6 +32,10 @@ Chaque prospect a un statut qui suit le parcours de vente : **Nouveau → À con
 - **Pipeline commercial synchronisé** : chaque prospect a une carte dans le pipeline, placée dans l'étape correspondant à son statut. Changer le statut déplace la carte ; déplacer la carte change le statut (« Client gagné » demande toujours une confirmation). La première opportunité que vous créez pour un prospect remplace sa carte automatique ; si un prospect a plusieurs affaires, chacune suit son propre devis. Le lien étape ↔ statut se règle dans Paramètres → Pipeline.
 - **Mises à jour automatiques** (sans jamais faire reculer un statut) : appel ou email réalisé → Contacté ; rendez-vous ou audit réalisé → RDV / audit ; devis créé → Devis en préparation ; devis finalisé → Devis envoyé ; devis accepté ou signé → Gagné (la fiche devient client) ; devis refusé (et aucun autre en cours) → Perdu ; devis expiré → À recontacter. Chaque changement est inscrit dans la chronologie de la fiche.
 
+## Agent de prospection
+
+Commercial → **Agent de prospection** (détails : AGENT-PROSPECTION.md). En version 0.5.0 : activez l'agent dans **Réglages** (sans cela, aucun accès réseau), testez la connexion, réglez vos cibles et votre lien de rendez-vous, enregistrez les oppositions RGPD et consultez le **Journal réseau**. La recherche automatique des entreprises arrive en 0.6.0.
+
 ## Points clés
 
 - **Une facture émise ne se modifie pas et ne se supprime pas** : utilisez Actions → **Créer un avoir** (total ou partiel). Un avoir total passe la facture en « Annulée (avoir) ».

@@ -33,6 +33,18 @@ Mis à jour à chaque étape pour permettre de reprendre le développement sans 
 - [x] Phase 11 — 76 tests TS + 11 tests Rust, parcours UI Playwright, test natif Tauri/WebDriver
 - [x] Phase 12 — Workflow d'installateur Windows, documentation
 
+## Agent de prospection (à partir de la v0.5.0)
+
+Voir docs/AGENT-PROSPECTION.md et docs/RGPD-PROSPECTION.md. Contraintes : aucun coût, validation humaine avant tout contact, aucune automatisation LinkedIn, CRM existant non modifié.
+
+- [x] 0.5.0 — Fondations : `net.rs` (réseau filtré), migration v5 (tables indépendantes), réglages `prospecting`, opposition, conservation, journal réseau, écran « Agent de prospection »
+- [ ] 0.6.0 — Recherche SIRENE (TPE/PME, toute la France, rotation, anti-doublon ; exclure `opposition_diffusion_commerciale` et la diffusion partielle)
+- [ ] 0.7.0 — Sites (OpenStreetMap + domaine vérifié) et audit SEO/technique, PageSpeed
+- [ ] 0.8.0 — Score sur 100, messages par modèles
+- [ ] 0.9.0 — Validation, envoi, lien de rendez-vous, relances
+- [ ] 0.10.0 — Rendez-vous via iCal
+- [ ] 0.11.0 — Rapport quotidien
+
 ## Reprise du développement
 
 Voir docs/RAPPORT.md (limites restantes et pistes). Commandes : `npm test`, `cargo test` (src-tauri), `npx tauri dev`.
@@ -43,3 +55,4 @@ Voir docs/RAPPORT.md (limites restantes et pistes). Commandes : `npm test`, `car
 - Mode navigateur (sql.js en mémoire) conservé pour tester l'interface sans Windows ; signature ouverte dans le même onglet dans ce mode.
 - Fenêtre de signature Tauri : routeur restreint à l'écran de signature (isolation du CRM).
 - Test natif : binaire `cargo build` (devUrl) piloté par tauri-driver + WebKitWebDriver sous Xvfb.
+- v0.5.0 : l'appel réseau réel n'a pas pu être exécuté dans l'environnement de développement (proxy coupant la connexion, curl compris). Il est exécuté sur Windows par le workflow GitHub Actions (`cargo test -- --ignored appel_reel`).

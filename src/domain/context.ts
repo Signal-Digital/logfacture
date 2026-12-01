@@ -1,5 +1,6 @@
 import type { Db } from '@/lib/db';
 import type { FileStore } from '@/lib/files';
+import type { NetClient } from '@/lib/net';
 
 /** Contexte partagé par tous les services métier. */
 export interface Ctx {
@@ -7,6 +8,8 @@ export interface Ctx {
   files: FileStore;
   /** Conversion DOCX → PDF (LibreOffice ou Word) ; absente si aucun convertisseur. */
   convertDocx?: (docx: Uint8Array) => Promise<Uint8Array>;
+  /** Accès réseau de l'agent de prospection (application Windows uniquement). */
+  net?: NetClient;
 }
 
 /** Erreur métier : message destiné à l'utilisateur, sans détail technique. */

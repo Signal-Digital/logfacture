@@ -1,10 +1,10 @@
 [package]
 name = "signal-desk"
-version = "0.4.0"
+version = "0.5.0"
 description = "Signal Desk — CRM, devis, facturation et signatures (Signal Digital)"
 authors = ["Signal Digital"]
 edition = "2021"
-rust-version = "1.77"
+rust-version = "1.85"
 
 [lib]
 name = "signal_desk_lib"
@@ -29,9 +29,15 @@ hmac = "0.12"
 rand = "0.8"
 base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+# Accès réseau de l'agent de prospection (contrôlé dans net.rs) : TLS du système (Windows : SChannel).
+reqwest = { version = "0.13", default-features = false, features = ["native-tls", "charset", "http2", "system-proxy", "gzip", "deflate"] }
+tokio = { version = "1", features = ["net", "time", "sync"] }
+encoding_rs = "0.8"
+url = "2"
 
 [dev-dependencies]
 tempfile = "3"
+tokio = { version = "1", features = ["rt", "macros", "net", "time", "sync", "io-util"] }
 
 [profile.release]
 codegen-units = 1

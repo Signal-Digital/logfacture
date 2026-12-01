@@ -4,7 +4,7 @@ import type { Db } from '@/lib/db';
 export type EntityType =
   | 'entreprise' | 'contact' | 'opportunite' | 'activite' | 'prestation' | 'projet' | 'contrat'
   | 'devis' | 'facture' | 'paiement' | 'signature' | 'document' | 'modele' | 'parametres'
-  | 'sauvegarde' | 'securite' | 'email';
+  | 'sauvegarde' | 'securite' | 'email' | 'prospection';
 
 export async function logEvent(
   db: Db,

@@ -36,6 +36,10 @@ jobs:
         working-directory: src-tauri
         run: cargo test --release
 
+      - name: Test réseau réel (API Recherche d'entreprises, TLS Windows)
+        working-directory: src-tauri
+        run: cargo test --release -- --ignored appel_reel
+
       - name: Compiler l'application et l'installateur
         run: npx tauri build
 

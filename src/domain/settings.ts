@@ -108,6 +108,69 @@ export interface AutomationSettings {
   local_notifications: boolean;
 }
 
+/**
+ * Agent de prospection. Le réseau reste coupé tant que `enabled` est faux :
+ * aucune requête ne sort sans l'accord explicite de l'utilisateur.
+ */
+export interface ProspectingSettings {
+  enabled: boolean;
+  /** Entreprises analysées par jour (quota). */
+  daily_candidates: number;
+  /** Messages proposés à la validation par jour. */
+  daily_drafts: number;
+  /** Tranches d'effectif INSEE retenues (TPE et PME : 01 à 31). */
+  headcount_ranges: string[];
+  /** Départements ciblés ; vide = toute la France. */
+  departments: string[];
+  /** Codes ou préfixes NAF exclus (holdings, SCI, administrations…). */
+  excluded_naf: string[];
+  min_company_age_months: number;
+  /** Score minimal pour proposer un prospect. */
+  min_score: number;
+  /** Lien public de prise de rendez-vous (Google Agenda, Cal.com…). */
+  booking_url: string;
+  /** Adresse iCal privée de l'agenda, lue pour détecter les rendez-vous pris. */
+  calendar_ics_url: string;
+  /** Relances après le premier message, en jours. */
+  followup_days: number[];
+  /** Conservation des prospects non convertis, en mois (référence CNIL : 3 ans). */
+  retention_months: number;
+  /** Délai entre deux pages d'un même site (politesse), en millisecondes. */
+  crawl_delay_ms: number;
+  max_pages_per_site: number;
+  pagespeed_enabled: boolean;
+  /** Durée de conservation du journal réseau, en jours. */
+  http_log_days: number;
+}
+
+/** Tranches d'effectif INSEE (codes de la base SIRENE). */
+export const HEADCOUNT_RANGES: { code: string; label: string; size: 'TPE' | 'PME' | 'sans salarié' }[] = [
+  { code: '00', label: '0 salarié', size: 'sans salarié' },
+  { code: '01', label: '1 ou 2 salariés', size: 'TPE' },
+  { code: '02', label: '3 à 5 salariés', size: 'TPE' },
+  { code: '03', label: '6 à 9 salariés', size: 'TPE' },
+  { code: '11', label: '10 à 19 salariés', size: 'PME' },
+  { code: '12', label: '20 à 49 salariés', size: 'PME' },
+  { code: '21', label: '50 à 99 salariés', size: 'PME' },
+  { code: '22', label: '100 à 199 salariés', size: 'PME' },
+  { code: '31', label: '200 à 249 salariés', size: 'PME' },
+];
+
+/** Activités exclues par défaut : structures sans besoin de site commercial. */
+export const DEFAULT_EXCLUDED_NAF = [
+  '64.20Z', // holdings
+  '64.30Z', // fonds de placement
+  '66.30Z', // gestion de fonds
+  '68.20A', // location de logements
+  '68.20B', // location de terrains et autres biens (SCI)
+  '70.10Z', // sièges sociaux
+  '84.', // administration publique
+  '94.', // organisations associatives, syndicats, cultes
+  '97.', // particuliers employeurs
+  '98.', // ménages
+  '99.', // organisations extraterritoriales
+];
+
 export interface AllSettings {
   company: CompanySettings;
   vat: VatSettings;
@@ -120,6 +183,7 @@ export interface AllSettings {
   appearance: AppearanceSettings;
   email: EmailSettings;
   automation: AutomationSettings;
+  prospecting: ProspectingSettings;
 }
 
 export const DEFAULT_SETTINGS: AllSettings = {
@@ -210,6 +274,24 @@ export const DEFAULT_SETTINGS: AllSettings = {
     signature: 'Giovani Zunino\nSignal Digital',
   },
   automation: { recurring_auto_issue: false, payment_reminders_auto: false, local_notifications: true },
+  prospecting: {
+    enabled: false,
+    daily_candidates: 50,
+    daily_drafts: 20,
+    headcount_ranges: ['01', '02', '03', '11', '12', '21', '22', '31'],
+    departments: [],
+    excluded_naf: DEFAULT_EXCLUDED_NAF,
+    min_company_age_months: 12,
+    min_score: 50,
+    booking_url: '',
+    calendar_ics_url: '',
+    followup_days: [4, 10],
+    retention_months: 36,
+    crawl_delay_ms: 1500,
+    max_pages_per_site: 6,
+    pagespeed_enabled: true,
+    http_log_days: 90,
+  },
 };
 
 export type SettingsKey = keyof AllSettings;

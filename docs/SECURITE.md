@@ -15,7 +15,8 @@
 | Sauvegardes chiffrées | AES-256-GCM, PBKDF2 600 000 itérations ; altération détectée. |
 | Politique de contenu (CSP) | La fenêtre n'exécute que le code de l'application ; aucune ressource distante. |
 | Erreurs | Messages compréhensibles, sans pile technique ni données sensibles. |
-| Confidentialité | Aucune télémétrie, aucun compte, aucun appel réseau. Seules les actions que vous déclenchez ouvrent une application externe (messagerie, navigateur, visionneuse PDF). |
+| Confidentialité | Aucune télémétrie, aucun compte. Seules les actions que vous déclenchez ouvrent une application externe (messagerie, navigateur, visionneuse PDF). Seule exception : l'agent de prospection, **désactivé par défaut**, dont chaque requête est filtrée et consignée (cf. AGENT-PROSPECTION.md). |
+| Réseau de l'agent | Commande native unique : http/https, ports 80/443, GET/HEAD, adresses privées et locales refusées (DNS et redirections), taille et durée plafonnées, cadence par site, journal consultable. |
 
 ## Limites (à connaître)
 

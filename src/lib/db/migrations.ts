@@ -624,6 +624,155 @@ UPDATE pipeline_stages SET status_key = 'client' WHERE kind = 'won';
 UPDATE pipeline_stages SET status_key = 'perdu' WHERE kind = 'lost';
 `,
   },
+  {
+    version: 5,
+    name: 'agent de prospection (tables indépendantes)',
+    sql: `
+-- Module « Agent de prospection » : uniquement des tables nouvelles.
+-- Les tables existantes du CRM ne sont pas modifiées ; un prospect détecté
+-- n'entre dans « companies » qu'après validation par l'utilisateur.
+CREATE TABLE prospect_searches (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL CHECK (length(trim(name)) > 0),
+  criteria TEXT NOT NULL DEFAULT '{}',
+  cursor TEXT NOT NULL DEFAULT '{}',
+  active INTEGER NOT NULL DEFAULT 1,
+  last_run_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+
+CREATE TABLE prospect_candidates (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  siren TEXT,
+  siret TEXT,
+  name TEXT NOT NULL CHECK (length(trim(name)) > 0),
+  legal_form TEXT,
+  naf_code TEXT,
+  naf_label TEXT,
+  headcount_range TEXT,
+  created_on TEXT,
+  address TEXT,
+  postal_code TEXT,
+  city TEXT,
+  department TEXT,
+  website TEXT,
+  website_status TEXT NOT NULL DEFAULT 'inconnu'
+    CHECK (website_status IN ('inconnu','trouve','verifie','absent','a_verifier','hors_ligne')),
+  email TEXT,
+  phone TEXT,
+  linkedin_url TEXT,
+  executives TEXT NOT NULL DEFAULT '[]',
+  source TEXT NOT NULL,
+  source_ref TEXT,
+  search_id INTEGER REFERENCES prospect_searches(id) ON DELETE SET NULL,
+  status TEXT NOT NULL DEFAULT 'nouveau'
+    CHECK (status IN ('nouveau','analyse','qualifie','ecarte','ajoute_crm','oppose')),
+  score INTEGER CHECK (score IS NULL OR (score BETWEEN 0 AND 100)),
+  score_detail TEXT,
+  reject_reason TEXT,
+  company_id INTEGER REFERENCES companies(id) ON DELETE SET NULL,
+  duplicate_company_id INTEGER REFERENCES companies(id) ON DELETE SET NULL,
+  found_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  analysed_at TEXT,
+  decided_at TEXT,
+  last_contact_at TEXT,
+  purge_after TEXT,
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE UNIQUE INDEX ux_prospect_candidates_siren ON prospect_candidates(siren) WHERE siren IS NOT NULL;
+CREATE INDEX idx_prospect_candidates_status ON prospect_candidates(status, score);
+CREATE INDEX idx_prospect_candidates_purge ON prospect_candidates(purge_after);
+
+CREATE TABLE site_audits (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  candidate_id INTEGER NOT NULL REFERENCES prospect_candidates(id) ON DELETE CASCADE,
+  url TEXT NOT NULL,
+  final_url TEXT,
+  http_status INTEGER,
+  https INTEGER,
+  response_ms INTEGER,
+  cms TEXT,
+  mobile_viewport INTEGER,
+  data TEXT NOT NULL DEFAULT '{}',
+  pagespeed TEXT,
+  fetched_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX idx_site_audits_candidate ON site_audits(candidate_id);
+
+CREATE TABLE audit_findings (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  audit_id INTEGER NOT NULL REFERENCES site_audits(id) ON DELETE CASCADE,
+  code TEXT NOT NULL,
+  category TEXT NOT NULL CHECK (category IN ('seo','technique','performance','mobile','securite','legal','contenu')),
+  severity TEXT NOT NULL CHECK (severity IN ('info','mineur','important','critique')),
+  message TEXT NOT NULL,
+  evidence TEXT,
+  service TEXT
+);
+CREATE INDEX idx_audit_findings_audit ON audit_findings(audit_id);
+
+CREATE TABLE outreach_drafts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  candidate_id INTEGER REFERENCES prospect_candidates(id) ON DELETE CASCADE,
+  company_id INTEGER REFERENCES companies(id) ON DELETE SET NULL,
+  channel TEXT NOT NULL CHECK (channel IN ('email','linkedin')),
+  step INTEGER NOT NULL DEFAULT 0,
+  recipient TEXT,
+  subject TEXT,
+  body TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'brouillon' CHECK (status IN ('brouillon','approuve','envoye','rejete','annule')),
+  scheduled_for TEXT,
+  approved_at TEXT,
+  sent_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX idx_outreach_drafts_status ON outreach_drafts(status, scheduled_for);
+
+CREATE TABLE agent_runs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind TEXT NOT NULL,
+  started_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  ended_at TEXT,
+  status TEXT NOT NULL DEFAULT 'en_cours' CHECK (status IN ('en_cours','termine','erreur','interrompu')),
+  stats TEXT NOT NULL DEFAULT '{}',
+  error TEXT
+);
+
+CREATE TABLE agent_daily_reports (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  day TEXT NOT NULL UNIQUE,
+  data TEXT NOT NULL DEFAULT '{}',
+  generated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+
+-- Liste d'opposition (RGPD) : consultée avant toute détection, tout brouillon et tout ajout au CRM.
+CREATE TABLE prospecting_optout (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind TEXT NOT NULL CHECK (kind IN ('siren','domaine','email')),
+  value TEXT NOT NULL CHECK (length(trim(value)) > 0),
+  reason TEXT,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  UNIQUE (kind, value)
+);
+
+-- Journal de transparence : chaque requête réseau de l'agent est consignée.
+CREATE TABLE agent_http_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  method TEXT NOT NULL,
+  host TEXT NOT NULL,
+  path TEXT NOT NULL,
+  status INTEGER,
+  bytes INTEGER,
+  elapsed_ms INTEGER,
+  purpose TEXT NOT NULL,
+  error TEXT
+);
+CREATE INDEX idx_agent_http_log_at ON agent_http_log(at);
+`,
+  },
 ];
 
 export async function migrate(db: Db): Promise<number> {

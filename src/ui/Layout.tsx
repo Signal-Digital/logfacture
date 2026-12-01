@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import {
   Bell, BarChart3, BookOpen, Briefcase, Building2, CalendarCheck, ChevronsLeft, CreditCard, FileSignature, FileText, FolderKanban,
-  FolderOpen, KanbanSquare, LayoutDashboard, Lock, Moon, Package, Plus, Receipt, Repeat, Search, Settings, Sun, Target, UserPlus, Users,
+  Bot, FolderOpen, KanbanSquare, LayoutDashboard, Lock, Moon, Package, Plus, Receipt, Repeat, Search, Settings, Sun, Target, UserPlus, Users,
 } from 'lucide-react';
 import { useApp, useData } from './core/app';
 import { globalSearch, type SearchHit } from '@/domain/search';
@@ -20,6 +20,7 @@ const NAV: { section: string; items: { to: string; label: string; icon: any; cou
     section: 'Commercial',
     items: [
       { to: '/prospects', label: 'Prospects', icon: Target },
+      { to: '/agent', label: 'Agent de prospection', icon: Bot },
       { to: '/entreprises', label: 'Entreprises et contacts', icon: Building2 },
       { to: '/pipeline', label: 'Pipeline commercial', icon: KanbanSquare },
       { to: '/activites', label: 'Activités et relances', icon: CalendarCheck, countKey: 'late' },

@@ -2,12 +2,14 @@
 //!
 //! Expose à l'interface un ensemble restreint de commandes : accès SQLite
 //! paramétré, fichiers confinés au dossier de données, sauvegardes et
-//! conversion DOCX. Aucune donnée n'est envoyée sur le réseau par ce module.
+//! conversion DOCX. Le seul accès réseau est celui de l'agent de prospection
+//! (module `net`), désactivé tant que l'utilisateur ne l'a pas activé.
 
 pub mod backup;
 pub mod convert;
 pub mod db;
 pub mod files;
+pub mod net;
 
 use base64::Engine;
 use serde_json::{Map, Value as Json};
@@ -20,6 +22,7 @@ pub const DB_FILE: &str = "signal-desk.sqlite";
 pub struct AppState {
     pub db: Mutex<db::Database>,
     pub data_dir: PathBuf,
+    pub net: net::Net,
 }
 
 impl AppState {
@@ -59,6 +62,12 @@ fn app_info(state: tauri::State<AppState>, app: tauri::AppHandle) -> AppInfo {
         version: env!("CARGO_PKG_VERSION").into(),
         os: std::env::consts::OS.into(),
     }
+}
+
+/// Requête réseau contrôlée de l'agent de prospection (cf. `net.rs`).
+#[tauri::command]
+async fn net_fetch(state: tauri::State<'_, AppState>, req: net::NetRequest) -> CmdResult<net::NetResponse> {
+    state.net.fetch(req).await
 }
 
 #[tauri::command]
@@ -209,7 +218,8 @@ pub fn run() {
             let data_dir = app.path().app_data_dir().expect("dossier de données introuvable");
             std::fs::create_dir_all(data_dir.join(files::FILES_DIR))?;
             let database = db::Database::open(data_dir.join(DB_FILE)).map_err(std::io::Error::other)?;
-            app.manage(AppState { db: Mutex::new(database), data_dir });
+            let net = net::Net::new().map_err(std::io::Error::other)?;
+            app.manage(AppState { db: Mutex::new(database), data_dir, net });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -230,6 +240,7 @@ pub fn run() {
             backup_restore,
             converters_detect,
             docx_to_pdf,
+            net_fetch,
         ])
         .run(tauri::generate_context!())
         .expect("erreur au lancement de Signal Desk");

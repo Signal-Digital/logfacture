@@ -9,6 +9,7 @@ import { tauriDriver } from '@/lib/db/tauriDriver';
 import { base64ToBytes, bytesToBase64 } from '@/lib/crypto';
 import type { FileStore } from '@/lib/files';
 import type { AppInfo, Platform } from './types';
+import type { NetRequest, NetResponse } from '@/lib/net';
 
 const files: FileStore = {
   write: async (rel, data) => {
@@ -26,6 +27,7 @@ export async function createTauriPlatform(): Promise<Platform> {
   const ctx = {
     db,
     files,
+    net: { fetch: (req: NetRequest) => invoke<NetResponse>('net_fetch', { req }) },
     convertDocx: converters.libreoffice || converters.word ? async (docx: Uint8Array) => base64ToBytes(await invoke<string>('docx_to_pdf', { docxB64: bytesToBase64(docx) })) : undefined,
   };
   return {

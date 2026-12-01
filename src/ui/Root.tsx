@@ -17,6 +17,7 @@ import { Layout } from './Layout';
 import { Dashboard } from './pages/Dashboard';
 import { CompaniesPage } from './pages/Companies';
 import { CompanyDetail } from './pages/CompanyDetail';
+import { AgentPage } from './pages/prospecting/AgentPage';
 import { PipelinePage } from './pages/Pipeline';
 import { ActivitiesPage } from './pages/Activities';
 import { QuotesPage, QuoteNew, QuoteDetail } from './pages/Quotes';
@@ -198,6 +199,7 @@ function getRouter(lock: () => void, canLock: boolean) {
         { path: 'contacts', element: <Navigate to="/entreprises?onglet=contacts" replace /> },
         { path: 'clients', element: <CompaniesPage kind="client" /> },
         { path: 'pipeline', element: <PipelinePage /> },
+        { path: 'agent', element: <AgentPage /> },
         { path: 'activites', element: <ActivitiesPage /> },
         { path: 'devis', element: <QuotesPage /> },
         { path: 'devis/nouveau', element: <QuoteNew /> },
