@@ -139,6 +139,8 @@ export interface ProspectingSettings {
   crawl_delay_ms: number;
   max_pages_per_site: number;
   pagespeed_enabled: boolean;
+  /** Clé gratuite Google (facultative) pour relever le quota de PageSpeed Insights. */
+  pagespeed_api_key: string;
   /** Durée de conservation du journal réseau, en jours. */
   http_log_days: number;
   /** Lance automatiquement la tournée quotidienne à l'ouverture de Signal Desk. */
@@ -296,6 +298,7 @@ export const DEFAULT_SETTINGS: AllSettings = {
     crawl_delay_ms: 1500,
     max_pages_per_site: 6,
     pagespeed_enabled: true,
+    pagespeed_api_key: '',
     http_log_days: 90,
     auto_daily_run: true,
     sender_title: 'développeur web indépendant et consultant SEO',

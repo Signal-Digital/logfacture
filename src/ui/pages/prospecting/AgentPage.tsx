@@ -183,6 +183,13 @@ function SettingsTab() {
         <div style={{ marginTop: 12 }}>
           <Switch checked={v.pagespeed_enabled} onChange={(x) => set({ pagespeed_enabled: x })} label="Mesurer la performance avec Google PageSpeed Insights (gratuit)" />
         </div>
+        {v.pagespeed_enabled && (
+          <div style={{ marginTop: 12 }}>
+            <Field label="Clé PageSpeed (facultative, gratuite)" help="Sans clé, le quota gratuit est vite atteint. Créez une clé gratuite : console.cloud.google.com → API et services → Identifiants → Créer une clé API, puis activez « PageSpeed Insights API ». Cette API est gratuite (quota quotidien) ; Google ne demande normalement pas de moyen de paiement pour elle.">
+              <input className="input" value={v.pagespeed_api_key} onChange={(e) => set({ pagespeed_api_key: e.target.value.trim() })} placeholder="AIza…" autoComplete="off" />
+            </Field>
+          </div>
+        )}
       </Card>
 
       <Card title="Prise de rendez-vous">

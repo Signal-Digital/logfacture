@@ -5,7 +5,7 @@ import { listOpportunities, listStages } from '@/domain/pipeline';
 import { patchSetting, getSetting } from '@/domain/settings';
 import type { NetClient, NetRequest, NetResponse } from '@/lib/net';
 import { parseHtml, parseRobots, robotsAllows, isParkedPage } from '@/domain/prospecting/html';
-import { domainGuesses, findWebsite } from '@/domain/prospecting/website';
+import { domainGuesses, findWebsite, verifySite } from '@/domain/prospecting/website';
 import { buildSearchUrl, mapSireneResult, titleCase } from '@/domain/prospecting/sirene';
 import { computeScore } from '@/domain/prospecting/scoring';
 import { proposeSlots } from '@/domain/prospecting/messages';
@@ -169,6 +169,16 @@ describe('agent de prospection — briques', () => {
     const r = await findWebsite(ctx, { name: 'Plomberie Alpha', enseigne: null, siren: '123456789', city: 'Lyon', postal_code: '69001', latitude: 45.7, longitude: 4.8 });
     expect(r).toMatchObject({ status: 'a_verifier', url: 'https://www.plomberie-alpha.fr/' });
     expect(computeScore({ websiteStatus: 'a_verifier', findings: [], headcount: '02', createdOn: null, nafCode: '43.22A', hasEmail: false, hasPhone: false, hasExecutive: false, today: today() }).parts[0].points).toBe(10);
+  });
+
+  it('vérification : nom distinctif = nom de domaine accepté ; nom de métier générique refusé', async () => {
+    const ctx = await newCtx();
+    const page = (url: string, html: string) => ({ url, res: { status: 200, url, redirects: [], headers: { 'content-type': 'text/html' }, body: html, bytes: html.length, truncated: false, elapsed_ms: 100 }, page: parseHtml(html) });
+    const id = { siren: '999999999', city: 'Saint-Laurent-de-Mure', postal_code: '69720', latitude: null, longitude: null, enseigne: null };
+    const art = await verifySite(ctx, { ...id, name: 'Artigaz' }, page('https://www.artigaz.fr/', '<title>Artigaz — chauffage et gaz</title><body>Bienvenue chez Artigaz</body>'));
+    expect(art.status).toBe('trouve');
+    const gen = await verifySite(ctx, { ...id, name: 'Garage Durand' }, page('https://www.garagedurand.fr/', '<title>Garage Durand</title><body>Garage Durand à Brest</body>'));
+    expect(gen.status).toBeNull();
   });
 
   it('lecture iCal', () => {

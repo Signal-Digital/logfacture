@@ -51,7 +51,7 @@ jobs:
         run: npx vitest run tests/live-sources.test.ts -t "tournée réelle"
         env:
           LIVE_TOUR: '1'
-          N: '5'
+          N: '8'
 
       - name: Compiler l'application et l'installateur
         run: npx tauri build

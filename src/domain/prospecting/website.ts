@@ -39,6 +39,8 @@ export interface CandidateIdentity {
 }
 
 const LEGAL_WORDS = new Set(['sarl', 'sas', 'sasu', 'eurl', 'sa', 'sci', 'snc', 'selarl', 'selas', 'scop', 'ets', 'etablissements', 'etablissement', 'entreprise', 'societe', 'ste', 'groupe', 'holding', 'et', 'fils', 'cie', 'compagnie', 'france']);
+/** Mots de métier trop courants pour identifier une entreprise à eux seuls. */
+const GENERIC_WORDS = new Set(['garage', 'boulangerie', 'patisserie', 'boucherie', 'plomberie', 'plombier', 'electricite', 'electricien', 'menuiserie', 'maconnerie', 'peinture', 'renovation', 'batiment', 'btp', 'tp', 'travaux', 'transports', 'transport', 'taxi', 'ambulances', 'restaurant', 'cafe', 'bar', 'brasserie', 'pizzeria', 'hotel', 'coiffure', 'beaute', 'institut', 'cabinet', 'agence', 'immobilier', 'conseil', 'services', 'service', 'solutions', 'nettoyage', 'auto', 'automobiles', 'pharmacie', 'optique', 'fleurs', 'fleuriste', 'boutique', 'atelier', 'studio', 'design', 'consulting', 'pro', 'multi', 'distribution', 'commerce', 'location', 'formation', 'sante', 'medical', 'dentaire', 'infirmier', 'kine', 'paysage', 'jardin', 'chauffage', 'climatisation', 'energie', 'securite', 'informatique']);
 const STOP_WORDS = new Set(['de', 'du', 'des', 'la', 'le', 'les', 'l', 'd', 'a', 'au', 'aux', 'en', 'et', 'sur', 'chez']);
 
 function tokens(s: string): string[] {
@@ -121,27 +123,53 @@ export async function verifySite(ctx: Ctx, c: CandidateIdentity, home: FetchedPa
   });
   const placeOk = (c.city && hay.includes(fold(c.city))) || (c.postal_code && hay.includes(c.postal_code));
   if (nameOk && placeOk) return { status: 'trouve', legal, how: 'nom et ville présents sur le site' };
+  // Nom de marque distinctif (ex. « Artigaz », sans mot de métier générique) identique au nom de domaine et présent sur le site : site probable.
+  // Un nom comme « Garage Durand » exige en plus la ville (homonymes fréquents).
+  const host = (() => { try { return new URL(home.res.url).hostname.replace(/^www\./, '').split('.')[0].replace(/-/g, ''); } catch { return ''; } })();
+  const distinctive = [c.enseigne, c.name].some((n) => {
+    const t = n ? tokens(n).filter((x) => !STOP_WORDS.has(x)) : [];
+    const slug = t.join('');
+    return slug.length >= 5 && slug === host && !t.some((x) => GENERIC_WORDS.has(x)) && t.every((x) => x.length >= 4) && t.every((x) => hay.includes(x));
+  });
+  if (distinctive) return { status: 'trouve', legal, how: 'nom distinctif identique au nom de domaine' };
   return { status: null, legal, how: 'le site ne correspond pas à l\'entreprise' };
 }
 
 export const OVERPASS_HOSTS = ['overpass-api.de', 'overpass.private.coffee'];
 
 /** Cherche les sites cartographiés dans OpenStreetMap à proximité du siège. */
+/** Coupe-circuit : OpenStreetMap (service bénévole) est souvent saturé ; après 2 échecs, on ne l'interroge plus pendant 30 minutes. */
+const osmBreaker = { failures: 0, until: 0 };
+
+export function resetOsmBreaker() {
+  osmBreaker.failures = 0;
+  osmBreaker.until = 0;
+}
+
 export async function osmWebsites(ctx: Ctx, c: CandidateIdentity): Promise<string[]> {
   if (c.latitude == null || c.longitude == null) return [];
+  if (Date.now() < osmBreaker.until) return [];
   const q = `[out:json][timeout:20];nwr(around:250,${c.latitude.toFixed(6)},${c.longitude.toFixed(6)})[~"^(contact:)?website$"~"."];out tags 40;`;
   let res: NetResponse | null = null;
   // Serveur principal, puis serveur miroir si le premier est surchargé (fréquent aux heures de pointe).
   for (const host of OVERPASS_HOSTS) {
     try {
-      res = await agentFetch(ctx, { url: `https://${host}/api/interpreter?data=${encodeURIComponent(q)}`, headers: { accept: 'application/json' }, timeout_ms: 25000, min_interval_ms: 2000 }, 'Recherche du site (OpenStreetMap)');
+      res = await agentFetch(ctx, { url: `https://${host}/api/interpreter?data=${encodeURIComponent(q)}`, headers: { accept: 'application/json' }, timeout_ms: 12000, min_interval_ms: 2000 }, 'Recherche du site (OpenStreetMap)');
     } catch {
       res = null;
-      continue;
+      break; // délai dépassé : inutile d'insister sur le miroir
     }
     if (res.status === 200) break;
   }
-  if (!res || res.status !== 200) return [];
+  if (!res || res.status !== 200) {
+    osmBreaker.failures += 1;
+    if (osmBreaker.failures >= 2) {
+      osmBreaker.until = Date.now() + 30 * 60000;
+      osmBreaker.failures = 0;
+    }
+    return [];
+  }
+  osmBreaker.failures = 0;
   let json: any;
   try {
     json = JSON.parse(res.body);

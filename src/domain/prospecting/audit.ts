@@ -213,8 +213,8 @@ async function fetchText(ctx: Ctx, url: string, purpose: string, s: ProspectingS
 }
 
 /** PageSpeed Insights (gratuit, sans clé, quota limité) : performance, SEO, accessibilité en mobile. */
-export async function pageSpeed(ctx: Ctx, url: string): Promise<{ data: AuditData['pagespeed']; error?: string }> {
-  const api = `https://www.googleapis.com/pagespeedonline/v5/runPagespeed?url=${encodeURIComponent(url)}&strategy=mobile&category=performance&category=seo&category=accessibility&locale=fr`;
+export async function pageSpeed(ctx: Ctx, url: string, key = ''): Promise<{ data: AuditData['pagespeed']; error?: string }> {
+  const api = `https://www.googleapis.com/pagespeedonline/v5/runPagespeed?url=${encodeURIComponent(url)}&strategy=mobile&category=performance&category=seo&category=accessibility&locale=fr${key ? `&key=${encodeURIComponent(key)}` : ''}`;
   try {
     const res = await agentFetch(ctx, { url: api, headers: { accept: 'application/json' }, timeout_ms: 60000, max_bytes: 5_000_000, min_interval_ms: 1500 }, 'Mesure PageSpeed (Google)');
     if (res.status === 429) return { data: null, error: 'quota gratuit PageSpeed atteint' };
@@ -278,7 +278,7 @@ export async function auditSite(ctx: Ctx, home: FetchedPage, legal: FetchedPage 
   let psErr: string | undefined;
   if (opts.pagespeed && s.pagespeed_enabled) {
     opts.onProgress?.('Mesure PageSpeed (Google)');
-    const r = await pageSpeed(ctx, home.res.url);
+    const r = await pageSpeed(ctx, home.res.url, s.pagespeed_api_key.trim());
     ps = r.data;
     psErr = r.error;
     if (ps?.performance != null && ps.performance < 50) findings.push(finding('psi_perf_low', `${ps.performance}/100 sur mobile`));
