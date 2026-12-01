@@ -253,8 +253,17 @@ export async function discoverCompanies(
     const section = sections[cursor.s];
     const tranche = tranches[cursor.t] || undefined;
     opts.onProgress?.(`Annuaire : département ${dept}, secteur ${section}${tranche ? `, effectif ${tranche}` : ''}, page ${cursor.page}`);
-    const res = await agentFetch(ctx, { url: buildSearchUrl(s, dept, section, cursor.page, tranche), headers: { accept: 'application/json' }, min_interval_ms: 400, timeout_ms: 20000 }, 'Recherche d\'entreprises');
+    const url = buildSearchUrl(s, dept, section, cursor.page, tranche);
+    let res = await agentFetch(ctx, { url, headers: { accept: 'application/json' }, min_interval_ms: 400, timeout_ms: 20000 }, 'Recherche d\'entreprises');
     stats.requests += 1;
+    if (res.status === 429) {
+      // L'annuaire demande de ralentir : on attend (Retry-After, 10 s au plus) puis on réessaie une fois.
+      const wait = Math.min(10, Math.max(1, Number(res.headers['retry-after']) || 3));
+      opts.onProgress?.(`L'annuaire demande de ralentir : nouvelle tentative dans ${wait} s`);
+      await new Promise((r) => setTimeout(r, wait * 1000));
+      res = await agentFetch(ctx, { url, headers: { accept: 'application/json' }, min_interval_ms: 400, timeout_ms: 20000 }, 'Recherche d\'entreprises');
+      stats.requests += 1;
+    }
     if (res.status === 429) {
       opts.onProgress?.("L'annuaire limite le nombre de requêtes : reprise lors de la prochaine tournée.");
       break;

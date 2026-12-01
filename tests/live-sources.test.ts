@@ -41,7 +41,11 @@ describe.skipIf(!live)('sources réelles', () => {
     const ctx = await newCtx();
     await patchSetting(ctx.db, 'prospecting', { enabled: true, departments: ['69'] });
     const s = await getSetting(ctx.db, 'prospecting');
-    const res = await nodeNet.fetch({ url: buildSearchUrl(s, '69', 'I', 1, '02') });
+    let res = await nodeNet.fetch({ url: buildSearchUrl(s, '69', 'I', 1, '02') });
+    for (let i = 0; i < 3 && res.status === 429; i++) {
+      await new Promise((r) => setTimeout(r, 5000));
+      res = await nodeNet.fetch({ url: buildSearchUrl(s, '69', 'I', 1, '02') });
+    }
     expect(res.status, res.body.slice(0, 300)).toBe(200);
     const json = JSON.parse(res.body);
     expect(json.results.length).toBeGreaterThan(0);

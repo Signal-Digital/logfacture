@@ -77,7 +77,7 @@ Mode navigateur (démonstration de l'interface uniquement, données en mémoire 
 
 | Commande | Portée |
 |---|---|
-| `npm test` | 105 tests : calculs, CRM, pipeline, devis, factures, avoirs, paiements, numérotation, PDF multipages, modèles importés, DOCX, signatures, sécurité, contrats, rapports, devis externes, statuts des prospects, agent de prospection (recherche, site, audit, score, messages, validation, relances, rendez-vous, rapport, RGPD) |
+| `npm test` | 106 tests : calculs, CRM, pipeline, devis, factures, avoirs, paiements, numérotation, PDF multipages, modèles importés, DOCX, signatures, sécurité, contrats, rapports, devis externes, statuts des prospects, agent de prospection (recherche, site, audit, score, messages, validation, relances, rendez-vous, rapport, RGPD) |
 | `LIVE=1 npx vitest run tests/live-sources.test.ts` | Annuaire des entreprises et OpenStreetMap réels (connexion requise) ; `LIVE_TOUR=1` : tournée réelle de 5 entreprises |
 | `cd src-tauri && cargo test` | 16 tests : SQLite paramétré, transactions, persistance, chemins de fichiers, sauvegarde / vérification / restauration, chiffrement, détection d'altération, garde-fous réseau |
 | `cd src-tauri && cargo test -- --ignored appel_reel` | Appel réel à l'annuaire public des entreprises (connexion Internet requise) |

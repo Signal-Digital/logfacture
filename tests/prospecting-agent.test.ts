@@ -6,7 +6,7 @@ import { patchSetting, getSetting } from '@/domain/settings';
 import type { NetClient, NetRequest, NetResponse } from '@/lib/net';
 import { parseHtml, parseRobots, robotsAllows, isParkedPage } from '@/domain/prospecting/html';
 import { domainGuesses, findWebsite, verifySite } from '@/domain/prospecting/website';
-import { buildSearchUrl, mapSireneResult, titleCase } from '@/domain/prospecting/sirene';
+import { buildSearchUrl, discoverCompanies, mapSireneResult, titleCase } from '@/domain/prospecting/sirene';
 import { computeScore } from '@/domain/prospecting/scoring';
 import { proposeSlots } from '@/domain/prospecting/messages';
 import { parseIcs, icsDate } from '@/domain/prospecting/calendar';
@@ -183,6 +183,19 @@ describe('agent de prospection — briques', () => {
     const gen = await verifySite(ctx, { ...id, name: 'Garage Durand' }, page('https://www.garagedurand.fr/', '<title>Garage Durand</title><body>Garage Durand à Brest</body>'));
     expect(gen.status).toBeNull();
   });
+
+  it("l'annuaire demande de ralentir (429) : attente puis nouvel essai", async () => {
+    const { ctx } = await setupAgent();
+    let n = 0;
+    ctx.net = { async fetch(req) {
+      n += 1;
+      return n === 1 ? ok(req, '', { status: 429, headers: { 'retry-after': '1' } }) : ok(req, JSON.stringify(SIRENE_PAGE), { headers: { 'content-type': 'application/json' } });
+    } };
+    const s = await getSetting(ctx.db, 'prospecting');
+    const r = await discoverCompanies(ctx, s, 2, { maxRequests: 3 });
+    expect(r.added).toBe(2);
+    expect(r.requests).toBe(2);
+  }, 15000);
 
   it('lecture iCal', () => {
     const ev = parseIcs('BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:1@x\r\nDTSTART;TZID=Europe/Paris:20261210T100000\r\nSUMMARY:Échange découverte\\, Boulangerie\r\n Martin\r\nATTENDEE;CN=Paul:mailto:Contact@BoulangerieMartin.fr\r\nEND:VEVENT\r\nEND:VCALENDAR');
