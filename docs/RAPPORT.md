@@ -6,7 +6,7 @@
 
 | Vérification | Résultat |
 |---|---|
-| Tests TypeScript (Vitest, 11 suites) | **106/106** réussis (+ tests sur sources réelles exécutés par le workflow Windows) — calculs, CRM, pipeline, activités, devis, factures, acomptes, soldes, avoirs, paiements, numérotation, immutabilité, PDF (1, 45, 100 lignes, ligne géante), modèles PDF/image/DOCX, signatures, sécurité, contrats, rapports, emails, Factur-X |
+| Tests TypeScript (Vitest, 11 suites) | **107/107** réussis (+ tests sur sources réelles exécutés par le workflow Windows) — calculs, CRM, pipeline, activités, devis, factures, acomptes, soldes, avoirs, paiements, numérotation, immutabilité, PDF (1, 45, 100 lignes, ligne géante), modèles PDF/image/DOCX, signatures, sécurité, contrats, rapports, emails, Factur-X |
 | Tests Rust (cargo) | **16/16** réussis — garde-fous réseau de l'agent (adresses privées, protocoles, ports, méthodes, en-têtes, cadence, jeux de caractères), SQLite paramétré, transactions, persistance après réouverture, confinement des chemins, sauvegarde/vérification/restauration, chiffrement, détection d'altération |
 | Parcours complet dans l'interface (Playwright) | Paramètres → prospect → devis (catalogue) → finalisation → signature dessinée → acceptation → facture → émission → paiement partiel → pipeline (glisser-déposer) → éditeur de modèles → rapports : **13/13 étapes, 0 erreur console** |
 | Application de bureau réelle (Tauri pilotée par WebDriver, Linux) | Commandes natives, base SQLite sur disque, déclencheurs, rollback, PDF stockés, signature et vérification, sauvegarde chiffrée, mauvaise phrase refusée, test d'intégrité, restauration avec sauvegarde de sécurité, conversion DOCX→PDF via LibreOffice : **tout réussi** |

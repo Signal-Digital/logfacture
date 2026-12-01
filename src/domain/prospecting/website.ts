@@ -25,6 +25,14 @@ export interface WebsiteResult {
   home?: FetchedPage;
   legal?: FetchedPage;
   attempts: number;
+  /** Coordonnées trouvées dans OpenStreetMap (même sans site). */
+  osm?: OsmContact;
+}
+
+export interface OsmContact {
+  websites: string[];
+  phones: string[];
+  emails: string[];
 }
 
 export interface CandidateIdentity {
@@ -48,7 +56,7 @@ function tokens(s: string): string[] {
 }
 
 /** Noms de domaine plausibles, du plus probable au moins probable. */
-export function domainGuesses(name: string, enseigne: string | null, max = 6): string[] {
+export function domainGuesses(name: string, enseigne: string | null, max = 6, city?: string | null): string[] {
   const slugs = new Set<string>();
   for (const src of [enseigne, name]) {
     if (!src) continue;
@@ -61,6 +69,12 @@ export function domainGuesses(name: string, enseigne: string | null, max = 6): s
   }
   const out: string[] = [];
   for (const sl of slugs) for (const tld of ['fr', 'com']) out.push(`${sl}.${tld}`);
+  // Variantes avec la ville (fréquentes pour les artisans et commerces : « mcrenov-beynost.fr »).
+  const citySlug = city ? fold(city).split(' ').filter((x) => !STOP_WORDS.has(x)).join('-') : '';
+  if (citySlug) {
+    const first = [...slugs][0];
+    if (first) for (const v of [`${first}-${citySlug}.fr`, `${first}${citySlug.replace(/-/g, '')}.fr`]) out.push(v);
+  }
   return [...new Set(out)].slice(0, max);
 }
 
@@ -153,9 +167,15 @@ export function resetOsmBreaker() {
 }
 
 export async function osmWebsites(ctx: Ctx, c: CandidateIdentity): Promise<string[]> {
-  if (c.latitude == null || c.longitude == null) return [];
-  if (Date.now() < osmBreaker.until) return [];
-  const q = `[out:json][timeout:20];nwr(around:250,${c.latitude.toFixed(6)},${c.longitude.toFixed(6)})[~"^(contact:)?website$"~"."];out tags 40;`;
+  return (await osmLookup(ctx, c)).websites;
+}
+
+/** Commerces cartographiés autour du siège portant le nom de l'entreprise : site, téléphone, email. */
+export async function osmLookup(ctx: Ctx, c: CandidateIdentity): Promise<OsmContact> {
+  const none: OsmContact = { websites: [], phones: [], emails: [] };
+  if (c.latitude == null || c.longitude == null) return none;
+  if (Date.now() < osmBreaker.until) return none;
+  const q = `[out:json][timeout:20];nwr(around:250,${c.latitude.toFixed(6)},${c.longitude.toFixed(6)})["name"][~"^(contact:)?(website|phone|email|mobile)$"~"."];out tags 60;`;
   let res: NetResponse | null = null;
   // Serveur principal, puis serveur miroir si le premier est surchargé (fréquent aux heures de pointe).
   for (const host of OVERPASS_HOSTS) {
@@ -173,25 +193,27 @@ export async function osmWebsites(ctx: Ctx, c: CandidateIdentity): Promise<strin
       osmBreaker.until = Date.now() + 30 * 60000;
       osmBreaker.failures = 0;
     }
-    return [];
+    return none;
   }
   osmBreaker.failures = 0;
   let json: any;
   try {
     json = JSON.parse(res.body);
   } catch {
-    return [];
+    return none;
   }
   const want = [c.enseigne, c.name].filter(Boolean).map((n) => tokens(n!).filter((x) => !STOP_WORDS.has(x) && x.length >= 3));
-  const out: string[] = [];
+  const out: OsmContact = { websites: [], phones: [], emails: [] };
   for (const el of json.elements ?? []) {
     const t = el.tags ?? {};
     const site = t.website ?? t['contact:website'];
-    if (!site) continue;
-    const label = fold(`${t.name ?? ''} ${t.brand ?? ''} ${t.operator ?? ''} ${site}`);
-    if (want.some((w) => w.length > 0 && w.every((x) => label.includes(x)))) out.push(/^https?:\/\//.test(site) ? site : `https://${site}`);
+    const label = fold(`${t.name ?? ''} ${t.brand ?? ''} ${t.operator ?? ''} ${site ?? ''}`);
+    if (!want.some((w) => w.length > 0 && w.every((x) => label.includes(x)))) continue;
+    if (site) out.websites.push(/^https?:\/\//.test(site) ? site : `https://${site}`);
+    for (const k of ['phone', 'contact:phone', 'mobile', 'contact:mobile']) if (t[k]) out.phones.push(String(t[k]).split(';')[0].trim());
+    for (const k of ['email', 'contact:email']) if (t[k]) out.emails.push(String(t[k]).split(';')[0].trim().toLowerCase());
   }
-  return [...new Set(out)].slice(0, 3);
+  return { websites: [...new Set(out.websites)].slice(0, 3), phones: [...new Set(out.phones)].slice(0, 2), emails: [...new Set(out.emails)].slice(0, 2) };
 }
 
 export async function findWebsite(ctx: Ctx, c: CandidateIdentity, opts: { maxGuesses?: number; onProgress?: (m: string) => void } = {}): Promise<WebsiteResult> {
@@ -211,11 +233,12 @@ export async function findWebsite(ctx: Ctx, c: CandidateIdentity, opts: { maxGue
     if (r && r !== 'dns') return r;
   }
   opts.onProgress?.('Recherche du site dans OpenStreetMap');
-  for (const url of await osmWebsites(ctx, c)) {
+  const osm = await osmLookup(ctx, c);
+  for (const url of osm.websites) {
     const r = await tryUrl(url, 'OpenStreetMap');
-    if (r && r !== 'dns') return r;
+    if (r && r !== 'dns') return { ...r, osm };
   }
-  for (const domain of domainGuesses(c.name, c.enseigne, opts.maxGuesses ?? 6)) {
+  for (const domain of domainGuesses(c.name, c.enseigne, opts.maxGuesses ?? 8, c.city)) {
     opts.onProgress?.(`Essai du domaine ${domain}`);
     let r = await tryUrl(`https://www.${domain}/`, 'nom de domaine déduit');
     if (r === 'dns') {
@@ -223,8 +246,8 @@ export async function findWebsite(ctx: Ctx, c: CandidateIdentity, opts: { maxGue
       if (r === 'dns') continue;
     }
     if (!r) r = await tryUrl(`http://${domain}/`, 'nom de domaine déduit');
-    if (r && r !== 'dns') return r;
+    if (r && r !== 'dns') return { ...r, osm };
   }
-  if (blocked) return { status: 'a_verifier', url: blocked, how: "le site existe mais refuse les robots : vérifiez-le vous-même", attempts };
-  return { status: 'absent', url: null, how: 'aucun site trouvé (OpenStreetMap et noms de domaine probables)', attempts };
+  if (blocked) return { status: 'a_verifier', url: blocked, how: "le site existe mais refuse les robots : vérifiez-le vous-même", attempts, osm };
+  return { status: 'absent', url: null, how: 'aucun site trouvé (OpenStreetMap et noms de domaine probables)', attempts, osm };
 }

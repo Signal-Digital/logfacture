@@ -183,6 +183,9 @@ export async function analyseCandidate(ctx: Ctx, id: number, opts: { pagespeed?:
     await saveAudit(ctx.db, id, null);
     findings = (await loadAudit(ctx.db, id))?.findings ?? [];
   }
+  // Coordonnées publiées dans OpenStreetMap (utile quand l'entreprise n'a pas de site retrouvé).
+  if (!email && site.osm?.emails.length) email = site.osm.emails[0];
+  if (!phone && site.osm?.phones.length) phone = formatPhoneFr(site.osm.phones[0]);
   if (await findOptout(ctx.db, { siren: c.siren, email, website: site.url })) {
     await ctx.db.run("UPDATE prospect_candidates SET status = 'oppose', website = ?, website_status = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?", [site.url, site.status, id]);
     return { score: 0, status: 'oppose' };
@@ -309,10 +312,13 @@ export async function generateDrafts(db: Db, candidateId: number, opts: { replac
   if (c.email && !(await findOptout(db, { email: c.email }))) drafts.push({ ...buildEmail(m), recipient: c.email });
   drafts.push({ ...buildLinkedIn(m), recipient: c.linkedin_url });
   if (c.phone) drafts.push({ ...buildCallScript(m), recipient: c.phone });
-  for (const d of drafts) {
+  // Un canal déjà utilisé (message envoyé) n'est jamais rédigé à nouveau.
+  const sentChannels = new Set(existing.filter((d) => d.status === 'envoye').map((d) => d.channel));
+  const todo = drafts.filter((d) => !sentChannels.has(d.channel));
+  for (const d of todo) {
     await db.run('INSERT INTO outreach_drafts (candidate_id, company_id, channel, step, recipient, subject, body) VALUES (?, ?, ?, ?, ?, ?, ?)', [candidateId, c.company_id, d.channel, d.step, d.recipient, d.subject, d.body]);
   }
-  return drafts.length;
+  return todo.length;
 }
 
 export async function listDrafts(db: Db, f: { status?: Draft['status'] | 'a_traiter'; candidateId?: number } = {}): Promise<DraftRow[]> {

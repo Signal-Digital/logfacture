@@ -125,6 +125,7 @@ describe('agent de prospection — briques', () => {
     expect(isParkedPage(parseHtml('<title>Ce nom de domaine est à vendre</title>'), '')).toBe(true);
     expect(domainGuesses('Boulangerie Martin SARL', null)).toEqual(['boulangeriemartin.fr', 'boulangeriemartin.com', 'boulangerie-martin.fr', 'boulangerie-martin.com']);
     expect(domainGuesses('SAS Garage du Centre', 'Garage du Centre').slice(0, 2)).toEqual(['garagecentre.fr', 'garagecentre.com']);
+    expect(domainGuesses('Mc Renov', null, 8, 'Beynost')).toEqual(expect.arrayContaining(['mcrenov.fr', 'mc-renov.fr', 'mcrenov-beynost.fr', 'mcrenovbeynost.fr']));
     expect(titleCase('BOULANGERIE DU PORT SARL')).toBe('Boulangerie du Port SARL');
   });
 
@@ -197,6 +198,20 @@ describe('agent de prospection — briques', () => {
     expect(r.requests).toBe(2);
   }, 15000);
 
+  it('OpenStreetMap : téléphone et email repris même sans site', async () => {
+    const { ctx } = await setupAgent();
+    const { osmLookup, resetOsmBreaker } = await import('@/domain/prospecting/website');
+    resetOsmBreaker();
+    ctx.net = { async fetch(req) {
+      return ok(req, JSON.stringify({ elements: [
+        { tags: { name: 'MC Rénov', craft: 'builder', phone: '+33 4 72 00 00 00', email: 'Contact@McRenov.fr' } },
+        { tags: { name: 'Boulangerie voisine', phone: '+33 4 72 11 11 11' } },
+      ] }));
+    } };
+    const r = await osmLookup(ctx, { name: 'Mc Renov', enseigne: null, siren: null, city: 'Beynost', postal_code: '01700', latitude: 45.8, longitude: 5.0 });
+    expect(r).toEqual({ websites: [], phones: ['+33 4 72 00 00 00'], emails: ['contact@mcrenov.fr'] });
+  });
+
   it('lecture iCal', () => {
     const ev = parseIcs('BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:1@x\r\nDTSTART;TZID=Europe/Paris:20261210T100000\r\nSUMMARY:Échange découverte\\, Boulangerie\r\n Martin\r\nATTENDEE;CN=Paul:mailto:Contact@BoulangerieMartin.fr\r\nEND:VEVENT\r\nEND:VCALENDAR');
     expect(ev).toEqual([{ uid: '1@x', start: '2026-12-10T10:00:00', summary: 'Échange découverte, BoulangerieMartin', description: '', location: '', attendees: ['contact@boulangeriemartin.fr'], status: '' }]);
@@ -260,6 +275,9 @@ describe('agent de prospection — tournée complète', () => {
     // Vous envoyez l'email depuis votre messagerie, puis vous le confirmez.
     await markDraftSent(ctx, email.id);
     expect((await getCompany(ctx.db, companyId))!.commercial_status).toBe('contacte');
+    // Régénérer après une modification des coordonnées ne recrée jamais un email déjà envoyé.
+    await generateDrafts(ctx.db, martin.id, { replace: true });
+    expect((await listDrafts(ctx.db, { candidateId: martin.id })).filter((d) => d.channel === 'email' && d.step === 0)).toHaveLength(1);
     const planned = await listDrafts(ctx.db, { status: 'planifie', candidateId: martin.id });
     expect(planned.map((d) => [d.step, d.scheduled_for])).toEqual([[1, addDays(today(), 4)], [2, addDays(today(), 10)]]);
     expect(planned[0].subject).toBe(`Re: ${email.subject}`);

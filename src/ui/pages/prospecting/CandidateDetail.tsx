@@ -101,11 +101,15 @@ export function CandidateDetailPage() {
           </Card>
           <Card title="Site et coordonnées" actions={<Button size="sm" variant="ghost" onClick={() => setContactEdit(true)}>Modifier</Button>}>
             <div className="col small" style={{ gap: 6 }}>
+              {!c.email && !c.phone && (
+                <Alert tone="info">Aucun email ni téléphone public trouvé automatiquement (l'annuaire officiel n'en publie pas). Ouvrez <b>Google Maps</b> : la fiche de l'entreprise affiche souvent son téléphone et son site. Collez-les avec « Modifier » : les messages (email, appel) sont alors préparés automatiquement.</Alert>
+              )}
               <div><span className="muted">Site : </span>{c.website ? <a href="#" onClick={(e) => { e.preventDefault(); platform.openUrl(c.website!); }}>{c.website}</a> : 'aucun'} — <b>{WEBSITE_STATUS[c.website_status] ?? c.website_status}</b></div>
               <div><span className="muted">Email : </span>{c.email ?? '—'}</div>
               <div><span className="muted">Téléphone : </span>{c.phone ?? '—'}</div>
               <div><span className="muted">LinkedIn : </span>{c.linkedin_url ? <a href="#" onClick={(e) => { e.preventDefault(); platform.openUrl(c.linkedin_url!); }}>profil</a> : '—'}</div>
               <div className="row wrap" style={{ marginTop: 6 }}>
+                <Button size="sm" icon={Search} onClick={() => platform.openUrl(`https://www.google.com/maps/search/${encodeURIComponent(`${name} ${c.postal_code ?? ''} ${c.city ?? ''}`.trim())}`)}>Chercher sur Google Maps</Button>
                 <Button size="sm" icon={Search} onClick={() => platform.openUrl(`https://www.google.com/search?q=${encodeURIComponent(`${name} ${c.city ?? ''}`)}`)}>Chercher sur Google</Button>
                 <Button size="sm" icon={Search} onClick={() => platform.openUrl(linkedinSearchUrl(exec, name))}>{exec ? 'Chercher le dirigeant sur LinkedIn' : "Chercher l'entreprise sur LinkedIn"}</Button>
               </div>
@@ -198,6 +202,8 @@ function ContactModal({ id, initial, onClose }: { id: number; initial: { website
       const ok = await run(async () => {
         if (v.website !== initial.website) await setCandidateWebsite(ctx.db, id, v.website);
         await updateCandidateContact(ctx.db, id, { email: v.email, phone: v.phone, linkedin_url: v.linkedin });
+        // Nouveaux moyens de contact : les messages non envoyés sont rédigés à nouveau (email, script d'appel).
+        if (v.email !== initial.email || v.phone !== initial.phone || v.linkedin !== initial.linkedin) await generateDrafts(ctx.db, id, { replace: true });
         return true;
       }, 'Coordonnées enregistrées');
       if (ok) onClose();
