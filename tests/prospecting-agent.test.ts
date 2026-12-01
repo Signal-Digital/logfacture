@@ -78,7 +78,7 @@ function fakeWeb(ics = ''): NetClient & { calls: string[] } {
       calls.push(req.url);
       const u = new URL(req.url);
       if (u.hostname === 'recherche-entreprises.api.gouv.fr') return ok(req, JSON.stringify(u.searchParams.get('page') === '1' && u.searchParams.get('section_activite_principale') === 'F' && u.searchParams.get('tranche_effectif_salarie') === '01' ? SIRENE_PAGE : { ...SIRENE_PAGE, results: [] }), { headers: { 'content-type': 'application/json' } });
-      if (u.hostname === 'overpass-api.de') return ok(req, JSON.stringify({ elements: [{ tags: { name: 'Fleuriste Rose', shop: 'florist', website: 'https://www.fleuriste-rose-lyon.fr' } }] }));
+      if (u.hostname === 'overpass-api.de' || u.hostname === 'overpass.private.coffee') return ok(req, JSON.stringify({ elements: [{ tags: { name: 'Fleuriste Rose', shop: 'florist', website: 'https://www.fleuriste-rose-lyon.fr' } }] }));
       if (u.hostname === 'www.googleapis.com') return ok(req, '{}', { status: 429 });
       if (u.hostname === 'agenda.exemple.fr') return ok(req, ics, { headers: { 'content-type': 'text/calendar' } });
       if (u.hostname === 'www.boulangeriemartin.fr') {

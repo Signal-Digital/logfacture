@@ -123,17 +123,24 @@ export async function verifySite(ctx: Ctx, c: CandidateIdentity, home: FetchedPa
   return { status: null, legal, how: 'le site ne correspond pas à l\'entreprise' };
 }
 
+export const OVERPASS_HOSTS = ['overpass-api.de', 'overpass.private.coffee'];
+
 /** Cherche les sites cartographiés dans OpenStreetMap à proximité du siège. */
 export async function osmWebsites(ctx: Ctx, c: CandidateIdentity): Promise<string[]> {
   if (c.latitude == null || c.longitude == null) return [];
   const q = `[out:json][timeout:20];nwr(around:250,${c.latitude.toFixed(6)},${c.longitude.toFixed(6)})[~"^(contact:)?website$"~"."];out tags 40;`;
-  let res: NetResponse;
-  try {
-    res = await agentFetch(ctx, { url: `https://overpass-api.de/api/interpreter?data=${encodeURIComponent(q)}`, headers: { accept: 'application/json' }, timeout_ms: 25000, min_interval_ms: 2000 }, 'Recherche du site (OpenStreetMap)');
-  } catch {
-    return [];
+  let res: NetResponse | null = null;
+  // Serveur principal, puis serveur miroir si le premier est surchargé (fréquent aux heures de pointe).
+  for (const host of OVERPASS_HOSTS) {
+    try {
+      res = await agentFetch(ctx, { url: `https://${host}/api/interpreter?data=${encodeURIComponent(q)}`, headers: { accept: 'application/json' }, timeout_ms: 25000, min_interval_ms: 2000 }, 'Recherche du site (OpenStreetMap)');
+    } catch {
+      res = null;
+      continue;
+    }
+    if (res.status === 200) break;
   }
-  if (res.status !== 200) return [];
+  if (!res || res.status !== 200) return [];
   let json: any;
   try {
     json = JSON.parse(res.body);
