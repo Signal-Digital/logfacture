@@ -110,11 +110,11 @@ describe.skipIf(!live)('audit réel', () => {
     await patchSetting(ctx.db, 'prospecting', { enabled: true, max_pages_per_site: 3, crawl_delay_ms: 1000 });
     ctx.net = nodeNet;
     const s = await getSetting(ctx.db, 'prospecting');
-    const res = await nodeNet.fetch({ url: 'https://www.economie.gouv.fr/' });
+    const res = await nodeNet.fetch({ url: 'https://www.mozilla.org/fr/' });
     expect(res.status).toBe(200);
     const home = { url: res.url, res, page: parseHtml(res.body) };
     expect(home.page.title.length).toBeGreaterThan(3);
-    const a = await auditSite(ctx, home, undefined, s, 'Paris', { pagespeed: true });
+    const a = await auditSite(ctx, home, undefined, s, null, { pagespeed: true });
     console.log('audit réel :', JSON.stringify({ title: a.data.title, cms: a.data.cms, pages: a.data.pages.length, sitemap: a.data.sitemap, robots: a.data.robots, pagespeed: a.data.pagespeed, pagespeed_error: a.data.pagespeed_error, findings: a.findings.map((f) => f.code) }));
     expect(a.data.https).toBe(true);
     expect(a.data.robots).toBe(true);

@@ -176,6 +176,9 @@ export async function analyseCandidate(ctx: Ctx, id: number, opts: { pagespeed?:
     email = email ?? bestEmail(audit.data.emails, site.url);
     phone = phone ?? formatPhoneFr(audit.data.phones[0] ?? null);
     linkedin = linkedin ?? audit.data.social.linkedin ?? null;
+  } else if (site.status === 'a_verifier') {
+    await saveAudit(ctx.db, id, { findings: [], data: null as any }, site.url ?? undefined);
+    findings = [];
   } else {
     await saveAudit(ctx.db, id, null);
     findings = (await loadAudit(ctx.db, id))?.findings ?? [];

@@ -18,7 +18,8 @@ export interface FetchedPage {
 }
 
 export interface WebsiteResult {
-  status: 'verifie' | 'trouve' | 'absent';
+  /** « a_verifier » : le domaine répond mais refuse les robots (protection anti-robots) : vérification manuelle. */
+  status: 'verifie' | 'trouve' | 'a_verifier' | 'absent';
   url: string | null;
   how: string;
   home?: FetchedPage;
@@ -161,10 +162,12 @@ export async function osmWebsites(ctx: Ctx, c: CandidateIdentity): Promise<strin
 
 export async function findWebsite(ctx: Ctx, c: CandidateIdentity, opts: { maxGuesses?: number; onProgress?: (m: string) => void } = {}): Promise<WebsiteResult> {
   let attempts = 0;
+  let blocked: string | null = null;
   const tryUrl = async (url: string, how: string): Promise<WebsiteResult | null | 'dns'> => {
     attempts += 1;
     const home = await getPage(ctx, url, 'Recherche du site');
     if ('error' in home) return isDnsError(home.error) ? 'dns' : null;
+    if ([401, 403, 429, 503].includes(home.res.status) && !blocked) blocked = home.res.url;
     const v = await verifySite(ctx, c, home);
     if (!v.status) return null;
     return { status: v.status, url: home.res.url, how: `${how} — ${v.how}`, home, legal: v.legal, attempts };
@@ -188,5 +191,6 @@ export async function findWebsite(ctx: Ctx, c: CandidateIdentity, opts: { maxGue
     if (!r) r = await tryUrl(`http://${domain}/`, 'nom de domaine déduit');
     if (r && r !== 'dns') return r;
   }
+  if (blocked) return { status: 'a_verifier', url: blocked, how: "le site existe mais refuse les robots : vérifiez-le vous-même", attempts };
   return { status: 'absent', url: null, how: 'aucun site trouvé (OpenStreetMap et noms de domaine probables)', attempts };
 }

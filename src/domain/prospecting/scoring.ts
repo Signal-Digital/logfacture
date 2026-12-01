@@ -49,6 +49,9 @@ export function computeScore(i: ScoreInput): ScoreResult {
   if (i.websiteStatus === 'absent') {
     need.points = 35;
     need.reasons.push('Aucun site Internet trouvé');
+  } else if (i.websiteStatus === 'a_verifier') {
+    need.points = 10;
+    need.reasons.push('Site à vérifier (protégé contre les robots)');
   } else {
     for (const f of i.findings.filter((x) => x.category !== 'seo')) {
       need.points += WEIGHT[f.severity];
@@ -63,6 +66,9 @@ export function computeScore(i: ScoreInput): ScoreResult {
   if (i.websiteStatus === 'absent') {
     seo.points = 15;
     seo.reasons.push('Absent des résultats Google faute de site');
+  } else if (i.websiteStatus === 'a_verifier') {
+    seo.points = 5;
+    seo.reasons.push('Non analysé');
   } else {
     for (const f of i.findings.filter((x) => x.category === 'seo')) {
       seo.points += SEO_WEIGHT[f.severity];

@@ -5,7 +5,7 @@ import { listOpportunities, listStages } from '@/domain/pipeline';
 import { patchSetting, getSetting } from '@/domain/settings';
 import type { NetClient, NetRequest, NetResponse } from '@/lib/net';
 import { parseHtml, parseRobots, robotsAllows, isParkedPage } from '@/domain/prospecting/html';
-import { domainGuesses } from '@/domain/prospecting/website';
+import { domainGuesses, findWebsite } from '@/domain/prospecting/website';
 import { buildSearchUrl, mapSireneResult, titleCase } from '@/domain/prospecting/sirene';
 import { computeScore } from '@/domain/prospecting/scoring';
 import { proposeSlots } from '@/domain/prospecting/messages';
@@ -155,6 +155,20 @@ describe('agent de prospection — briques', () => {
     expect(good.total).toBe(13 + 10 + 10);
     const slots = proposeSlots('2026-12-04', ['2026-12-08T10:00:00']); // vendredi ; mardi 10 h occupé
     expect(slots).toEqual(['mardi 8 décembre à 14 h 30', 'jeudi 10 décembre à 10 h']);
+  });
+
+  it('site protégé contre les robots : « à vérifier », jamais « aucun site »', async () => {
+    const ctx = await newCtx();
+    await patchSetting(ctx.db, 'prospecting', { enabled: true });
+    ctx.net = { async fetch(req) {
+      const u = new URL(req.url);
+      if (u.hostname === 'overpass-api.de' || u.hostname === 'overpass.private.coffee') return ok(req, '{"elements":[]}');
+      if (u.hostname.endsWith('plomberie-alpha.fr')) return ok(req, 'Access denied', { status: 403 });
+      throw new Error('Connexion impossible : dns error');
+    } };
+    const r = await findWebsite(ctx, { name: 'Plomberie Alpha', enseigne: null, siren: '123456789', city: 'Lyon', postal_code: '69001', latitude: 45.7, longitude: 4.8 });
+    expect(r).toMatchObject({ status: 'a_verifier', url: 'https://www.plomberie-alpha.fr/' });
+    expect(computeScore({ websiteStatus: 'a_verifier', findings: [], headcount: '02', createdOn: null, nafCode: '43.22A', hasEmail: false, hasPhone: false, hasExecutive: false, today: today() }).parts[0].points).toBe(10);
   });
 
   it('lecture iCal', () => {

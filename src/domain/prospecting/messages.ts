@@ -94,6 +94,7 @@ export function buildEmail(m: MessageContext): DraftText {
   const pitches = topPitches(m.findings);
   const seed = c.id;
   const noSite = c.website_status === 'absent' || !c.website;
+  const unchecked = c.website_status === 'a_verifier';
   const subject = noSite
     ? pick([`${name} : vos clients vous cherchent sur Google`, `Être trouvé sur Google${city ? ` à ${city}` : ''} — ${name}`, `Un site Internet pour ${name} ?`], seed)
     : pick([`${name} : ${pitches.length > 1 ? 'deux points' : 'un point'} à améliorer sur votre site`, `Votre site ${domain(c.website)} — quelques remarques`, `${name} — votre visibilité sur Google${city ? ` à ${city}` : ''}`], seed);
@@ -103,6 +104,12 @@ export function buildEmail(m: MessageContext): DraftText {
       `Je n'ai pas trouvé de site Internet pour ${name}. Aujourd'hui, la plupart des clients qui cherchent un professionnel${metier !== 'entreprise' ? ` (${metier})` : ''}${city ? ` à ${city}` : ''} commencent par Google : sans site, ces demandes partent chez vos concurrents.`,
       '',
       `Mon métier : ${m.prospecting.pitch}. Un site simple, rapide et bien référencé peut être en ligne en quelques semaines, pour un budget adapté à une TPE.`,
+    );
+  } else if (unchecked || !pitches.length) {
+    lines.push(
+      `Je me suis intéressé à ${name}${city ? `, à ${city},` : ''} et à sa présence en ligne (${domain(c.website)}).`,
+      '',
+      `Mon métier : ${m.prospecting.pitch}. Je réalise gratuitement un court audit de votre site (vitesse, affichage mobile, référencement local) avec des pistes concrètes.`,
     );
   } else {
     lines.push(

@@ -41,6 +41,7 @@ Module indépendant du CRM (version 0.6.0) : il recherche des TPE et PME en Fran
 
 ## Limites connues
 
+- Un site protégé contre les robots est classé « À vérifier » (adresse indiquée, à contrôler vous-même).
 - Sans service payant, le site d'une partie des TPE n'est pas retrouvé automatiquement (pas de site, nom de domaine sans rapport avec le nom). Ces entreprises sont classées « Aucun site » — souvent vos meilleures cibles pour une création — avec un bouton « Chercher sur Google » pour vérifier.
 - L'email n'est connu que s'il est publié sur le site de l'entreprise ; sinon, LinkedIn et téléphone restent proposés.
 - PageSpeed Insights sans clé a un quota gratuit limité : en cas de dépassement, la mesure est simplement omise.
