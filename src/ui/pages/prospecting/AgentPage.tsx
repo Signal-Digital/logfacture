@@ -197,8 +197,8 @@ function SettingsTab() {
           <Field label="Lien public de réservation" help="Inséré dans chaque message : le prospect choisit lui-même un créneau." error={bookingBad ? "L'adresse doit commencer par https://" : null}>
             <input className="input" value={v.booking_url} placeholder="https://calendar.app.google/…" onChange={(e) => set({ booking_url: e.target.value.trim() })} />
           </Field>
-          <Field label="Adresse secrète iCal de votre agenda (facultatif)" help="Permet de détecter automatiquement les rendez-vous réservés par vos prospects. Elle reste sur votre ordinateur." error={icsBad ? "L'adresse doit commencer par https://" : null}>
-            <input className="input" value={v.calendar_ics_url} placeholder="https://calendar.google.com/calendar/ical/…/basic.ics" onChange={(e) => set({ calendar_ics_url: e.target.value.trim() })} />
+          <Field label="Adresse secrète iCal de votre agenda (facultatif)" help="Permet de détecter automatiquement les rendez-vous réservés par vos prospects. Les adresses « webcal:// » (iCloud, Outlook, applications d'agenda) sont acceptées. Elle reste sur votre ordinateur." error={icsBad ? "L'adresse doit commencer par https://" : null}>
+            <input className="input" value={v.calendar_ics_url} placeholder="https://calendar.google.com/calendar/ical/…/basic.ics" onChange={(e) => set({ calendar_ics_url: e.target.value.trim().replace(/^webcals?:\/\//i, 'https://') })} />
           </Field>
           <details>
             <summary className="strong" style={{ cursor: 'pointer' }}>Créer gratuitement votre lien de réservation avec Google Agenda</summary>

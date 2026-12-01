@@ -124,7 +124,8 @@ export async function syncCalendar(ctx: Ctx, now = new Date()): Promise<Calendar
   const s = await getSetting(ctx.db, 'prospecting');
   const stats: CalendarSync = { events: 0, matched: 0, created: 0 };
   if (!s.calendar_ics_url) return stats;
-  const res = await agentFetch(ctx, { url: s.calendar_ics_url, headers: { accept: 'text/calendar' }, timeout_ms: 30000, max_bytes: 5_000_000 }, 'Lecture de votre agenda (rendez-vous)');
+  const url = s.calendar_ics_url.trim().replace(/^webcals?:\/\//i, 'https://');
+  const res = await agentFetch(ctx, { url, headers: { accept: 'text/calendar' }, timeout_ms: 30000, max_bytes: 5_000_000 }, 'Lecture de votre agenda (rendez-vous)');
   if (res.status !== 200 || !/BEGIN:VCALENDAR/.test(res.body.slice(0, 2000))) throw new Error(`Agenda illisible (code ${res.status}). Vérifiez l'adresse iCal dans les réglages.`);
   const own = (await getSetting(ctx.db, 'company')).email;
   const list = await targets(ctx.db);

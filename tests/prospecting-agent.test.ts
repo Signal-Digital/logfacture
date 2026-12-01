@@ -102,7 +102,7 @@ async function setupAgent(ics = '') {
   const ctx = await newCtx();
   await completeSetup(ctx.db);
   await patchSetting(ctx.db, 'company', { phone: '06 00 00 00 00', website: 'https://qarvo-digital.fr' });
-  await patchSetting(ctx.db, 'prospecting', { enabled: true, departments: ['69'], booking_url: 'https://calendar.app.google/rdv-signal', calendar_ics_url: ics ? 'https://agenda.exemple.fr/basic.ics' : '', min_score: 50 });
+  await patchSetting(ctx.db, 'prospecting', { enabled: true, departments: ['69'], booking_url: 'https://calendar.app.google/rdv-signal', calendar_ics_url: ics ? 'webcal://agenda.exemple.fr/basic.ics' : '', min_score: 50 });
   const web = fakeWeb(ics);
   ctx.net = web;
   return { ctx, web };

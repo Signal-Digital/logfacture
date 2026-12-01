@@ -5,7 +5,7 @@ Module indépendant du CRM (version 0.6.0) : il recherche des TPE et PME en Fran
 ## Mise en route (5 minutes)
 
 1. **Commercial → Agent de prospection → Réglages** : activez l'agent (sans cela, aucun accès réseau). Vérifiez vos cibles (TPE et PME de 1 à 249 salariés, toute la France par défaut), votre présentation et votre offre.
-2. **Prise de rendez-vous** : collez votre lien de réservation (guide Google Agenda dans l'écran) et, si possible, l'adresse iCal secrète de votre agenda pour la détection automatique des rendez-vous.
+2. **Prise de rendez-vous** : collez votre lien de réservation (guide Google Agenda dans l'écran) et, si possible, l'adresse iCal de votre agenda (https:// ou webcal://, quel que soit l'outil : Google, iCloud, Outlook…) pour la détection automatique des rendez-vous.
 3. **Paramètres → Entreprise** : votre nom, email et téléphone figurent dans les messages ; **Paramètres → Emails** : votre signature.
 4. **Vue d'ensemble → Lancer la tournée maintenant**. Ensuite, la tournée se lance seule une fois par jour à l'ouverture de Signal Desk.
 
