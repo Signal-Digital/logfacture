@@ -122,6 +122,12 @@ export async function verifySite(ctx: Ctx, c: CandidateIdentity, home: FetchedPa
     return t.length > 0 && t.every((x) => hay.includes(x));
   });
   const placeOk = (c.city && hay.includes(fold(c.city))) || (c.postal_code && hay.includes(c.postal_code));
+  // Cohérence : si le site n'affiche que des codes postaux d'un autre département, c'est probablement un homonyme.
+  const dept = c.postal_code ? c.postal_code.slice(0, c.postal_code.startsWith('97') ? 3 : 2) : '';
+  const shownCodes = [...new Set((`${home.page.text} ${legal?.page.text ?? ''}`.match(/\b(?:0[1-9]|[1-8]\d|9[0-8])\d{3}\b/g) ?? []))];
+  if (dept && !placeOk && shownCodes.length && !shownCodes.some((x) => x.startsWith(dept))) {
+    return { status: null, legal, how: `adresse affichée dans un autre département (${shownCodes.slice(0, 3).join(', ')}) : homonyme probable` };
+  }
   if (nameOk && placeOk) return { status: 'trouve', legal, how: 'nom et ville présents sur le site' };
   // Nom de marque distinctif (ex. « Artigaz », sans mot de métier générique) identique au nom de domaine et présent sur le site : site probable.
   // Un nom comme « Garage Durand » exige en plus la ville (homonymes fréquents).

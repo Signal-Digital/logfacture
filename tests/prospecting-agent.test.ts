@@ -177,6 +177,9 @@ describe('agent de prospection — briques', () => {
     const id = { siren: '999999999', city: 'Saint-Laurent-de-Mure', postal_code: '69720', latitude: null, longitude: null, enseigne: null };
     const art = await verifySite(ctx, { ...id, name: 'Artigaz' }, page('https://www.artigaz.fr/', '<title>Artigaz — chauffage et gaz</title><body>Bienvenue chez Artigaz</body>'));
     expect(art.status).toBe('trouve');
+    const homonyme = await verifySite(ctx, { ...id, name: 'Artigaz' }, page('https://www.artigaz.fr/', '<title>Artigaz</title><body>Artigaz, 12 rue des Lilas, 31000 Toulouse</body>'));
+    expect(homonyme.status).toBeNull();
+    expect(homonyme.how).toMatch(/homonyme/);
     const gen = await verifySite(ctx, { ...id, name: 'Garage Durand' }, page('https://www.garagedurand.fr/', '<title>Garage Durand</title><body>Garage Durand à Brest</body>'));
     expect(gen.status).toBeNull();
   });
