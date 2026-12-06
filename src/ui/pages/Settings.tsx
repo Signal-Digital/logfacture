@@ -396,7 +396,7 @@ function AutomationSection() {
     <Card title="Automatisations locales">
       <div className="col" style={{ gap: 14 }}>
         <Alert tone="info">Aucune donnée n'est transmise à l'extérieur. Les automatisations s'exécutent uniquement lorsque Signal Desk est ouvert.</Alert>
-        <Switch checked={a.local_notifications} onChange={(v) => set({ local_notifications: v })} label="Notifications Windows pour les rappels d'activités et les factures récurrentes" />
+        <Switch checked={a.local_notifications} onChange={(v) => set({ local_notifications: v })} label="Notifications du système pour les rappels d'activités et les factures récurrentes" />
         <div>
           <Switch checked={a.recurring_auto_issue} onChange={(v) => set({ recurring_auto_issue: v })} label="Autoriser l'émission automatique des factures récurrentes" />
           <p className="small muted" style={{ marginLeft: 46 }}>Uniquement pour les contrats où l'option « émettre automatiquement » est cochée. Sinon, les factures sont préparées en brouillon. Aucun doublon : chaque période n'est facturée qu'une fois, même après un redémarrage.</p>
@@ -438,7 +438,7 @@ function BackupSection() {
     if (platform.kind === 'tauri') refresh();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dir]);
-  if (platform.kind !== 'tauri') return <Alert tone="warning">Les sauvegardes sont disponibles dans l'application Windows (mode démonstration navigateur : données en mémoire uniquement).</Alert>;
+  if (platform.kind !== 'tauri') return <Alert tone="warning">Les sauvegardes sont disponibles dans l'application de bureau (Windows ou Mac) (mode démonstration navigateur : données en mémoire uniquement).</Alert>;
 
   const askPass = async (title: string, confirmTwice: boolean) => {
     const p = await confirm({ title, message: 'Cette phrase de passe chiffre la sauvegarde (AES-256). Elle n\'est jamais enregistrée : sans elle, la sauvegarde est irrécupérable.', input: { label: 'Phrase de passe', required: true }, confirmLabel: 'Continuer' });

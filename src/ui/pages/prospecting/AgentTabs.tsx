@@ -33,7 +33,7 @@ export function OverviewTab({ goSettings }: { goSettings: () => void }) {
   });
   return (
     <div className="col" style={{ gap: 16 }}>
-      {platform.kind === 'browser' && <Alert tone="warning">Mode démonstration : l'agent (accès réseau) fonctionne uniquement dans l'application Windows.</Alert>}
+      {platform.kind === 'browser' && <Alert tone="warning">Mode démonstration : l'agent (accès réseau) fonctionne uniquement dans l'application de bureau (Windows ou Mac).</Alert>}
       <Card title="Tournée de prospection" actions={p.running ? <Button icon={Square} onClick={() => agentRunner.stop()}>Arrêter</Button> : <Button variant="accent" icon={Play} disabled={!ready} onClick={start}>Lancer la tournée maintenant</Button>}>
         {p.running ? (
           <div className="col" style={{ gap: 8 }}>

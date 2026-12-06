@@ -1,4 +1,4 @@
-name: Windows — tests et installateur
+name: Windows et Mac — tests et installateurs
 
 on:
   push:
@@ -63,4 +63,46 @@ jobs:
           path: |
             src-tauri/target/release/bundle/nsis/*.exe
             src-tauri/target/release/bundle/msi/*.msi
+          if-no-files-found: error
+
+  build-macos:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Installer les dépendances
+        run: npm ci
+
+      - name: Vérification des types
+        run: npm run typecheck
+
+      - name: Tests (logique métier, PDF, signatures)
+        run: npm test
+
+      - name: Tests Rust (base, fichiers, sauvegardes, réseau)
+        working-directory: src-tauri
+        run: cargo test --release
+
+      - name: Compiler l'application Mac (puces Apple et Intel)
+        run: npx tauri build --target universal-apple-darwin --bundles dmg
+
+      - name: Publier l'installateur Mac
+        uses: actions/upload-artifact@v4
+        with:
+          name: SignalDesk-macOS
+          path: src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
           if-no-files-found: error

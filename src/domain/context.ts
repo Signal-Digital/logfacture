@@ -8,7 +8,7 @@ export interface Ctx {
   files: FileStore;
   /** Conversion DOCX → PDF (LibreOffice ou Word) ; absente si aucun convertisseur. */
   convertDocx?: (docx: Uint8Array) => Promise<Uint8Array>;
-  /** Accès réseau de l'agent de prospection (application Windows uniquement). */
+  /** Accès réseau de l'agent de prospection (application de bureau uniquement). */
   net?: NetClient;
 }
 

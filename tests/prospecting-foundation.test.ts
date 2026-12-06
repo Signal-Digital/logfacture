@@ -86,7 +86,7 @@ describe('agent de prospection — fondations', () => {
   it('sans accès réseau (mode navigateur), message clair', async () => {
     const ctx = await newCtx();
     await patchSetting(ctx.db, 'prospecting', { enabled: true });
-    await expect(testConnection(ctx)).rejects.toThrow(/application Windows/);
+    await expect(testConnection(ctx)).rejects.toThrow(/application de bureau/);
   });
 
   it('opposition RGPD : normalisation, annulation des messages, CRM signalé sans modification', async () => {

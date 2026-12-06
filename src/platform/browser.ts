@@ -1,7 +1,7 @@
 /**
  * Mode navigateur (démonstration et tests de l'interface uniquement).
  * Base SQLite en mémoire (sql.js / WebAssembly), fichiers en mémoire :
- * RIEN N'EST CONSERVÉ après fermeture. L'application Windows utilise le
+ * RIEN N'EST CONSERVÉ après fermeture. L'application de bureau (Windows ou Mac) utilise le
  * pilote natif (src/platform/tauri.ts).
  */
 import initSqlJs from 'sql.js';
@@ -47,11 +47,11 @@ function download(name: string, bytes: Uint8Array, mime = 'application/octet-str
 export async function createBrowserPlatform(): Promise<Platform> {
   const db = createDb(await sqlJsDriver());
   const files = new MemoryFileStore();
-  const unavailable = () => Promise.reject(new Error("Fonction disponible uniquement dans l'application Windows."));
+  const unavailable = () => Promise.reject(new Error("Fonction disponible uniquement dans l'application de bureau (Windows ou Mac)."));
   const platform: Platform = {
     kind: 'browser',
     ctx: { db, files },
-    info: { data_dir: '(mémoire du navigateur)', files_dir: '(mémoire)', db_path: '(mémoire)', default_backup_dir: '', version: '0.6.2', os: 'navigateur' },
+    info: { data_dir: '(mémoire du navigateur)', files_dir: '(mémoire)', db_path: '(mémoire)', default_backup_dir: '', version: '0.6.3', os: 'navigateur' },
     pickFile({ extensions }) {
       return new Promise((resolve) => {
         const input = document.createElement('input');

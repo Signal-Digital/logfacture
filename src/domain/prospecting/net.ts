@@ -25,7 +25,7 @@ export async function agentFetch(ctx: Ctx, req: NetRequest, purpose: string): Pr
   if (!s.enabled) {
     throw new BusinessError("L'agent de prospection est désactivé : activez-le dans ses réglages pour autoriser les accès réseau.");
   }
-  if (!ctx.net) throw new BusinessError("L'accès réseau est disponible uniquement dans l'application Windows.");
+  if (!ctx.net) throw new BusinessError("L'accès réseau est disponible uniquement dans l'application de bureau (Windows ou Mac).");
   const { host, path } = splitUrl(req.url);
   const method = req.method ?? 'GET';
   try {

@@ -336,7 +336,7 @@ describe('agent de prospection — tournée complète', () => {
     const ctx = await newCtx();
     await expect(runDailyRound(ctx)).rejects.toThrow(/désactivé/);
     await patchSetting(ctx.db, 'prospecting', { enabled: true });
-    await expect(runDailyRound(ctx)).rejects.toThrow(/application Windows/);
+    await expect(runDailyRound(ctx)).rejects.toThrow(/application de bureau/);
     expect(await autoRunDue(ctx)).toBe(false);
   });
 });

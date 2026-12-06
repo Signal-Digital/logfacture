@@ -5,7 +5,7 @@
 1. Récupérez l'installateur :
    - soit l'artefact **SignalDesk-Windows** de la dernière exécution réussie du workflow GitHub Actions « Windows — tests et installateur » (onglet *Actions* du dépôt) ;
    - soit compilez-le vous-même (section 2).
-2. Lancez `Signal Desk_0.6.2_x64-setup.exe` (installation pour l'utilisateur courant, sans droits administrateur) ou le fichier `.msi`.
+2. Lancez `Signal Desk_0.6.3_x64-setup.exe` (installation pour l'utilisateur courant, sans droits administrateur) ou le fichier `.msi`.
 3. Windows SmartScreen peut afficher un avertissement car l'installateur n'est pas signé par un certificat de signature de code (payant). Cliquez sur « Informations complémentaires » puis « Exécuter quand même ».
 4. WebView2 est déjà présent sur Windows 10 (à jour) et 11. Sinon, l'installateur NSIS le télécharge depuis Microsoft (seule connexion réseau, au moment de l'installation).
 
@@ -14,6 +14,15 @@ Au premier lancement :
 - ouvrez **Paramètres → TVA** et indiquez votre régime (franchise en base ou assujetti) — il n'est jamais supposé ;
 - ajoutez votre IBAN (**Paramètres → Paiement**) et votre logo ;
 - choisissez le dossier de sauvegarde (**Paramètres → Sauvegardes**), idéalement un disque externe.
+
+### Installer sur Mac (macOS)
+
+1. Récupérez l'artefact **SignalDesk-macOS** de la dernière exécution réussie du workflow (onglet *Actions*) et décompressez-le : vous obtenez `Signal Desk_<version>_universal.dmg` (Mac à puce Apple et Mac Intel).
+2. Ouvrez le `.dmg` et faites glisser **Signal Desk** dans le dossier **Applications**.
+3. L'application n'est pas signée par un certificat Apple (payant) : au premier lancement, macOS la bloque. Ouvrez **Réglages Système → Confidentialité et sécurité**, puis, en bas, cliquez sur **Ouvrir quand même** à côté de « Signal Desk » et confirmez. Les lancements suivants sont normaux.
+4. Données : `~/Library/Application Support/fr.signaldigital.signaldesk/`.
+5. Pour reprendre vos données Windows : sur Windows, **Paramètres → Sauvegardes → Sauvegarder maintenant**, copiez le fichier `.sdbak` sur le Mac (clé USB, cloud), puis sur Mac **Paramètres → Sauvegardes → Restaurer**.
+6. Modèles Word (DOCX) : installez LibreOffice pour Mac (gratuit) ; Microsoft Word n'est pas utilisé pour la conversion sur Mac.
 
 ### Mettre à jour vers une nouvelle version
 
@@ -60,8 +69,8 @@ powershell -ExecutionPolicy Bypass -File scripts\build-windows.ps1
 ```
 
 Résultat :
-- `src-tauri\target\release\bundle\nsis\Signal Desk_0.6.2_x64-setup.exe`
-- `src-tauri\target\release\bundle\msi\Signal Desk_0.6.2_x64_fr-FR.msi`
+- `src-tauri\target\release\bundle\nsis\Signal Desk_0.6.3_x64-setup.exe`
+- `src-tauri\target\release\bundle\msi\Signal Desk_0.6.3_x64_fr-FR.msi`
 
 ## 3. Lancer en développement
 

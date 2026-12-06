@@ -78,7 +78,7 @@ export async function runDailyRound(ctx: Ctx, opts: RoundOptions = {}): Promise<
   const db = ctx.db;
   const s = await getSetting(db, 'prospecting');
   if (!s.enabled) throw new BusinessError("L'agent de prospection est désactivé (Réglages).");
-  if (!ctx.net) throw new BusinessError("L'agent fonctionne uniquement dans l'application Windows (accès réseau).");
+  if (!ctx.net) throw new BusinessError("L'agent fonctionne uniquement dans l'application de bureau (Windows ou Mac) (accès réseau).");
   const day = today();
   const progress = opts.onProgress ?? (() => undefined);
   const stop = opts.shouldStop ?? (() => false);
