@@ -220,7 +220,7 @@ export async function analyseCandidate(ctx: Ctx, id: number, opts: { pagespeed?:
     hasExecutive: executivesOf(c).length > 0,
     today: today(),
   });
-  const status: CandidateStatus = score.total >= s.min_score ? 'qualifie' : 'analyse';
+  const status: CandidateStatus = score.total >= s.min_score && hasRequiredContacts(s, { email, phone }) ? 'qualifie' : 'analyse';
   await ctx.db.run(
     `UPDATE prospect_candidates SET website = ?, website_status = ?, email = ?, phone = ?, linkedin_url = ?, score = ?, score_detail = ?, status = ?,
        analysed_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
@@ -255,6 +255,12 @@ export async function updateCandidateContact(db: Db, id: number, p: { email?: st
   }
   if (!sets.length) return;
   await db.run(`UPDATE prospect_candidates SET ${sets.join(', ')}, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?`, [...vals, id]);
+  // Fiche complétée à la main : elle rejoint « À valider » si son score le permet.
+  const s = await getSetting(db, 'prospecting');
+  await db.run(
+    `UPDATE prospect_candidates SET status = 'qualifie' WHERE id = ? AND status = 'analyse' AND score IS NOT NULL AND score >= ? AND ${contactsSql(s)}`,
+    [id, s.min_score],
+  );
 }
 
 export async function rejectCandidate(db: Db, id: number, reason: string): Promise<void> {
@@ -264,13 +270,68 @@ export async function rejectCandidate(db: Db, id: number, reason: string): Promi
   });
 }
 
-/** Remet un prospect écarté dans la liste (statut selon son score). */
+/** Remet un prospect écarté dans la liste (statut selon son score et ses coordonnées). */
 export async function restoreCandidate(db: Db, id: number): Promise<void> {
   const s = await getSetting(db, 'prospecting');
   await db.run(
-    "UPDATE prospect_candidates SET status = CASE WHEN score IS NULL THEN 'nouveau' WHEN score >= ? THEN 'qualifie' ELSE 'analyse' END, reject_reason = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND status = 'ecarte'",
+    `UPDATE prospect_candidates SET status = CASE WHEN score IS NULL THEN 'nouveau' WHEN score >= ? AND ${contactsSql(s)} THEN 'qualifie' ELSE 'analyse' END, reject_reason = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND status = 'ecarte'`,
     [s.min_score, id],
   );
+}
+
+// ---------- Coordonnées exigées ----------
+
+const filled = (v: string | null | undefined) => !!v && v.trim() !== '';
+
+/** La fiche a-t-elle les coordonnées exigées par les réglages ? */
+export function hasRequiredContacts(s: Pick<ProspectingSettings, 'required_contacts'>, c: { email: string | null; phone: string | null }): boolean {
+  switch (s.required_contacts) {
+    case 'aucune': return true;
+    case 'email': return filled(c.email);
+    case 'telephone': return filled(c.phone);
+    default: return filled(c.email) && filled(c.phone);
+  }
+}
+
+/** Coordonnées manquantes, pour l'affichage (vide si la fiche est complète). */
+export function missingContacts(s: Pick<ProspectingSettings, 'required_contacts'>, c: { email: string | null; phone: string | null }): string[] {
+  const out: string[] = [];
+  const r = s.required_contacts;
+  if ((r === 'email' || r === 'email_et_telephone') && !filled(c.email)) out.push('email');
+  if ((r === 'telephone' || r === 'email_et_telephone') && !filled(c.phone)) out.push('téléphone');
+  return out;
+}
+
+function contactsSql(s: Pick<ProspectingSettings, 'required_contacts'>): string {
+  const e = "IFNULL(trim(email), '') <> ''";
+  const p = "IFNULL(trim(phone), '') <> ''";
+  switch (s.required_contacts) {
+    case 'aucune': return '1';
+    case 'email': return e;
+    case 'telephone': return p;
+    default: return `(${e} AND ${p})`;
+  }
+}
+
+/**
+ * Applique le réglage « coordonnées exigées » aux prospects déjà analysés :
+ * une fiche incomplète quitte « À valider » (elle reste dans « Analysés », rien
+ * n'est supprimé, ses messages non envoyés sont annulés) ; une fiche complète
+ * au-dessus du seuil y entre. Les prospects déjà contactés ne bougent pas.
+ */
+export async function applyContactRequirement(db: Db): Promise<{ demoted: number; promoted: number }> {
+  const s = await getSetting(db, 'prospecting');
+  const contacted = "EXISTS (SELECT 1 FROM outreach_drafts d WHERE d.candidate_id = prospect_candidates.id AND d.status = 'envoye')";
+  const out = await db.all<{ id: number }>(`SELECT id FROM prospect_candidates WHERE status = 'qualifie' AND NOT ${contactsSql(s)} AND NOT ${contacted}`);
+  for (const r of out) {
+    await db.run("UPDATE prospect_candidates SET status = 'analyse', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?", [r.id]);
+    await cancelPending(db, r.id);
+  }
+  const p = await db.run(
+    `UPDATE prospect_candidates SET status = 'qualifie', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE status = 'analyse' AND score IS NOT NULL AND score >= ? AND ${contactsSql(s)}`,
+    [s.min_score],
+  );
+  return { demoted: out.length, promoted: p.changes };
 }
 
 export async function cancelPending(db: Db, candidateId: number): Promise<number> {

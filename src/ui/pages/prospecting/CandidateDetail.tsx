@@ -7,7 +7,7 @@ import { Alert, Badge, Button, Card, Empty, Field, Loading, Modal, PageHead, Pro
 import { DateTimeInput } from '../../components/inputs';
 import {
   CANDIDATE_STATUS, REPLY_LABELS, WEBSITE_STATUS, analyseCandidate, candidateDetail, generateDrafts, promoteCandidate, recordReply, rejectCandidate,
-  restoreCandidate, setCandidateWebsite, updateCandidateContact, type ReplyKind,
+  missingContacts, restoreCandidate, setCandidateWebsite, updateCandidateContact, type ReplyKind,
 } from '@/domain/prospecting/candidates';
 import { FINDINGS } from '@/domain/prospecting/audit';
 import { renderAuditPdf } from '@/domain/prospecting/auditReport';
@@ -36,6 +36,7 @@ export function CandidateDetailPage() {
   const inCrm = !!c.company_id;
   const exec = data.executives[0];
   const canNet = platform.kind === 'tauri' && data.settings.enabled;
+  const missing = c.status === 'analyse' && (c.score ?? 0) >= data.settings.min_score ? missingContacts(data.settings, c) : [];
 
   const promote = async (attachTo?: number) => {
     const companyId = await run(() => promoteCandidate(ctx, id, { attachTo }), attachTo ? 'Analyse rattachée à la fiche existante' : 'Prospect ajouté au CRM');
@@ -70,6 +71,13 @@ export function CandidateDetailPage() {
           </>
         }
       />
+      {missing.length > 0 && (
+        <div style={{ marginBottom: 16 }}>
+          <Alert tone="info" title="Fiche incomplète : pas encore proposée">
+            Score suffisant, mais {missing.join(' et ')} manquant. Complétez la fiche avec « Modifier » (par exemple depuis Google Maps) : elle passera alors dans « À valider ».
+          </Alert>
+        </div>
+      )}
       {!inCrm && data.duplicates.length > 0 && (
         <div style={{ marginBottom: 16 }}>
           <Alert tone="warning" title="Fiche(s) similaire(s) dans votre CRM">

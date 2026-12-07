@@ -19,6 +19,7 @@ import { MessagesTab, OverviewTab, ProspectsTab, ReportsTab } from './AgentTabs'
 import { useRunner } from './agentUi';
 import { ServicesTab } from './ServicesTab';
 import { SECTOR_PRESETS, postalCodesWithin, searchCities, type CityRef } from '@/domain/prospecting/targeting';
+import { applyContactRequirement } from '@/domain/prospecting/candidates';
 
 type TabKey = 'apercu' | 'prospects' | 'messages' | 'rapports' | 'reglages' | 'services' | 'rgpd' | 'journal';
 
@@ -121,6 +122,10 @@ function SettingsTab() {
         await logEvent(ctx.db, { entity: 'prospection', action: next.enabled ? 'activation' : 'desactivation', summary: next.enabled ? 'Agent de prospection activé (accès réseau autorisé)' : 'Agent de prospection désactivé (accès réseau coupé)' });
       }
       await logEvent(ctx.db, { entity: 'parametres', action: 'modification', summary: "Paramètres modifiés : agent de prospection" });
+      const moved = await applyContactRequirement(ctx.db);
+      if (moved.demoted || moved.promoted) {
+        await logEvent(ctx.db, { entity: 'prospection', action: 'modification', summary: `Coordonnées exigées : ${moved.demoted} fiche(s) incomplète(s) retirée(s) de « À valider », ${moved.promoted} ajoutée(s)` });
+      }
       await reloadSettings();
       return true;
     }, 'Réglages enregistrés');
@@ -245,6 +250,14 @@ function SettingsTab() {
           <Field label="Entreprises analysées par jour"><input className="input" type="number" min={1} max={500} value={v.daily_candidates} onChange={(e) => set({ daily_candidates: Number(e.target.value) })} /></Field>
           <Field label="Messages proposés par jour" help="20 à 30 par jour est un bon rythme pour un envoi manuel."><input className="input" type="number" min={1} max={100} value={v.daily_drafts} onChange={(e) => set({ daily_drafts: Number(e.target.value) })} /></Field>
           <Field label="Score minimal pour proposer un prospect (sur 100)"><input className="input" type="number" min={0} max={100} value={v.min_score} onChange={(e) => set({ min_score: Number(e.target.value) })} /></Field>
+          <Field label="Coordonnées exigées pour proposer un prospect" help="Les fiches incomplètes restent dans « Analysés » : rien n'est supprimé.">
+            <select className="input" value={v.required_contacts} onChange={(e) => set({ required_contacts: e.target.value as ProspectingSettings['required_contacts'] })}>
+              <option value="email_et_telephone">Téléphone et email</option>
+              <option value="email">Email</option>
+              <option value="telephone">Téléphone</option>
+              <option value="aucune">Aucune (toutes les fiches)</option>
+            </select>
+          </Field>
           <Field label="Relances après le premier message (jours)" help="Exemple : 4, 10" error={badFollow ? 'Indiquez des nombres de jours entre 1 et 60.' : null}>
             <input className="input" value={follow} onChange={(e) => { setFollow(e.target.value); setDirty(true); }} />
           </Field>

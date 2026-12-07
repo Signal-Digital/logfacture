@@ -137,7 +137,7 @@ export function ReportCard({ report, compact }: { report: DailyReport; compact?:
 
 const FILTERS: { key: CandidateStatus | 'tous'; label: string }[] = [
   { key: 'qualifie', label: 'À valider' },
-  { key: 'analyse', label: 'Analysés (sous le seuil)' },
+  { key: 'analyse', label: 'Analysés (incomplets ou sous le seuil)' },
   { key: 'nouveau', label: 'À analyser' },
   { key: 'ajoute_crm', label: 'Dans le CRM' },
   { key: 'ecarte', label: 'Écartés' },

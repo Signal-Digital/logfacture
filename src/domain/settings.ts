@@ -134,6 +134,8 @@ export interface ProspectingSettings {
   min_company_age_months: number;
   /** Score minimal pour proposer un prospect. */
   min_score: number;
+  /** Coordonnées exigées pour proposer un prospect (sinon il reste dans « Analysés »). */
+  required_contacts: 'aucune' | 'email' | 'telephone' | 'email_et_telephone';
   /** Lien public de prise de rendez-vous (Google Agenda, Cal.com…). */
   booking_url: string;
   /** Adresse iCal privée de l'agenda, lue pour détecter les rendez-vous pris. */
@@ -349,6 +351,7 @@ export const DEFAULT_SETTINGS: AllSettings = {
     excluded_naf: DEFAULT_EXCLUDED_NAF,
     min_company_age_months: 12,
     min_score: 50,
+    required_contacts: 'email_et_telephone',
     booking_url: '',
     calendar_ics_url: '',
     followup_days: [4, 10],

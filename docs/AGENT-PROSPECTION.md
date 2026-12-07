@@ -60,6 +60,18 @@ Les appels à Claude et à Google partent de la partie native de l'application, 
 - **Diagnostic d'envoi** : contrôle SPF, DKIM (sélecteurs courants, dont IONOS), DMARC et MX de votre domaine, avec la correction à faire chez l'hébergeur.
 - **Relances du jour en un clic** (Messages → À envoyer) : liste cochable avec aperçu, envoi groupé (une pause de 3 s entre deux emails), adresses invalides écartées, bilan affiché.
 
+### v0.10.3 — Fiches complètes uniquement
+
+Nouveau réglage (Réglages → Rythme) : **Coordonnées exigées pour proposer un
+prospect**. Choix : téléphone et email (par défaut), email seul, téléphone
+seul, ou aucune. Une fiche qui n'a pas les coordonnées demandées n'arrive
+pas dans « À valider » et aucun message n'est préparé pour elle. Elle reste
+dans « Analysés (incomplets ou sous le seuil) », où rien n'est supprimé, et
+sa page indique ce qui manque. Si vous la complétez avec « Modifier », elle
+passe aussitôt dans « À valider ». À l'enregistrement du réglage, les
+prospects déjà proposés sont triés de la même façon, sauf ceux déjà
+contactés. Leurs messages non envoyés sont annulés.
+
 ### v0.10.2 — Moins de demandes d'accès au trousseau (macOS)
 
 Chaque secret (mot de passe email, clé Claude, clé Google) n'est plus lu

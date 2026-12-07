@@ -10,7 +10,7 @@ import { getSetting } from '../settings';
 import { discoverCompanies, displayName, SKIP_LABELS, type SkipReason } from './sirene';
 import { analyseCandidate, generateDrafts, releaseDueFollowUps, type Candidate } from './candidates';
 import { syncCalendar } from './calendar';
-import { clearStaleGoogleData } from './candidates';
+import { applyContactRequirement, clearStaleGoogleData } from './candidates';
 import { buildDailyReport, saveDailyReport, type DailyReport, type RunSummary } from './report';
 
 export interface RunProgress {
@@ -148,12 +148,13 @@ export async function runDailyRound(ctx: Ctx, opts: RoundOptions = {}): Promise<
       }
     }
 
-    // 5. Messages pour les meilleurs prospects qualifiés
+    // 5. Messages pour les meilleurs prospects qualifiés (fiches complètes seulement, selon les réglages)
     if (!stop()) {
+      await applyContactRequirement(db);
       const preparedToday = (await db.get<{ n: number }>("SELECT COUNT(DISTINCT candidate_id) AS n FROM outreach_drafts WHERE step = 0 AND substr(created_at, 1, 10) = ?", [day]))?.n ?? 0;
       const room = Math.max(0, s.daily_drafts - preparedToday);
       const best = await db.all<{ id: number }>(
-        "SELECT id FROM prospect_candidates c WHERE status = 'qualifie' AND NOT EXISTS (SELECT 1 FROM outreach_drafts d WHERE d.candidate_id = c.id) ORDER BY CASE WHEN email IS NOT NULL OR phone IS NOT NULL THEN 0 ELSE 1 END, score DESC, found_at LIMIT ?",
+        "SELECT id FROM prospect_candidates c WHERE status = 'qualifie' AND NOT EXISTS (SELECT 1 FROM outreach_drafts d WHERE d.candidate_id = c.id) ORDER BY CASE WHEN email IS NOT NULL AND phone IS NOT NULL THEN 0 WHEN email IS NOT NULL OR phone IS NOT NULL THEN 1 ELSE 2 END, score DESC, found_at LIMIT ?",
         [room],
       );
       for (const b of best) {
