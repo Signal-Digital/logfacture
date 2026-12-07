@@ -60,6 +60,17 @@ Les appels à Claude et à Google partent de la partie native de l'application, 
 - **Diagnostic d'envoi** : contrôle SPF, DKIM (sélecteurs courants, dont IONOS), DMARC et MX de votre domaine, avec la correction à faire chez l'hébergeur.
 - **Relances du jour en un clic** (Messages → À envoyer) : liste cochable avec aperçu, envoi groupé (une pause de 3 s entre deux emails), adresses invalides écartées, bilan affiché.
 
+### v0.10.2 — Moins de demandes d'accès au trousseau (macOS)
+
+Chaque secret (mot de passe email, clé Claude, clé Google) n'est plus lu
+qu'une seule fois par lancement : la valeur reste en mémoire de l'application
+le temps de la session (jamais écrite sur disque, jamais renvoyée à
+l'interface). Avant, chaque vérification « clé configurée ? » relisait le
+trousseau, ce qui pouvait faire réapparaître la fenêtre macOS toutes les
+quelques secondes. Après une mise à jour, macOS redemande l'autorisation une
+fois par secret (l'application n'est pas signée par un certificat Apple) :
+cliquer « Toujours autoriser ».
+
 ### v0.10.1 — Google Places plus efficace
 
 - Recherche avec l'adresse complète ; reconnaissance d'un entrepreneur individuel par le nom de famille du dirigeant (« Plomberie Dupont ») ; à défaut, second essai « activité + adresse » (fiche retenue seulement à moins de 150 m, même code postal). Ce second essai compte comme une recherche de plus.

@@ -28,20 +28,49 @@ pub fn secret_set(name: &str, value: &str) -> Result<(), String> {
     let v = value.trim();
     if v.is_empty() { return Err("Valeur vide.".into()); }
     if v.len() > 4096 { return Err("Valeur trop longue.".into()); }
-    entry(name)?.set_password(v).map_err(|e| format!("Enregistrement dans le trousseau impossible : {e}"))
+    entry(name)?.set_password(v).map_err(|e| format!("Enregistrement dans le trousseau impossible : {e}"))?;
+    cache_put(name, Some(v.to_string()));
+    Ok(())
+}
+
+// Cache en mémoire (durée de vie de l'application) : chaque secret n'est lu
+// qu'une fois dans le trousseau par lancement. Sur macOS, chaque lecture d'une
+// application non signée peut déclencher une demande d'autorisation ; sans ce
+// cache, les vérifications de présence répétées de l'interface multipliaient
+// les fenêtres. `None` = absent du trousseau.
+static CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, Option<String>>>> =
+    std::sync::OnceLock::new();
+
+fn cache() -> std::sync::MutexGuard<'static, std::collections::HashMap<String, Option<String>>> {
+    let m = CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    match m.lock() { Ok(g) => g, Err(p) => p.into_inner() }
+}
+
+fn cache_put(name: &str, v: Option<String>) {
+    cache().insert(name.to_string(), v);
+}
+
+/// Lit le secret (cache, sinon trousseau une seule fois). Les erreurs du
+/// trousseau (accès refusé…) ne sont pas mises en cache : nouvel essai au
+/// prochain usage réel.
+fn read_secret(name: &str) -> Result<Option<String>, String> {
+    if let Some(v) = cache().get(name) { return Ok(v.clone()); }
+    let v = match entry(name)?.get_password() {
+        Ok(v) if !v.is_empty() => Some(v),
+        Ok(_) | Err(keyring::Error::NoEntry) => None,
+        Err(e) => return Err(format!("Trousseau indisponible : {e}")),
+    };
+    cache_put(name, v.clone());
+    Ok(v)
 }
 
 pub fn secret_has(name: &str) -> Result<bool, String> {
-    match entry(name)?.get_password() {
-        Ok(v) => Ok(!v.is_empty()),
-        Err(keyring::Error::NoEntry) => Ok(false),
-        Err(e) => Err(format!("Trousseau indisponible : {e}")),
-    }
+    Ok(read_secret(name)?.is_some())
 }
 
 pub fn secret_delete(name: &str) -> Result<(), String> {
     match entry(name)?.delete_credential() {
-        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Ok(()) | Err(keyring::Error::NoEntry) => { cache_put(name, None); Ok(()) }
         Err(e) => Err(format!("Suppression impossible : {e}")),
     }
 }
@@ -52,11 +81,7 @@ pub fn secret_value(name: &str) -> Result<String, String> {
 }
 
 fn secret_get(name: &str) -> Result<String, String> {
-    match entry(name)?.get_password() {
-        Ok(v) if !v.is_empty() => Ok(v),
-        Ok(_) | Err(keyring::Error::NoEntry) => Err("Clé non configurée : renseignez-la dans les réglages de l'agent.".into()),
-        Err(e) => Err(format!("Trousseau indisponible : {e}")),
-    }
+    read_secret(name)?.ok_or_else(|| "Clé non configurée : renseignez-la dans les réglages de l'agent.".into())
 }
 
 // ---------- Appels d'API (hôtes fixes) ----------
