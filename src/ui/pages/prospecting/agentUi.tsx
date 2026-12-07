@@ -93,7 +93,7 @@ export function DraftCard({ draft, candidateName, candidateId, inCrm, linkedinUr
   }, [draft.id, draft.updated_at]);
   const editable = ['brouillon', 'approuve', 'planifie'].includes(draft.status);
   const { data: smtp } = useData((c) => (draft.channel === 'email' ? smtpStatus(c) : Promise.resolve({ ready: false })), [draft.channel]);
-  const canAttach = draft.channel === 'email' && draft.step === 0 && editable;
+  const canAttach = draft.channel === 'email' && (draft.step === 0 || draft.step === 20 || draft.step === 21) && editable;
   const { data: auditOk } = useData((c) => (canAttach ? hasAudit(c, candidateId) : Promise.resolve(false)), [canAttach, candidateId]);
   const [attach, setAttach] = useState(false);
   const toggleAttach = (on: boolean) => {
@@ -108,10 +108,10 @@ export function DraftCard({ draft, candidateName, candidateId, inCrm, linkedinUr
   };
   const sendNow = async () => {
     if (!recipient.trim()) return toast("Indiquez l'adresse du destinataire.", 'error');
-    const ok = await confirm({ title: 'Envoyer cet email ?', message: `À : ${recipient.trim()}\nObjet : ${subject}${attach ? '\nPièce jointe : audit offert (PDF)' : ''}\n\nL'email part immédiatement depuis votre adresse ; les relances seront planifiées.`, confirmLabel: 'Envoyer' });
+    const ok = await confirm({ title: 'Envoyer cet email ?', message: `À : ${recipient.trim()}\nObjet : ${subject}${attach ? '\nPièce jointe : audit offert (PDF)' : ''}\n\nL'email part immédiatement depuis votre adresse${draft.step === 0 ? ' ; les relances (emails et appels) seront planifiées' : ''}.`, confirmLabel: 'Envoyer' });
     if (!ok) return;
     if (!(await save()) || !(await ensureCrm())) return;
-    await run(() => (attach ? sendDraftWithAudit(ctx, draft.id) : sendDraftBySmtp(ctx, draft.id)), attach ? 'Email et audit envoyés — relances planifiées' : 'Email envoyé — relances planifiées');
+    await run(() => (attach ? sendDraftWithAudit(ctx, draft.id) : sendDraftBySmtp(ctx, draft.id)), draft.step === 0 ? (attach ? 'Email et audit envoyés — relances planifiées' : 'Email envoyé — relances planifiées') : (attach ? 'Email et audit envoyés' : 'Email envoyé'));
   };
   const dirty = subject !== (draft.subject ?? '') || body !== draft.body || recipient !== (draft.recipient ?? '');
   const Icon = CHANNEL[draft.channel].icon;

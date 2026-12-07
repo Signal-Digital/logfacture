@@ -238,3 +238,87 @@ export function defaultSignature(company: CompanySettings, emailSignature: strin
   void prospecting;
   return [base, ...extra].filter(Boolean).join('\n');
 }
+
+// ---------- Séquence mixte et rendez-vous ----------
+
+/** Étapes réservées : relances téléphoniques (10, 11…) et messages de rendez-vous. */
+export const CALL_STEP_BASE = 10;
+export const RDV_CONFIRM_STEP = 20;
+export const RDV_REMINDER_STEP = 21;
+
+function frDate(iso: string): string {
+  return iso.slice(0, 10).split('-').reverse().join('/');
+}
+
+/** « jeudi 10 décembre à 14 h 30 » */
+export function rdvLabel(at: string): string {
+  const d = new Date(at.length === 10 ? `${at}T09:00:00` : at);
+  const h = d.getHours();
+  const mi = d.getMinutes();
+  return `${DAYS[d.getDay()]} ${d.getDate()}${d.getDate() === 1 ? 'er' : ''} ${MONTHS[d.getMonth()]} à ${h} h${mi ? ' ' + String(mi).padStart(2, '0') : ''}`;
+}
+
+/** Script de relance téléphonique, après l'email (n = 1 : premier appel, 2 : dernier appel). */
+export function buildCallFollowUp(m: MessageContext, n: number, emailSubject: string, emailSentOn: string): DraftText {
+  const c = m.candidate;
+  const name = displayName(c);
+  const who = m.company.manager || m.company.trade_name;
+  const e = c.executives[0];
+  const about = c.website && c.website_status !== 'absent' ? `le site de ${name}` : `la présence en ligne de ${name}`;
+  const base = buildCallScript(m).body;
+  const intro = [
+    `CONTEXTE`,
+    `Email envoyé le ${frDate(emailSentOn)}${emailSubject ? ` (objet : « ${emailSubject} »)` : ''}${n >= 2 ? ' — dernier appel prévu dans la séquence' : ''}.`,
+    '',
+    `ACCROCHE`,
+    `« Bonjour, ${who}. ${e ? `Je souhaiterais parler à ${[e.first_name, e.last_name].filter(Boolean).join(' ')}. ` : ''}Je vous ai envoyé un email le ${frDate(emailSentOn)} avec quelques observations sur ${about}. Avez-vous eu l'occasion d'y jeter un œil ? »`,
+    n >= 2 ? `(Dernier appel : si ce n'est pas le moment, proposez simplement de garder contact.)` : '',
+    '',
+    `— Script complet —`,
+  ].filter((x, i, a) => !(x === '' && a[i - 1] === ''));
+  return { channel: 'appel', step: CALL_STEP_BASE + n - 1, subject: null, body: `${intro.join('\n')}\n${base}` };
+}
+
+/** Confirmation écrite d'un rendez-vous pris (au téléphone ou par réponse). */
+export function buildRdvConfirmation(m: MessageContext, at: string): DraftText {
+  const c = m.candidate;
+  const lines = [
+    greeting(c),
+    '',
+    `Merci pour votre retour. Je vous confirme notre rendez-vous le ${rdvLabel(at)} (environ 20 minutes).`,
+    '',
+    `Nous ferons le point ensemble sur ${c.website && c.website_status !== 'absent' ? `le site de ${displayName(c)}` : `la présence en ligne de ${displayName(c)}`} : ce qui fonctionne, ce qui vous fait perdre des clients, et les améliorations les plus simples.`,
+    '',
+    `Si l'horaire ne vous convient plus, il suffit de répondre à ce message${m.prospecting.booking_url ? ` ou de choisir un autre créneau ici : ${m.prospecting.booking_url}` : ''}.`,
+    '',
+    'Bien cordialement,',
+    m.signature,
+  ];
+  return { channel: 'email', step: RDV_CONFIRM_STEP, subject: `Confirmation de notre rendez-vous du ${frDate(at)}`, body: lines.join('\n') };
+}
+
+/** Rappel envoyé la veille du rendez-vous (limite les oublis). */
+export function buildRdvReminder(m: MessageContext, at: string): DraftText {
+  const c = m.candidate;
+  const lines = [
+    greeting(c),
+    '',
+    `Petit rappel : nous avons rendez-vous demain, ${rdvLabel(at)}.`,
+    '',
+    `J'aurai avec moi l'audit de ${displayName(c)} pour que nous puissions le parcourir ensemble. Si vous avez des questions ou des points particuliers à aborder, n'hésitez pas à me les indiquer en réponse.`,
+    '',
+    `En cas d'empêchement, un simple message suffit${m.prospecting.booking_url ? ` (ou choisissez un autre créneau : ${m.prospecting.booking_url})` : ''}.`,
+    '',
+    'À demain,',
+    m.signature,
+  ];
+  return { channel: 'email', step: RDV_REMINDER_STEP, subject: `Rappel : notre rendez-vous demain à ${rdvLabel(at).split(' à ')[1]}`, body: lines.join('\n') };
+}
+
+/** Jour ouvré (lundi à vendredi) : le jour même, ou le suivant / précédent. */
+export function workday(iso: string, dir: 1 | -1 = 1): string {
+  const d = new Date(`${iso.slice(0, 10)}T12:00:00`);
+  while (d.getDay() === 0 || d.getDay() === 6) d.setDate(d.getDate() + dir);
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}

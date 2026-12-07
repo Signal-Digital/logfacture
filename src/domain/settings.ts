@@ -142,6 +142,10 @@ export interface ProspectingSettings {
   calendar_ics_url: string;
   /** Relances après le premier message, en jours. */
   followup_days: number[];
+  /** Relances téléphoniques après le premier email, en jours (séquence mixte) ; vide = aucune. */
+  call_followup_days: number[];
+  /** Préparer la confirmation écrite et le rappel de la veille pour chaque rendez-vous. */
+  rdv_reminders: boolean;
   /** Conservation des prospects non convertis, en mois (référence CNIL : 3 ans). */
   retention_months: number;
   /** Secteurs ciblés (préréglages, voir targeting.ts) ; vide = tous les secteurs. */
@@ -355,6 +359,8 @@ export const DEFAULT_SETTINGS: AllSettings = {
     booking_url: '',
     calendar_ics_url: '',
     followup_days: [4, 10],
+    call_followup_days: [2, 7],
+    rdv_reminders: true,
     retention_months: 36,
     sectors: [],
     zone_mode: 'standard',

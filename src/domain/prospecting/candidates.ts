@@ -21,7 +21,10 @@ import { placesLookup } from './places';
 import { aiDraftTexts } from './ai';
 import { findWebsite } from './website';
 import { computeScore, type ScoreResult } from './scoring';
-import { buildCallScript, buildEmail, buildFollowUp, buildLinkedIn, defaultSignature, proposeSlots, type DraftText, type MessageContext } from './messages';
+import {
+  CALL_STEP_BASE, RDV_CONFIRM_STEP, RDV_REMINDER_STEP, buildCallFollowUp, buildCallScript, buildEmail, buildFollowUp, buildLinkedIn, buildRdvConfirmation, buildRdvReminder,
+  defaultSignature, proposeSlots, workday, type DraftText, type MessageContext,
+} from './messages';
 import type { AiTexts } from './ai';
 import { displayName } from './sirene';
 
@@ -420,6 +423,8 @@ export async function generateDrafts(db: Db, candidateId: number, opts: { replac
   }
   // Un canal déjà utilisé (message envoyé) n'est jamais rédigé à nouveau.
   const sentChannels = new Set(existing.filter((d) => d.status === 'envoye').map((d) => d.channel));
+  // Relance téléphonique déjà planifiée (séquence mixte) : pas de second script d'appel.
+  if (await db.get(`SELECT 1 FROM outreach_drafts WHERE candidate_id = ? AND channel = 'appel' AND step >= ${CALL_STEP_BASE} AND status IN ('planifie','brouillon','approuve','envoye')`, [candidateId])) sentChannels.add('appel');
   const todo = drafts.filter((d) => !sentChannels.has(d.channel));
   for (const d of todo) {
     await db.run('INSERT INTO outreach_drafts (candidate_id, company_id, channel, step, recipient, subject, body) VALUES (?, ?, ?, ?, ?, ?, ?)', [candidateId, c.company_id, d.channel, d.step, d.recipient, d.subject, d.body]);
@@ -558,15 +563,20 @@ export async function markDraftSent(ctx: Ctx, draftId: number, opts: { note?: st
   const companyId = c.company_id;
   await db.tx(async (t) => {
     await t.run("UPDATE outreach_drafts SET status = 'envoye', approved_at = COALESCE(approved_at, strftime('%Y-%m-%dT%H:%M:%fZ','now')), sent_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?", [draftId]);
-    const label = d.channel === 'email' ? (d.step === 0 ? 'Email de prospection envoyé' : `Relance n° ${d.step} envoyée`) : d.channel === 'linkedin' ? 'Message LinkedIn envoyé' : 'Appel de prospection';
+    const label = d.channel === 'email'
+      ? (d.step === 0 ? 'Email de prospection envoyé' : d.step === RDV_CONFIRM_STEP ? 'Confirmation de rendez-vous envoyée' : d.step === RDV_REMINDER_STEP ? 'Rappel de rendez-vous envoyé' : `Relance n° ${d.step} envoyée`)
+      : d.channel === 'linkedin' ? 'Message LinkedIn envoyé' : d.step >= CALL_STEP_BASE ? 'Appel de relance (après email)' : 'Appel de prospection';
     if (d.channel === 'linkedin') {
       await createActivity(t, { type: 'note', title: label, notes: [d.body, opts.note].filter(Boolean).join('\n\n'), company_id: companyId });
       await autoStatus(t, companyId, 'contacte', 'message LinkedIn envoyé');
     } else {
       await createActivity(t, { type: d.channel === 'email' ? 'email' : 'appel', title: label, notes: [d.subject, opts.note, d.channel === 'email' ? d.body : null].filter(Boolean).join('\n\n'), company_id: companyId, status: 'fait' });
     }
-    if (d.channel === 'email' && d.step > 0) {
-      await t.run("UPDATE activities SET status = 'fait', done_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = (SELECT id FROM activities WHERE company_id = ? AND type = 'relance' AND status = 'a_faire' AND title LIKE 'Relance prospection%' ORDER BY due_at LIMIT 1)", [companyId]);
+    const closeRelance = async (pattern: string) => t.run("UPDATE activities SET status = 'fait', done_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = (SELECT id FROM activities WHERE company_id = ? AND type = 'relance' AND status = 'a_faire' AND title LIKE ? ORDER BY due_at LIMIT 1)", [companyId, pattern]);
+    if (d.channel === 'email' && d.step > 0 && d.step < CALL_STEP_BASE) await closeRelance('Relance prospection n°%');
+    if (d.channel === 'appel') {
+      if (d.step >= CALL_STEP_BASE) await closeRelance('Relance prospection : appel%');
+      await autoStatus(t, companyId, 'contacte', 'appel de prospection');
     }
     if (d.channel === 'email' && d.step === 0) {
       // Relances : messages planifiés + activités dans l'agenda du CRM.
@@ -578,6 +588,22 @@ export async function markDraftSent(ctx: Ctx, draftId: number, opts: { note?: st
         await t.run("INSERT INTO outreach_drafts (candidate_id, company_id, channel, step, recipient, subject, body, status, scheduled_for) VALUES (?, ?, 'email', ?, ?, ?, ?, 'planifie', ?)", [c.id, companyId, i + 1, d.recipient, f.subject, f.body, due]);
         await createActivity(t, { type: 'relance', title: `Relance prospection n° ${i + 1} : ${displayName(c)}`, company_id: companyId, due_at: `${due}T09:00:00`, notes: "Le message de relance est prêt dans l'agent de prospection (onglet Messages)." });
       }
+      // Séquence mixte : relances téléphoniques après l'email (si un numéro est connu).
+      if (c.phone && s.call_followup_days.length) {
+        const pending = await t.get<Draft>("SELECT * FROM outreach_drafts WHERE candidate_id = ? AND channel = 'appel' AND step = 0 AND status IN ('brouillon','approuve') ORDER BY id LIMIT 1", [c.id]);
+        const days = s.call_followup_days.slice(0, 3);
+        for (let i = 0; i < days.length; i++) {
+          const due = workday(addDays(today(), days[i]));
+          const f = buildCallFollowUp(m, i + 1, d.subject ?? '', today());
+          if (i === 0 && pending) {
+            // Le script d'appel déjà préparé devient la première relance téléphonique (pas de doublon).
+            await t.run("UPDATE outreach_drafts SET step = ?, body = ?, recipient = COALESCE(recipient, ?), status = 'planifie', scheduled_for = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?", [f.step, f.body, c.phone, due, pending.id]);
+          } else {
+            await t.run("INSERT INTO outreach_drafts (candidate_id, company_id, channel, step, recipient, subject, body, status, scheduled_for) VALUES (?, ?, 'appel', ?, ?, NULL, ?, 'planifie', ?)", [c.id, companyId, f.step, c.phone, f.body, due]);
+          }
+          await createActivity(t, { type: 'relance', title: `Relance prospection : appel${i + 1 === days.length && days.length > 1 ? ' (dernier)' : ''} — ${displayName(c)}`, company_id: companyId, due_at: `${due}T10:00:00`, notes: `Appeler au ${c.phone}. Le script est prêt dans l'agent de prospection (onglet Appels).` });
+        }
+      }
     }
     await t.run("UPDATE prospect_candidates SET last_contact_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), purge_after = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?", [purgeDateFrom(today(), s.retention_months), c.id]);
   });
@@ -587,7 +613,9 @@ export async function markDraftSent(ctx: Ctx, draftId: number, opts: { note?: st
 export async function releaseDueFollowUps(db: Db, todayIso = today()): Promise<number> {
   return (await db.run(
     `UPDATE outreach_drafts SET status = 'brouillon', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-     WHERE status = 'planifie' AND scheduled_for <= ? AND candidate_id IN (SELECT id FROM prospect_candidates WHERE outcome IS NULL AND status = 'ajoute_crm')`,
+     WHERE status = 'planifie' AND scheduled_for <= ? AND EXISTS (
+       SELECT 1 FROM prospect_candidates c WHERE c.id = outreach_drafts.candidate_id AND c.status = 'ajoute_crm'
+         AND (c.outcome IS NULL OR (outreach_drafts.step IN (${RDV_CONFIRM_STEP}, ${RDV_REMINDER_STEP}) AND c.outcome IN ('rdv','interesse'))))`,
     [todayIso],
   )).changes;
 }
@@ -629,6 +657,43 @@ export async function recordReply(ctx: Ctx, candidateId: number, kind: ReplyKind
       await setCommercialStatus(t, companyId, 'perdu', { reason: 'Opposition à la prospection (STOP)', source: 'agent' });
     }
   });
+  if (kind === 'rdv' && companyId) await planRdvMessages(db, candidateId, opts.rdvAt!, { confirm: true });
+}
+
+/**
+ * Rendez-vous pris : confirmation écrite (à valider tout de suite) et rappel
+ * la veille (il passe dans « relances du jour » ce jour-là). Rien n'est envoyé
+ * sans votre validation. Renvoie le nombre de messages préparés.
+ */
+export async function planRdvMessages(db: Db, candidateId: number, rdvAt: string, opts: { confirm: boolean; now?: Date } = { confirm: true }): Promise<number> {
+  const s = await getSetting(db, 'prospecting');
+  if (!s.rdv_reminders) return 0;
+  const c = await getCandidate(db, candidateId);
+  if (!c || !c.company_id) return 0;
+  const to = (await db.get<{ recipient: string | null }>("SELECT recipient FROM outreach_drafts WHERE candidate_id = ? AND channel = 'email' AND status = 'envoye' AND recipient IS NOT NULL ORDER BY sent_at DESC LIMIT 1", [candidateId]))?.recipient ?? c.email;
+  if (!to || (await findOptout(db, { siren: c.siren, email: to }))) return 0;
+  // Un nouveau rendez-vous remplace les messages de rendez-vous non envoyés.
+  await db.run(`UPDATE outreach_drafts SET status = 'annule', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE candidate_id = ? AND step IN (${RDV_CONFIRM_STEP}, ${RDV_REMINDER_STEP}) AND status IN ('planifie','brouillon','approuve')`, [candidateId]);
+  const m = await messageContext(db, c);
+  const now = opts.now ?? new Date();
+  const rdvDay = rdvAt.slice(0, 10);
+  let n = 0;
+  if (new Date(rdvAt).getTime() <= now.getTime()) return 0;
+  if (opts.confirm) {
+    const f = buildRdvConfirmation(m, rdvAt);
+    await db.run("INSERT INTO outreach_drafts (candidate_id, company_id, channel, step, recipient, subject, body, status) VALUES (?, ?, 'email', ?, ?, ?, ?, 'brouillon')", [c.id, c.company_id, f.step, to, f.subject, f.body]);
+    n += 1;
+  }
+  const remindOn = workday(addDays(rdvDay, -1), -1);
+  if (remindOn > today()) {
+    const r = buildRdvReminder(m, rdvAt);
+    // « demain » n'est exact que la veille : sinon, le jour est écrit en toutes lettres.
+    const body = remindOn === addDays(rdvDay, -1) ? r.body : r.body.replace('nous avons rendez-vous demain, ', 'nous avons rendez-vous ').replace('À demain,', 'À bientôt,');
+    const subject = remindOn === addDays(rdvDay, -1) ? r.subject : `Rappel : notre rendez-vous du ${rdvDay.split('-').reverse().join('/')}`;
+    await db.run("INSERT INTO outreach_drafts (candidate_id, company_id, channel, step, recipient, subject, body, status, scheduled_for) VALUES (?, ?, 'email', ?, ?, ?, ?, 'planifie', ?)", [c.id, c.company_id, r.step, to, subject, body, remindOn]);
+    n += 1;
+  }
+  return n;
 }
 
 export interface CandidateDetail {

@@ -60,6 +60,39 @@ Les appels à Claude et à Google partent de la partie native de l'application, 
 - **Diagnostic d'envoi** : contrôle SPF, DKIM (sélecteurs courants, dont IONOS), DMARC et MX de votre domaine, avec la correction à faire chez l'hébergeur.
 - **Relances du jour en un clic** (Messages → À envoyer) : liste cochable avec aperçu, envoi groupé (une pause de 3 s entre deux emails), adresses invalides écartées, bilan affiché.
 
+### v0.11.0 — Plus de rendez-vous : appels, séquence mixte, rappels
+
+- **Appels du jour** (nouvel onglet) : la liste des appels à passer. Les
+  relances après un email viennent en premier, puis les premiers appels par
+  score. Pour chaque appel : numéro cliquable, dirigeant, points de l'audit à
+  citer, script, note libre, puis l'issue en un clic. Choisir une issue vaut
+  validation : le prospect est ajouté au CRM s'il n'y était pas, sauf pour
+  « Pas intéressé » et « Ne plus contacter ». Rien n'est composé
+  automatiquement.
+  - « RDV pris » : rendez-vous dans le CRM, pipeline « RDV », relances
+    annulées.
+  - « À rappeler » : l'appel revient le jour choisi.
+  - « Pas joignable » : nouvel essai 2 jours ouvrés plus tard, et retrait
+    après 3 essais. Les emails prévus continuent.
+  - « Pas intéressé » / « Ne plus contacter » : relances annulées, et
+    opposition enregistrée pour STOP.
+- **Séquence mixte** : à l'envoi du premier email, l'agent planifie les
+  relances email (réglage existant, J+4 et J+10 par défaut) et les relances
+  téléphoniques (nouveau réglage, J+2 et J+7 par défaut, reportées au lundi
+  si elles tombent un week-end). Le script d'appel déjà préparé devient la
+  première relance (pas de doublon). Son accroche rappelle l'email envoyé.
+  Chaque relance apparaît aussi dans l'agenda du CRM.
+- **Moins de rendez-vous oubliés** : pour chaque rendez-vous pris, l'agent
+  prépare deux messages.
+  - Une confirmation écrite, à valider dans Messages (rendez-vous enregistré
+    au téléphone ou sur la fiche).
+  - Un rappel la veille, ou le vendredi pour un rendez-vous le lundi. Il
+    arrive dans les « relances du jour » et peut être envoyé en lot.
+  - Pour un rendez-vous détecté dans l'agenda (réservation en ligne), seul
+    le rappel est préparé.
+  - L'audit PDF peut être joint à ces messages. Rien ne part sans votre
+    validation. Réglage : Réglages → Rythme.
+
 ### v0.10.3 — Fiches complètes uniquement
 
 Nouveau réglage (Réglages → Rythme) : **Coordonnées exigées pour proposer un

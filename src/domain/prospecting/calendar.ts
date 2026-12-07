@@ -13,6 +13,7 @@ import { getSetting } from '../settings';
 import { agentFetch } from './net';
 import { fold } from './html';
 import { displayName } from './sirene';
+import { planRdvMessages } from './candidates';
 
 export interface IcsEvent {
   uid: string;
@@ -146,6 +147,8 @@ export async function syncCalendar(ctx: Ctx, now = new Date()): Promise<Calendar
       await tx.run("UPDATE prospect_candidates SET outcome = 'rdv', outcome_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?", [t.candidate_id]);
       await autoStatus(tx, t.company_id, 'rdv', 'rendez-vous détecté dans votre agenda');
     });
+    // Rappel la veille (la confirmation est en général envoyée par l'outil de réservation).
+    await planRdvMessages(ctx.db, t.candidate_id, e.start!.slice(0, 19), { confirm: false, now });
     stats.created += 1;
   }
   return stats;

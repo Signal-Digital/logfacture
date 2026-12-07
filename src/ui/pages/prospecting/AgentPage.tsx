@@ -18,10 +18,12 @@ import { formatDate, formatDateTime, formatFileSize, today } from '@/lib/format'
 import { MessagesTab, OverviewTab, ProspectsTab, ReportsTab } from './AgentTabs';
 import { useRunner } from './agentUi';
 import { ServicesTab } from './ServicesTab';
+import { CallsTab } from './CallsTab';
+import { callCount } from '@/domain/prospecting/calls';
 import { SECTOR_PRESETS, postalCodesWithin, searchCities, type CityRef } from '@/domain/prospecting/targeting';
 import { applyContactRequirement } from '@/domain/prospecting/candidates';
 
-type TabKey = 'apercu' | 'prospects' | 'messages' | 'rapports' | 'reglages' | 'services' | 'rgpd' | 'journal';
+type TabKey = 'apercu' | 'prospects' | 'appels' | 'messages' | 'rapports' | 'reglages' | 'services' | 'rgpd' | 'journal';
 
 export function AgentPage() {
   const [params, setParams] = useSearchParams();
@@ -33,7 +35,8 @@ export function AgentPage() {
     await applyContactRequirement(c.db);
     return {
       q: (await c.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM prospect_candidates WHERE status = 'qualifie'"))?.n ?? 0,
-      m: (await c.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM outreach_drafts WHERE status IN ('brouillon','approuve')"))?.n ?? 0,
+      m: (await c.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM outreach_drafts WHERE status IN ('brouillon','approuve') AND channel <> 'appel'"))?.n ?? 0,
+      a: await callCount(c.db),
     };
   }, [p.running]);
   return (
@@ -50,6 +53,7 @@ export function AgentPage() {
           tabs={[
             { key: 'apercu', label: "Vue d'ensemble" },
             { key: 'prospects', label: 'Prospects détectés', count: counts?.q || undefined },
+            { key: 'appels', label: 'Appels du jour', count: counts?.a || undefined },
             { key: 'messages', label: 'Messages', count: counts?.m || undefined },
             { key: 'rapports', label: 'Rapports' },
             { key: 'reglages', label: 'Réglages' },
@@ -65,6 +69,7 @@ export function AgentPage() {
       )}
       {tab === 'apercu' && <OverviewTab goSettings={() => setTab('reglages')} />}
       {tab === 'prospects' && <ProspectsTab />}
+      {tab === 'appels' && <CallsTab />}
       {tab === 'messages' && <MessagesTab />}
       {tab === 'rapports' && <ReportsTab />}
       {tab === 'reglages' && <SettingsTab />}
@@ -85,6 +90,7 @@ function SettingsTab() {
   const [deps, setDeps] = useState(listToText(settings.prospecting.departments));
   const [naf, setNaf] = useState(settings.prospecting.excluded_naf.join('\n'));
   const [follow, setFollow] = useState(listToText(settings.prospecting.followup_days));
+  const [callFollow, setCallFollow] = useState(listToText(settings.prospecting.call_followup_days));
   const [kw, setKw] = useState((settings.prospecting.excluded_keywords ?? []).join('\n'));
   const [cityQ, setCityQ] = useState(settings.prospecting.zone_city?.nom ?? '');
   const [cities, setCities] = useState<CityRef[]>([]);
@@ -100,9 +106,11 @@ function SettingsTab() {
   const badDeps = depList.filter((d) => !/^(\d{2}|2A|2B|97\d)$/.test(d));
   const followList = textToList(follow).map(Number);
   const badFollow = followList.some((n) => !Number.isInteger(n) || n < 1 || n > 60);
+  const callList = textToList(callFollow).map(Number);
+  const badCall = callList.length > 3 || callList.some((n) => !Number.isInteger(n) || n < 1 || n > 60);
   const bookingBad = v.booking_url !== '' && !/^https:\/\/\S+$/.test(v.booking_url);
   const icsBad = v.calendar_ics_url !== '' && !/^https:\/\/\S+$/.test(v.calendar_ics_url);
-  const invalid = zoneMissing || badDeps.length > 0 || badFollow || bookingBad || icsBad || v.headcount_ranges.length === 0 || !v.sender_title.trim() || !v.pitch.trim();
+  const invalid = zoneMissing || badDeps.length > 0 || badFollow || badCall || bookingBad || icsBad || v.headcount_ranges.length === 0 || !v.sender_title.trim() || !v.pitch.trim();
 
   const save = async () => {
     const next: ProspectingSettings = {
@@ -111,6 +119,7 @@ function SettingsTab() {
       excluded_keywords: kw.split(/[\n,;]+/).map((x) => x.trim()).filter(Boolean),
       excluded_naf: textToList(naf).map((x) => x.toUpperCase()),
       followup_days: followList.sort((a, b) => a - b),
+      call_followup_days: callList.sort((a, b) => a - b),
       daily_candidates: clamp(v.daily_candidates, 1, 500),
       daily_drafts: clamp(v.daily_drafts, 1, 100),
       min_score: clamp(v.min_score, 0, 100),
@@ -264,8 +273,14 @@ function SettingsTab() {
           <Field label="Relances après le premier message (jours)" help="Exemple : 4, 10" error={badFollow ? 'Indiquez des nombres de jours entre 1 et 60.' : null}>
             <input className="input" value={follow} onChange={(e) => { setFollow(e.target.value); setDirty(true); }} />
           </Field>
+          <Field label="Relances par téléphone après l'email (jours)" help="Séquence mixte. Exemple : 2, 7 (vide = pas d'appel de relance, 3 au maximum)." error={badCall ? 'Jusqu\'à 3 nombres de jours entre 1 et 60.' : null}>
+            <input className="input" value={callFollow} onChange={(e) => { setCallFollow(e.target.value); setDirty(true); }} />
+          </Field>
           <Field label="Délai entre deux pages d'un site (ms)" help="Politesse envers les sites analysés (1 000 minimum)."><input className="input" type="number" min={1000} max={10000} step={500} value={v.crawl_delay_ms} onChange={(e) => set({ crawl_delay_ms: Number(e.target.value) })} /></Field>
           <Field label="Pages analysées par site"><input className="input" type="number" min={1} max={15} value={v.max_pages_per_site} onChange={(e) => set({ max_pages_per_site: Number(e.target.value) })} /></Field>
+        </div>
+        <div style={{ marginTop: 12 }}>
+          <Switch checked={v.rdv_reminders} onChange={(x) => set({ rdv_reminders: x })} label="Préparer la confirmation écrite et le rappel de la veille pour chaque rendez-vous (envoi après votre validation)" />
         </div>
         <div style={{ marginTop: 12 }}>
           <Switch checked={v.pagespeed_enabled} onChange={(x) => set({ pagespeed_enabled: x })} label="Mesurer la performance avec Google PageSpeed Insights (gratuit)" />

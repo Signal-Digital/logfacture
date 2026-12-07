@@ -8,7 +8,7 @@ import { parseHtml, parseRobots, robotsAllows, isParkedPage } from '@/domain/pro
 import { domainGuesses, findWebsite, verifySite } from '@/domain/prospecting/website';
 import { buildSearchUrl, discoverCompanies, mapSireneResult, titleCase } from '@/domain/prospecting/sirene';
 import { computeScore } from '@/domain/prospecting/scoring';
-import { proposeSlots } from '@/domain/prospecting/messages';
+import { proposeSlots, workday } from '@/domain/prospecting/messages';
 import { parseIcs, icsDate } from '@/domain/prospecting/calendar';
 import { runDailyRound, autoRunDue } from '@/domain/prospecting/runner';
 import {
@@ -279,11 +279,17 @@ describe('agent de prospection — tournée complète', () => {
     await generateDrafts(ctx.db, martin.id, { replace: true });
     expect((await listDrafts(ctx.db, { candidateId: martin.id })).filter((d) => d.channel === 'email' && d.step === 0)).toHaveLength(1);
     const planned = await listDrafts(ctx.db, { status: 'planifie', candidateId: martin.id });
-    expect(planned.map((d) => [d.step, d.scheduled_for])).toEqual([[1, addDays(today(), 4)], [2, addDays(today(), 10)]]);
-    expect(planned[0].subject).toBe(`Re: ${email.subject}`);
+    const plannedEmails = planned.filter((d) => d.channel === 'email');
+    expect(plannedEmails.map((d) => [d.step, d.scheduled_for])).toEqual([[1, addDays(today(), 4)], [2, addDays(today(), 10)]]);
+    expect(plannedEmails[0].subject).toBe(`Re: ${email.subject}`);
+    // Séquence mixte : le script d'appel devient la relance téléphonique (J+2 puis J+7, jours ouvrés), sans doublon.
+    const plannedCalls = planned.filter((d) => d.channel === 'appel').sort((a, b) => a.step - b.step);
+    expect(plannedCalls.map((d) => [d.step, d.scheduled_for])).toEqual([[10, workday(addDays(today(), 2))], [11, workday(addDays(today(), 7))]]);
+    expect(plannedCalls[0].body).toContain('Email envoyé le');
+    expect((await listDrafts(ctx.db, { candidateId: martin.id })).filter((d) => d.channel === 'appel' && d.step === 0)).toHaveLength(0);
     const relances = await ctx.db.all<any>("SELECT title, due_at, status FROM activities WHERE company_id = ? AND type = 'relance' ORDER BY due_at", [companyId]);
-    expect(relances.map((r) => r.status)).toEqual(['a_faire', 'a_faire']);
-    expect(await releaseDueFollowUps(ctx.db, addDays(today(), 4))).toBe(1);
+    expect(relances.map((r) => r.status)).toEqual(['a_faire', 'a_faire', 'a_faire', 'a_faire']);
+    expect(await releaseDueFollowUps(ctx.db, addDays(today(), 4))).toBe(2);
 
     // Le prospect réserve un créneau : le rendez-vous est détecté dans l'agenda.
     const second = await runDailyRound(ctx, { reason: 'manuel' });
@@ -294,7 +300,8 @@ describe('agent de prospection — tournée complète', () => {
     const oppStage = (await listOpportunities(ctx.db, { companyId }))[0].stage_id;
     const stage = (await listStages(ctx.db)).find((s) => s.id === oppStage)!;
     expect(stage.status_key).toBe('rdv');
-    expect((await listDrafts(ctx.db, { candidateId: martin.id })).filter((d) => d.step > 0).every((d) => d.status === 'annule')).toBe(true);
+    expect((await listDrafts(ctx.db, { candidateId: martin.id })).filter((d) => d.step > 0 && d.step < 20).every((d) => d.status === 'annule')).toBe(true);
+    expect((await listDrafts(ctx.db, { candidateId: martin.id })).some((d) => d.step === 20)).toBe(false); // réservation en ligne : pas de confirmation en double
     expect((await ctx.db.all<any>("SELECT status FROM activities WHERE company_id = ? AND type = 'relance'", [companyId])).every((r) => r.status === 'annule')).toBe(true);
     // Une seule fois par événement.
     await runDailyRound(ctx);

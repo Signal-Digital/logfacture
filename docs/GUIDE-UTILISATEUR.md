@@ -55,7 +55,10 @@ Commercial → **Agent de prospection** (mode d'emploi complet : AGENT-PROSPECTI
    - **Relances du jour** : en haut de Messages → À envoyer, cochez et envoyez-les en une fois.
    - **Audit offert** : bouton « Audit offert (PDF) » sur la fiche ; case « Joindre l'audit » sur le premier email.
    - **Ciblage** : Réglages → Cibles (secteurs, rayon autour d'une ville, mots exclus).
-6. **Rapports** : le bilan de chaque jour.
+6. **Appels du jour** : un prospect à la fois, son numéro (cliquable), les points de l'audit à citer et le script. Après l'appel, un clic : **RDV pris**, **À rappeler**, **Pas joignable** (nouvel essai 2 jours ouvrés plus tard, 3 essais au maximum), **Pas intéressé**, **Ne plus contacter**. La fiche du CRM, le pipeline et les relances sont mis à jour.
+   - **Séquence mixte** : quand le premier email part, les relances sont planifiées par email (J+4, J+10) et par téléphone (J+2, J+7, jours ouvrés). Réglages → Rythme pour changer ces jours.
+   - **Rendez-vous** : une confirmation écrite (à valider dans Messages) et un rappel la veille (dans les relances du jour) sont préparés. Rendez-vous pris via votre lien de réservation : seul le rappel est préparé (l'outil de réservation envoie déjà la confirmation).
+7. **Rapports** : le bilan de chaque jour.
 
 ## Ma micro-entreprise
 

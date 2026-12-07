@@ -83,7 +83,7 @@ export async function dueFollowUps(ctx: Ctx): Promise<DraftRow[]> {
     `SELECT d.*, c.name AS candidate_name, c.enseigne AS candidate_enseigne, c.city AS candidate_city, c.executives AS candidate_executives,
             c.linkedin_url AS candidate_linkedin, c.status AS candidate_status, c.score AS candidate_score
      FROM outreach_drafts d JOIN prospect_candidates c ON c.id = d.candidate_id
-     WHERE d.channel = 'email' AND d.step > 0 AND d.status IN ('brouillon','approuve') AND c.status = 'ajoute_crm' AND c.outcome IS NULL
+     WHERE d.channel = 'email' AND d.step > 0 AND d.status IN ('brouillon','approuve') AND c.status = 'ajoute_crm' AND (c.outcome IS NULL OR d.step IN (20, 21))
      ORDER BY d.scheduled_for, d.id`,
   );
 }
