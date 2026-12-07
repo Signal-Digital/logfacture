@@ -195,3 +195,42 @@ export function optoutMention(senderName: string, senderEmail: string): string {
     `Pour ne plus être contacté, répondez simplement « STOP » ou écrivez à ${senderEmail} : votre demande sera prise en compte immédiatement.`
   );
 }
+
+export interface AgentResetPreview {
+  candidates: number;
+  drafts: number;
+  reports: number;
+  keptInCrm: number;
+  optouts: number;
+}
+
+/** Ce que « Repartir de zéro » supprimerait (et conserverait). */
+export async function agentResetPreview(db: Db): Promise<AgentResetPreview> {
+  const n = async (sql: string) => (await db.get<{ n: number }>(sql))?.n ?? 0;
+  return {
+    candidates: await n("SELECT COUNT(*) AS n FROM prospect_candidates WHERE status <> 'ajoute_crm'"),
+    drafts: await n("SELECT COUNT(*) AS n FROM outreach_drafts d JOIN prospect_candidates c ON c.id = d.candidate_id WHERE c.status <> 'ajoute_crm'"),
+    reports: await n('SELECT COUNT(*) AS n FROM agent_daily_reports'),
+    keptInCrm: await n("SELECT COUNT(*) AS n FROM prospect_candidates WHERE status = 'ajoute_crm'"),
+    optouts: await n('SELECT COUNT(*) AS n FROM prospecting_optout'),
+  };
+}
+
+/**
+ * Repartir de zéro (à la demande de l'utilisateur) : supprime les prospects détectés
+ * non ajoutés au CRM (avec leurs audits, messages et réponses), les rapports et
+ * l'historique des tournées, et remet la recherche au début.
+ * Conservés : le CRM et les prospects qui y ont été ajoutés, la liste d'opposition,
+ * le journal réseau, la consommation des services payants.
+ */
+export async function resetAgentData(db: Db): Promise<AgentResetPreview> {
+  const before = await agentResetPreview(db);
+  await db.tx(async (t) => {
+    await t.run("DELETE FROM prospect_candidates WHERE status <> 'ajoute_crm'");
+    await t.run('DELETE FROM agent_daily_reports');
+    await t.run('DELETE FROM agent_runs');
+    await t.run("UPDATE prospect_searches SET cursor = '{}', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')");
+    await logEvent(t, { entity: 'prospection', action: 'reinitialisation', summary: `Agent remis à zéro : ${before.candidates} prospect(s) détecté(s), ${before.drafts} message(s) et ${before.reports} rapport(s) supprimés ; CRM et liste d'opposition conservés` });
+  });
+  return before;
+}

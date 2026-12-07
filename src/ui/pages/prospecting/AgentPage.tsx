@@ -12,7 +12,7 @@ import { HEADCOUNT_RANGES, DEFAULT_EXCLUDED_NAF, setSetting, type ProspectingSet
 import { logEvent } from '@/domain/audit';
 import { listHttpLog, purgeHttpLog } from '@/domain/prospecting/net';
 import {
-  OPTOUT_KINDS, addOptout, listExpiredCandidates, listOptouts, purgeExpiredCandidates, removeOptout, type OptoutKind, type OptoutResult,
+  OPTOUT_KINDS, addOptout, agentResetPreview, resetAgentData, listExpiredCandidates, listOptouts, purgeExpiredCandidates, removeOptout, type OptoutKind, type OptoutResult,
 } from '@/domain/prospecting/compliance';
 import { formatDate, formatDateTime, formatFileSize, today } from '@/lib/format';
 import { MessagesTab, OverviewTab, ProspectsTab, ReportsTab } from './AgentTabs';
@@ -64,6 +64,7 @@ export function AgentPage() {
       {tab === 'messages' && <MessagesTab />}
       {tab === 'rapports' && <ReportsTab />}
       {tab === 'reglages' && <SettingsTab />}
+      {tab === 'reglages' && <ResetAgentCard />}
       {tab === 'services' && <ServicesTab />}
       {tab === 'rgpd' && <RgpdTab />}
       {tab === 'journal' && <JournalTab />}
@@ -444,6 +445,50 @@ function JournalTab() {
           </table>
         </div>
       )}
+    </Card>
+  );
+}
+
+/** Repartir de zéro : efface les résultats de l'agent (pas le CRM ni la liste d'opposition), après une sauvegarde de sécurité. */
+function ResetAgentCard() {
+  const { ctx, run, confirm, platform, toast, invalidate } = useApp();
+  const { data: p } = useData((c) => agentResetPreview(c.db), []);
+  if (!p) return null;
+  const reset = async () => {
+    const answer = await confirm({
+      title: 'Repartir de zéro ?',
+      message:
+        `Seront supprimés définitivement :\n• ${p.candidates} prospect(s) détecté(s) non ajouté(s) au CRM, avec leurs audits, messages et réponses\n• ${p.reports} rapport(s) de tournée\n\n` +
+        `Seront conservés :\n• votre CRM (dont ${p.keptInCrm} prospect(s) ajouté(s) au CRM et leurs relances)\n• la liste d'opposition (${p.optouts}), obligatoire\n• vos réglages\n\n` +
+        (platform.kind === 'tauri' ? 'Une sauvegarde de sécurité de toutes vos données est faite juste avant.\n\n' : '') +
+        'Tapez SUPPRIMER pour confirmer.',
+      confirmLabel: 'Tout effacer et repartir de zéro',
+      input: { label: 'Confirmation' },
+    });
+    if (answer === false || String(answer).trim().toUpperCase() !== 'SUPPRIMER') {
+      if (answer !== false) toast('Confirmation incorrecte : rien n\'a été supprimé.', 'error');
+      return;
+    }
+    await run(async () => {
+      if (platform.kind === 'tauri') {
+        const s = (await import('@/domain/settings')).getAllSettings;
+        const dir = (await s(ctx.db)).backup.directory || platform.info.default_backup_dir;
+        await platform.backupCreate(dir, null, 'avant-remise-a-zero-agent');
+      }
+      const r = await resetAgentData(ctx.db);
+      invalidate();
+      return r;
+    }, 'Agent remis à zéro : la prochaine tournée repart avec vos nouveaux réglages');
+  };
+  return (
+    <Card title="Repartir de zéro">
+      <div className="row" style={{ gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
+        <div className="small" style={{ flex: 1, minWidth: 260 }}>
+          Efface les résultats de l'agent ({p.candidates} prospect(s) détecté(s) non ajouté(s) au CRM, {p.drafts} message(s), {p.reports} rapport(s)) pour relancer la recherche avec vos nouveaux réglages.
+          Votre CRM et la liste d'opposition sont conservés ; une sauvegarde est faite avant.
+        </div>
+        <Button variant="danger" icon={Trash2} disabled={!p.candidates && !p.reports} onClick={reset}>Repartir de zéro</Button>
+      </div>
     </Card>
   );
 }
