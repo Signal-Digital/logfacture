@@ -11,7 +11,7 @@ import { CANDIDATE_STATUS, WEBSITE_STATUS, executivesOf, listCandidates, listDra
 import { listReports, reportText, type DailyReport } from '@/domain/prospecting/report';
 import { displayName } from '@/domain/prospecting/sirene';
 import { INBOX_KIND, inboxCount, inboxStatus, listInbox, setInboxStatus, syncInbox } from '@/domain/prospecting/inbox';
-import { recordReply } from '@/domain/prospecting/candidates';
+import { applyContactRequirement, recordReply } from '@/domain/prospecting/candidates';
 import { HEADCOUNT_RANGES } from '@/domain/settings';
 import { formatDate, formatDateTime } from '@/lib/format';
 import { DraftCard, FollowUpBatch, ScoreBadge, linkedinSearchUrl, useRunner } from './agentUi';
@@ -149,8 +149,10 @@ export function ProspectsTab() {
   const nav = useNavigate();
   const [status, setStatus] = useState<CandidateStatus | 'tous'>('qualifie');
   const [search, setSearch] = useState('');
-  const { data, loading } = useData((c) => listCandidates(c.db, { status, search: search || undefined }), [status, search]);
+  // Le réglage « coordonnées exigées » est appliqué à l'ouverture de la liste (sans attendre une tournée).
+  const { data, loading } = useData(async (c) => { await applyContactRequirement(c.db); return listCandidates(c.db, { status, search: search || undefined }); }, [status, search]);
   const { data: counts } = useData(async (c) => {
+    await applyContactRequirement(c.db);
     const rows = await c.db.all<{ status: string; n: number }>('SELECT status, COUNT(*) AS n FROM prospect_candidates GROUP BY status');
     return Object.fromEntries(rows.map((r) => [r.status, r.n])) as Record<string, number>;
   }, []);

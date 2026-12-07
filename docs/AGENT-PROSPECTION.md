@@ -70,7 +70,8 @@ dans « Analysés (incomplets ou sous le seuil) », où rien n'est supprimé, et
 sa page indique ce qui manque. Si vous la complétez avec « Modifier », elle
 passe aussitôt dans « À valider ». À l'enregistrement du réglage, les
 prospects déjà proposés sont triés de la même façon, sauf ceux déjà
-contactés. Leurs messages non envoyés sont annulés.
+contactés. Leurs messages non envoyés sont annulés. Depuis la v0.10.4, ce tri
+est aussi fait automatiquement à chaque ouverture de l'agent.
 
 ### v0.10.2 — Moins de demandes d'accès au trousseau (macOS)
 

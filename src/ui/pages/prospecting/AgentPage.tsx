@@ -29,10 +29,13 @@ export function AgentPage() {
   const setTab = (k: TabKey) => setParams(k === 'apercu' ? {} : { onglet: k }, { replace: true });
   const { settings } = useApp();
   const p = useRunner();
-  const { data: counts } = useData(async (c) => ({
-    q: (await c.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM prospect_candidates WHERE status = 'qualifie'"))?.n ?? 0,
-    m: (await c.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM outreach_drafts WHERE status IN ('brouillon','approuve')"))?.n ?? 0,
-  }), [p.running]);
+  const { data: counts } = useData(async (c) => {
+    await applyContactRequirement(c.db);
+    return {
+      q: (await c.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM prospect_candidates WHERE status = 'qualifie'"))?.n ?? 0,
+      m: (await c.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM outreach_drafts WHERE status IN ('brouillon','approuve')"))?.n ?? 0,
+    };
+  }, [p.running]);
   return (
     <>
       <PageHead
