@@ -8,6 +8,7 @@ import { agentRunner, type RunProgress } from '@/domain/prospecting/runner';
 import { discardDraft, markDraftSent, promoteCandidate, updateDraft, type Draft } from '@/domain/prospecting/candidates';
 import { dueFollowUps, sendDraftBySmtp, sendFollowUpBatch, smtpStatus, type BatchResult } from '@/domain/prospecting/smtp';
 import { checkEmail } from '@/domain/prospecting/deliverability';
+import { AUDIT_ATTACHED_LINE, hasAudit, sendDraftWithAudit } from '@/domain/prospecting/auditReport';
 import { displayName } from '@/domain/prospecting/sirene';
 import { useData } from '../../core/app';
 import { mailtoLink } from '@/domain/emails';
@@ -92,12 +93,25 @@ export function DraftCard({ draft, candidateName, candidateId, inCrm, linkedinUr
   }, [draft.id, draft.updated_at]);
   const editable = ['brouillon', 'approuve', 'planifie'].includes(draft.status);
   const { data: smtp } = useData((c) => (draft.channel === 'email' ? smtpStatus(c) : Promise.resolve({ ready: false })), [draft.channel]);
+  const canAttach = draft.channel === 'email' && draft.step === 0 && editable;
+  const { data: auditOk } = useData((c) => (canAttach ? hasAudit(c, candidateId) : Promise.resolve(false)), [canAttach, candidateId]);
+  const [attach, setAttach] = useState(false);
+  const toggleAttach = (on: boolean) => {
+    setAttach(on);
+    if (on && !body.includes(AUDIT_ATTACHED_LINE)) {
+      // Phrase insérée avant la proposition de rendez-vous (dernier paragraphe avant la signature si possible).
+      const parts = body.split('\n\n');
+      parts.splice(Math.min(2, parts.length), 0, AUDIT_ATTACHED_LINE);
+      setBody(parts.join('\n\n'));
+    }
+    if (!on) setBody(body.replace(`${AUDIT_ATTACHED_LINE}\n\n`, '').replace(`\n\n${AUDIT_ATTACHED_LINE}`, ''));
+  };
   const sendNow = async () => {
     if (!recipient.trim()) return toast("Indiquez l'adresse du destinataire.", 'error');
-    const ok = await confirm({ title: 'Envoyer cet email ?', message: `À : ${recipient.trim()}\nObjet : ${subject}\n\nL'email part immédiatement depuis votre adresse ; les relances seront planifiées.`, confirmLabel: 'Envoyer' });
+    const ok = await confirm({ title: 'Envoyer cet email ?', message: `À : ${recipient.trim()}\nObjet : ${subject}${attach ? '\nPièce jointe : audit offert (PDF)' : ''}\n\nL'email part immédiatement depuis votre adresse ; les relances seront planifiées.`, confirmLabel: 'Envoyer' });
     if (!ok) return;
     if (!(await save()) || !(await ensureCrm())) return;
-    await run(() => sendDraftBySmtp(ctx, draft.id), 'Email envoyé — relances planifiées');
+    await run(() => (attach ? sendDraftWithAudit(ctx, draft.id) : sendDraftBySmtp(ctx, draft.id)), attach ? 'Email et audit envoyés — relances planifiées' : 'Email envoyé — relances planifiées');
   };
   const dirty = subject !== (draft.subject ?? '') || body !== draft.body || recipient !== (draft.recipient ?? '');
   const Icon = CHANNEL[draft.channel].icon;
@@ -163,6 +177,14 @@ export function DraftCard({ draft, candidateName, candidateId, inCrm, linkedinUr
       )}
       {draft.channel === 'appel' && draft.recipient && <div className="small" style={{ marginBottom: 6 }}>Numéro : <b>{draft.recipient}</b></div>}
       <textarea className="input" rows={draft.channel === 'email' ? 14 : 10} value={body} disabled={!editable} onChange={(e) => setBody(e.target.value)} style={{ fontFamily: 'inherit', lineHeight: 1.45 }} aria-label="Texte du message" />
+      {canAttach && auditOk && draft.status !== 'planifie' && (
+        <div className="row" style={{ marginTop: 8, gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+          {smtp?.ready
+            ? <Checkbox checked={attach} onChange={toggleAttach} label={<span>Joindre l'<b>audit offert</b> en PDF (et le ranger dans la fiche client)</span>} />
+            : <span className="small muted">Astuce : téléchargez l'audit offert (PDF) depuis la fiche du prospect et joignez-le à votre email.</span>}
+          <Button size="sm" variant="ghost" onClick={() => run(async () => { const { renderAuditPdf } = await import('@/domain/prospecting/auditReport'); const r = await renderAuditPdf(ctx, candidateId); await platform.saveFile(r.filename, r.bytes, { label: 'PDF', extensions: ['pdf'] }); return true; })}>Voir l'audit (PDF)</Button>
+        </div>
+      )}
       {editable && draft.status !== 'planifie' && (
         <div className="row wrap" style={{ marginTop: 10 }}>
           {dirty && <Button size="sm" onClick={save}>Enregistrer les modifications</Button>}

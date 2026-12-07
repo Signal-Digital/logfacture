@@ -1,7 +1,7 @@
 /** Fiche d'un prospect détecté : identité, site, audit, score, messages et décision. */
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Ban, Building2, CalendarCheck, ExternalLink, RefreshCw, Search, ThumbsDown, ThumbsUp, Undo2, UserPlus, X } from 'lucide-react';
+import { Ban, FileDown, Building2, CalendarCheck, ExternalLink, RefreshCw, Search, ThumbsDown, ThumbsUp, Undo2, UserPlus, X } from 'lucide-react';
 import { useApp, useData } from '../../core/app';
 import { Alert, Badge, Button, Card, Empty, Field, Loading, Modal, PageHead, Progress } from '../../components/ui';
 import { DateTimeInput } from '../../components/inputs';
@@ -10,6 +10,7 @@ import {
   restoreCandidate, setCandidateWebsite, updateCandidateContact, type ReplyKind,
 } from '@/domain/prospecting/candidates';
 import { FINDINGS } from '@/domain/prospecting/audit';
+import { renderAuditPdf } from '@/domain/prospecting/auditReport';
 import { addOptout } from '@/domain/prospecting/compliance';
 import { displayName } from '@/domain/prospecting/sirene';
 import { HEADCOUNT_RANGES } from '@/domain/settings';
@@ -132,7 +133,7 @@ export function CandidateDetailPage() {
           )}
         </div>
         <div className="col span-2" style={{ gap: 16 }}>
-          <Card title={`Audit du site${data.audit?.data?.cms ? ` — ${data.audit.data.cms}` : ''}`}>
+          <Card title={`Audit du site${data.audit?.data?.cms ? ` — ${data.audit.data.cms}` : ''}`} actions={data.audit && <Button size="sm" icon={FileDown} onClick={() => run(async () => { const r = await renderAuditPdf(ctx, id); const path = await platform.saveFile(r.filename, r.bytes, { label: 'PDF', extensions: ['pdf'] }); return path ? true : undefined; }, 'Audit enregistré')}>Audit offert (PDF)</Button>}>
             {!data.audit ? <div className="muted">Pas encore analysé.</div> : (
               <div className="col" style={{ gap: 8 }}>
                 {data.audit.data?.pagespeed && (
