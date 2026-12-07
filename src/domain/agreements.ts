@@ -12,6 +12,10 @@ import { logEvent } from './audit';
 import { createActivity } from './activities';
 import { storeDocument } from './documents';
 import { acceptQuote } from './quotes';
+import { getAllSettings, getSetting, setSetting } from './settings';
+import { createContract } from './contracts';
+import { addMonths, today } from '@/lib/format';
+import { buildContract, validateParams, type ContractClient, type ContractDoc, type ContractOffer, type ContractParams } from './contractTemplate';
 
 export type AgreementStatus = 'brouillon' | 'a_signer' | 'signe' | 'refuse' | 'annule';
 
@@ -40,6 +44,8 @@ export interface Agreement {
   archived_at: string | null;
   created_at: string;
   updated_at: string;
+  data: string | null;
+  periodic_contract_id: number | null;
 }
 
 function isPdf(bytes: Uint8Array): boolean {
@@ -84,7 +90,7 @@ export async function markAgreementSent(db: Db, id: number, channel = 'email'): 
 export async function markAgreementSigned(
   ctx: Ctx,
   id: number,
-  opts: { signedFile?: { name: string; bytes: Uint8Array }; acceptLinkedQuote?: boolean; note?: string } = {},
+  opts: { signedFile?: { name: string; bytes: Uint8Array }; acceptLinkedQuote?: boolean; note?: string; createBilling?: boolean } = {},
 ): Promise<void> {
   const a = await getAgreement(ctx.db, id);
   assert(a, 'Contrat introuvable.');
@@ -101,6 +107,7 @@ export async function markAgreementSigned(
     await createActivity(t, { type: 'note', title: `Contrat signé : ${a.title}`, notes: opts.note ?? null, company_id: a.company_id });
     await logEvent(t, { entity: 'contrat', id, action: 'signature', summary: `Contrat signé : ${a.title}`, companyId: a.company_id });
   });
+  if (opts.createBilling) await createBillingFromAgreement(ctx.db, id);
   if (opts.acceptLinkedQuote && a.quote_id) {
     const q = await ctx.db.get<{ status: string }>('SELECT status FROM quotes WHERE id = ?', [a.quote_id]);
     if (q && ['envoye', 'attente_signature'].includes(q.status)) await acceptQuote(ctx.db, a.quote_id, { via: 'manuel', note: `contrat « ${a.title} » signé` });
@@ -160,11 +167,126 @@ export async function listSignatureItems(db: Db, view: 'a_signer' | 'signes' | '
       pending: q.status !== 'accepte', signed: q.status === 'accepte', sent_at: q.sent_at, signed_at: q.accepted_at, document_id: null, signed_document_id: q.signed_doc,
     })),
     ...agreements.map((a) => ({
-      kind: 'contrat' as const, id: a.id, title: a.title, company_id: a.company_id, company_name: a.company_name, amount_cents: a.total_ht_cents ?? null,
+      kind: 'contrat' as const, id: a.id, title: a.title, company_id: a.company_id, company_name: a.company_name, amount_cents: a.total_ht_cents ?? agreementParams(a)?.priceCents ?? null,
       status: a.status, status_label: AGREEMENT_STATUS[a.status as AgreementStatus].label, tone: AGREEMENT_STATUS[a.status as AgreementStatus].tone,
       pending: a.status === 'brouillon' || a.status === 'a_signer', signed: a.status === 'signe', sent_at: a.sent_at, signed_at: a.signed_at, document_id: a.document_id, signed_document_id: a.signed_document_id,
     })),
   ];
   const filtered = view === 'a_signer' ? items.filter((i) => i.pending) : view === 'signes' ? items.filter((i) => i.signed) : items;
   return filtered.sort((a, b) => (b.signed_at ?? b.sent_at ?? '').localeCompare(a.signed_at ?? a.sent_at ?? ''));
+}
+
+// ---------- Trame de contrat ----------
+
+/** Coordonnées du client reprises de sa fiche (et de son contact principal). */
+export async function clientForContract(db: Db, companyId: number): Promise<ContractClient> {
+  const c = await db.get<any>('SELECT * FROM companies WHERE id = ?', [companyId]);
+  assert(c, 'Client introuvable.');
+  const k = await db.get<any>('SELECT first_name, last_name, job_title, email FROM contacts WHERE company_id = ? AND archived_at IS NULL ORDER BY is_primary DESC, id LIMIT 1', [companyId]);
+  const address = [c.address_line1, c.address_line2, [c.postal_code, c.city].filter(Boolean).join(' ')].filter((x: string | null) => x && String(x).trim()).join(', ');
+  const rep = k ? [k.first_name, k.last_name].filter(Boolean).join(' ') + (k.job_title ? `, ${k.job_title}` : '') : '';
+  return { name: c.name, address, siret: c.siret || c.siren || '', representative: rep, email: (k?.email || c.email || '') as string };
+}
+
+/** Prestations et prix repris d'un devis (désignations des lignes, total HT). */
+export async function servicesFromQuote(db: Db, quoteId: number): Promise<{ services: string[]; priceCents: number; title: string }> {
+  const q = await db.get<{ title: string; total_ht_cents: number }>('SELECT title, total_ht_cents FROM quotes WHERE id = ?', [quoteId]);
+  assert(q, 'Devis introuvable.');
+  const lines = await db.all<{ designation: string; description: string | null; kind: string }>("SELECT designation, description, kind FROM quote_lines WHERE quote_id = ? AND kind = 'item' ORDER BY position, id", [quoteId]);
+  return { services: lines.map((l) => (l.description?.trim() ? `${l.designation} : ${l.description.trim().replace(/\s*\n\s*/g, ' ')}` : l.designation)), priceCents: q.total_ht_cents, title: q.title };
+}
+
+export async function contractDoc(db: Db, params: ContractParams): Promise<ContractDoc> {
+  const s = await getAllSettings(db);
+  return buildContract(params, s.company, s.vat);
+}
+
+async function logoOf(ctx: Ctx): Promise<{ bytes: Uint8Array; kind: 'png' | 'jpg' } | null> {
+  const path = (await getSetting(ctx.db, 'company')).logo_path;
+  if (!path || !(await ctx.files.exists(path))) return null;
+  return { bytes: await ctx.files.read(path), kind: /\.jpe?g$/i.test(path) ? 'jpg' : 'png' };
+}
+
+/** Aperçu PDF (rien n'est enregistré). */
+export async function previewContractPdf(ctx: Ctx, params: ContractParams): Promise<{ pdf: Uint8Array; doc: ContractDoc }> {
+  const { renderContractPdf } = await import('@/pdf/contract');
+  const doc = await contractDoc(ctx.db, params);
+  const company = await getSetting(ctx.db, 'company');
+  return { pdf: await renderContractPdf(doc, { logo: await logoOf(ctx), tradeName: company.trade_name }), doc };
+}
+
+/** Génère le contrat depuis la trame : PDF verrouillé + contrat « à envoyer » dans l'espace Contrats. */
+export async function generateAgreement(ctx: Ctx, input: { companyId: number; quoteId?: number | null; params: ContractParams }): Promise<number> {
+  const errors = validateParams(input.params);
+  if (errors.length) throw new BusinessError(errors[0], errors);
+  const { pdf, doc } = await previewContractPdf(ctx, input.params);
+  const fileName = `Contrat ${input.params.offerName} - ${input.params.client.name || 'client'} - ${input.params.issueDate}.pdf`;
+  const id = await createAgreement(ctx, {
+    title: doc.title,
+    companyId: input.companyId,
+    quoteId: input.quoteId ?? null,
+    file: { name: fileName, bytes: pdf },
+    signerName: input.params.client.representative.split(',')[0] || undefined,
+    signerEmail: input.params.client.email || undefined,
+  });
+  await ctx.db.run('UPDATE agreements SET data = ? WHERE id = ?', [JSON.stringify(input.params), id]);
+  return id;
+}
+
+export function agreementParams(a: Pick<Agreement, 'data'>): ContractParams | null {
+  try {
+    return a.data ? (JSON.parse(a.data) as ContractParams) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Contrat récurrent signé : prépare sa facturation récurrente (« Contrats récurrents »), une seule fois. */
+export async function createBillingFromAgreement(db: Db, id: number): Promise<number | null> {
+  const a = await getAgreement(db, id);
+  assert(a, 'Contrat introuvable.');
+  if (a.periodic_contract_id) return a.periodic_contract_id;
+  const p = agreementParams(a);
+  if (!p || p.kind !== 'recurrent') return null;
+  const vat = await getSetting(db, 'vat');
+  const start = p.startDate || today();
+  const contractId = await createContract(db, {
+    company_id: a.company_id,
+    title: `${p.offerName} — ${p.client.name}`,
+    description: p.services.join('\n'),
+    amount_cents: p.priceCents,
+    vat_rate_bp: vat.regime === 'franchise' ? 0 : vat.default_rate_bp,
+    periodicity: p.periodicity,
+    start_date: start,
+    next_invoice_date: start,
+    renewal_date: addMonths(start, p.engagementMonths),
+    termination_terms: p.tacitRenewal ? `Engagement ${p.engagementMonths} mois, reconduction tacite, préavis ${p.noticeMonths} mois` : `Durée ferme de ${p.engagementMonths} mois, sans reconduction tacite`,
+    payment_terms_days: p.paymentDays,
+    quote_id: a.quote_id,
+    notes: `Créé depuis le contrat signé « ${a.title} ».`,
+  });
+  await db.run('UPDATE agreements SET periodic_contract_id = ? WHERE id = ?', [contractId, id]);
+  return contractId;
+}
+
+// ---------- Offres préenregistrées ----------
+
+export async function listOffers(db: Db): Promise<ContractOffer[]> {
+  return getSetting(db, 'contract_offers');
+}
+
+export async function saveOffer(db: Db, params: ContractParams, name: string): Promise<ContractOffer> {
+  const offers = await listOffers(db);
+  const { client: _c, startDate: _s, issueDate: _i, ...rest } = params;
+  void _c; void _s; void _i;
+  const id = name.trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || `offre-${Date.now()}`;
+  const offer: ContractOffer = { ...rest, offerName: name.trim() || params.offerName, id };
+  await setSetting(db, 'contract_offers', [...offers.filter((o) => o.id !== id), offer]);
+  return offer;
+}
+
+export async function deleteOffer(db: Db, id: string): Promise<void> {
+  const offers = await listOffers(db);
+  if (offers.length <= 1) throw new BusinessError('Gardez au moins une offre.');
+  await setSetting(db, 'contract_offers', offers.filter((o) => o.id !== id));
 }

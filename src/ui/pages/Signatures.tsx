@@ -4,11 +4,11 @@
  */
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Ban, CheckCircle2, Eye, FilePlus2, FileSignature, PenLine, Send } from 'lucide-react';
+import { Ban, CheckCircle2, Eye, FilePlus2, FileSignature, PenLine, Send, Upload } from 'lucide-react';
 import { useApp, useData } from '../core/app';
 import { Alert, Badge, Button, Card, Empty, Field, Loading, Modal, PageHead, Tabs } from '../components/ui';
 import { CompanyPicker } from '../components/inputs';
-import { createAgreement, listSignatureItems, markAgreementSent, markAgreementSigned, setAgreementStatus, type SignatureItem } from '@/domain/agreements';
+import { agreementParams, createAgreement, getAgreement, listSignatureItems, markAgreementSent, markAgreementSigned, setAgreementStatus, type SignatureItem } from '@/domain/agreements';
 import { createSignatureRequest } from '@/domain/signatures';
 import { getDocument } from '@/domain/documents';
 import { formatDate, formatEuro } from '@/lib/format';
@@ -41,7 +41,10 @@ export function SignaturesPage() {
       <PageHead
         title="Contrats et signatures"
         subtitle="Vos devis et contrats de prestation à faire signer, et ceux déjà signés"
-        actions={<Button variant="accent" icon={FilePlus2} onClick={() => setCreating(true)}>Nouveau contrat</Button>}
+        actions={<>
+          <Button icon={Upload} onClick={() => setCreating(true)}>Importer un PDF</Button>
+          <Button variant="accent" icon={FilePlus2} onClick={() => nav('/signatures/nouveau')}>Nouveau contrat</Button>
+        </>}
       />
       <div style={{ marginBottom: 16 }}>
         <Alert tone="info" title="Signature à distance (DocuSign) : bientôt">
@@ -116,7 +119,7 @@ function NewAgreementModal({ onClose }: { onClose: () => void }) {
     if (ok) onClose();
   };
   return (
-    <Modal title="Nouveau contrat de prestation" onClose={onClose} footer={<><Button onClick={onClose}>Annuler</Button><Button variant="primary" disabled={!companyId || !file || !title.trim()} onClick={save}>Enregistrer</Button></>}>
+    <Modal title="Importer un contrat (PDF)" onClose={onClose} footer={<><Button onClick={onClose}>Annuler</Button><Button variant="primary" disabled={!companyId || !file || !title.trim()} onClick={save}>Enregistrer</Button></>}>
       <div className="col">
         <Field label="Titre" required><input className="input" value={title} onChange={(e) => setTitle(e.target.value)} /></Field>
         <Field label="Client" required><CompanyPicker value={companyId} onChange={(id) => { setCompanyId(id); setQuoteId(null); }} /></Field>
@@ -147,10 +150,14 @@ function SignedModal({ item, onClose }: { item: SignatureItem; onClose: () => vo
   const { ctx, run, platform } = useApp();
   const [file, setFile] = useState<PickedFile | null>(null);
   const [accept, setAccept] = useState(true);
-  const { data: linked } = useData(async (c) => (await c.db.get<{ quote_id: number | null }>('SELECT quote_id FROM agreements WHERE id = ?', [item.id]))?.quote_id ?? null, [item.id]);
+  const [billing, setBilling] = useState(true);
+  const { data: ag } = useData((c) => getAgreement(c.db, item.id), [item.id]);
+  const linked = ag?.quote_id ?? null;
+  const params = ag ? agreementParams(ag) : null;
+  const recurring = params?.kind === 'recurrent' && !ag?.periodic_contract_id;
   const save = async () => {
     const ok = await run(async () => {
-      await markAgreementSigned(ctx, item.id, { signedFile: file ?? undefined, acceptLinkedQuote: accept });
+      await markAgreementSigned(ctx, item.id, { signedFile: file ?? undefined, acceptLinkedQuote: accept, createBilling: recurring && billing });
       return true;
     }, 'Contrat signé enregistré');
     if (ok) onClose();
@@ -166,6 +173,7 @@ function SignedModal({ item, onClose }: { item: SignatureItem; onClose: () => vo
           </div>
         </Field>
         {linked && <label className="check"><input type="checkbox" checked={accept} onChange={(e) => setAccept(e.target.checked)} /> Passer le devis lié à « Accepté » (le prospect devient client)</label>}
+        {recurring && params && <label className="check"><input type="checkbox" checked={billing} onChange={(e) => setBilling(e.target.checked)} /> Préparer la facturation récurrente ({(params.priceCents / 100).toLocaleString('fr-FR')} € {params.periodicity}, à partir du {params.startDate.split('-').reverse().join('/')}) dans « Contrats récurrents »</label>}
       </div>
     </Modal>
   );

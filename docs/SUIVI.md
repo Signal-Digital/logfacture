@@ -47,6 +47,7 @@ Voir docs/AGENT-PROSPECTION.md et docs/RGPD-PROSPECTION.md. Contraintes : aucun 
 - [x] Célébrations (objectif atteint, rendez-vous, devis signé), une seule fois, désactivables
 - [x] Contrats et signatures : devis à signer + contrats de prestation (PDF importés), suivi, PDF signé verrouillé (migration v7)
 - [x] Agent : 5 onglets (opposition RGPD et journal réseau sous Réglages)
+- [x] v0.8.0 — Trame de contrat (texte relu par l'avocat, mot pour mot) : client, offre, abonnement récurrent (périodicité, durée, reconduction, préavis) ou paiement unique (acompte, délai), lignes de prestations et d'engagements modifiables, conditions particulières, aperçu PDF en direct, offres enregistrées, facturation récurrente créée à la signature (migration v8). Passages nouveaux signalés pour relecture (contractTemplate.ts, NOUVEAU_TEXTE)
 - [ ] Signature à distance DocuSign (OAuth, envoi d'enveloppes, suivi, récupération du PDF signé et du certificat) : en attente de la documentation officielle (accès bloqué depuis l'environnement de développement) et d'un compte développeur DocuSign pour les essais
 
 ## Reprise du développement

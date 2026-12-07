@@ -7,6 +7,7 @@
  * documents qui les exigent.
  */
 import type { Db } from '@/lib/db';
+import { DEFAULT_OFFER } from './contractTemplate';
 
 export interface CompanySettings {
   trade_name: string;
@@ -194,6 +195,8 @@ export interface GoalSettings {
 }
 
 export interface AllSettings {
+  /** Offres préenregistrées pour la trame de contrat (voir contractTemplate.ts). */
+  contract_offers: import('./contractTemplate').ContractOffer[];
   company: CompanySettings;
   vat: VatSettings;
   payment: PaymentSettings;
@@ -319,6 +322,7 @@ export const DEFAULT_SETTINGS: AllSettings = {
     sender_title: 'développeur web indépendant et consultant SEO',
     pitch: "j'aide les TPE et PME à avoir un site rapide, bien référencé sur Google et qui leur amène des demandes de clients",
   },
+  contract_offers: [DEFAULT_OFFER],
   goals: { daily_contacts: 15, weekly_rdv: 3, monthly_quotes: 4, monthly_signed_cents: 300000, celebrations: true },
 };
 

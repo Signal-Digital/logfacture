@@ -847,6 +847,15 @@ CREATE INDEX idx_agreements_company ON agreements(company_id);
 CREATE INDEX idx_agreements_status ON agreements(status);
 `,
   },
+  {
+    version: 8,
+    name: 'contrats générés depuis la trame',
+    sql: `
+-- Paramètres de la trame (pour retrouver et régénérer un contrat) et lien vers la facturation récurrente.
+ALTER TABLE agreements ADD COLUMN data TEXT;
+ALTER TABLE agreements ADD COLUMN periodic_contract_id INTEGER REFERENCES contracts(id);
+`,
+  },
 ];
 
 export async function migrate(db: Db): Promise<number> {

@@ -14,7 +14,8 @@
 
 Ventes → **Contrats et signatures** réunit les **devis à faire signer** et vos **contrats de prestation** :
 - **Devis** : « Faire signer sur place » ouvre l'écran de signature (le client signe sur votre ordinateur ou tablette).
-- **Contrats** : « Nouveau contrat » → titre, client, devis lié (facultatif), **PDF du contrat** (préparé dans Word, Google Docs ou Pages), signataire. Puis « Envoyé » quand vous l'avez transmis, et « Signé » en joignant le PDF signé : il est conservé et verrouillé, et le devis lié peut passer à « Accepté » (le prospect devient client).
+- **Contrats depuis la trame** : « Nouveau contrat » → choisissez le client (coordonnées reprises de sa fiche), une **offre enregistrée** (ex. « Accompagnement complet »), le type **Abonnement récurrent** (facturation, durée d'engagement, reconduction tacite, préavis) ou **Paiement unique** (prix total, acompte, délai), le prix et la date d'effet ; modifiez, ajoutez ou supprimez les **lignes de prestations** et d'engagements ; ajoutez des conditions particulières si besoin. L'aperçu PDF se met à jour en direct ; les cases manquantes sont surlignées. « Enregistrer comme offre » mémorise ce paramétrage pour les prochains contrats. Le texte des articles est celui de votre contrat relu par votre avocat ; les passages ajoutés pour les variantes (paiement unique, durée fixe…) sont signalés à l'écran pour relecture.
+- **Contrat déjà prêt** : « Importer un PDF » → titre, client, devis lié (facultatif), PDF, signataire. Puis « Envoyé » quand vous l'avez transmis, et « Signé » en joignant le PDF signé : il est conservé et verrouillé, le devis lié peut passer à « Accepté » (le prospect devient client) et, pour un abonnement, la **facturation récurrente** est préparée automatiquement dans « Contrats récurrents ».
 - **Signature à distance par DocuSign** : en préparation (voir RAPPORT.md).
 
 ## Le parcours complet, du prospect au paiement
