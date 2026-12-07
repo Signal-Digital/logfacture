@@ -106,8 +106,9 @@ export async function inboxStatus(ctx: Ctx): Promise<{ ready: boolean; reason?: 
   const e = (await getAllSettings(ctx.db)).email;
   if (!ctx.services) return { ready: false, reason: "Disponible dans l'application de bureau.", last };
   if (!e.imap_enabled) return { ready: false, reason: 'Lecture des réponses désactivée.', last };
-  if (!e.imap_host || !e.smtp_user) return { ready: false, reason: 'Serveur de réception ou identifiant manquant.', last };
-  if (!(await ctx.services.secretHas('smtp_password'))) return { ready: false, reason: 'Mot de passe de la boîte mail non enregistré.', last };
+  if (!e.imap_host) return { ready: false, reason: 'Serveur de réception manquant.', last };
+  if (!e.smtp_user) return { ready: false, reason: "Identifiant manquant : saisissez votre adresse email complète dans la carte « Envoi direct des emails » ci-dessus, puis « Enregistrer le serveur ».", last };
+  if (!(await ctx.services.secretHas('smtp_password'))) return { ready: false, reason: 'Mot de passe de la boîte mail non enregistré (carte « Envoi direct des emails » ci-dessus).', last };
   return { ready: true, last };
 }
 
