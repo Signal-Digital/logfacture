@@ -65,8 +65,8 @@ export function ServicesTab() {
             <Field label="Port"><input className="input" type="number" value={smtp.port} onChange={(x) => setSmtp({ ...smtp, port: Number(x.target.value) || 465 })} /></Field>
           </div>
           <div className="grid-2">
-            <Field label="Identifiant (votre adresse email complète)"><input className="input" value={smtp.user} onChange={(x) => setSmtp({ ...smtp, user: x.target.value.trim(), from: smtp.from || x.target.value.trim() })} placeholder="contact@signal-digital.fr" /></Field>
-            <Field label="Adresse d'expédition"><input className="input" value={smtp.from} onChange={(x) => setSmtp({ ...smtp, from: x.target.value.trim() })} placeholder="contact@signal-digital.fr" /></Field>
+            <Field label="Identifiant (votre adresse email complète)"><input className="input" value={smtp.user} onChange={(x) => setSmtp({ ...smtp, user: x.target.value.trim(), from: smtp.from || x.target.value.trim() })} placeholder="votre.adresse@domaine.fr" /></Field>
+            <Field label="Adresse d'expédition"><input className="input" value={smtp.from} onChange={(x) => setSmtp({ ...smtp, from: x.target.value.trim() })} placeholder="votre.adresse@domaine.fr" /></Field>
           </div>
           <label className="check"><input type="checkbox" checked={smtp.bcc} onChange={(x) => setSmtp({ ...smtp, bcc: x.target.checked })} /> Recevoir une copie cachée de chaque email envoyé (attention si votre boîte a une redirection automatique)</label>
           <div><Button onClick={() => saveEmail({ smtp_host: smtp.host, smtp_port: smtp.port, smtp_security: smtp.security, smtp_user: smtp.user, smtp_from: smtp.from, smtp_bcc_self: smtp.bcc })}>Enregistrer le serveur</Button></div>
