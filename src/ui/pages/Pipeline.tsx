@@ -13,6 +13,7 @@ export function PipelinePage() {
   const nav = useNavigate();
   const [params, setParams] = useSearchParams();
   const [search, setSearch] = useState('');
+  const [showLost, setShowLost] = useState(false);
   const { data: stages } = useData((c) => listStages(c.db));
   const { data: opps } = useData((c) => listOpportunities(c.db, { search }), [search]);
   const { data: summary } = useData((c) => pipelineSummary(c.db));
@@ -49,6 +50,9 @@ export function PipelinePage() {
     }
   };
 
+  const lostIds = new Set((stages ?? []).filter((st) => st.kind === 'lost').map((st) => st.id));
+  const lostCount = (opps ?? []).filter((o) => lostIds.has(o.stage_id)).length;
+
   return (
     <>
       <PageHead
@@ -60,6 +64,7 @@ export function PipelinePage() {
               <Search />
               <input className="input" style={{ width: 220 }} placeholder="Filtrer…" value={search} onChange={(e) => setSearch(e.target.value)} />
             </div>
+            <Button onClick={() => setShowLost((v) => !v)} title="Les affaires perdues sont masquées par défaut">{showLost ? 'Masquer les perdues' : `Afficher les perdues${lostCount ? ` (${lostCount})` : ''}`}</Button>
             <Button icon={Settings2} onClick={() => nav('/parametres/pipeline')}>Étapes</Button>
             <Button variant="accent" icon={Plus} onClick={() => setCreating(null)}>Nouvelle opportunité</Button>
           </>
@@ -70,7 +75,9 @@ export function PipelinePage() {
       ) : (
         <div className="kanban">
           {stages.map((s) => {
-            const cards = opps.filter((o) => o.stage_id === s.id);
+            const all = opps.filter((o) => o.stage_id === s.id);
+            const hidden = s.kind === 'lost' && !showLost;
+            const cards = hidden ? [] : all;
             const total = cards.reduce((a, o) => a + o.amount_cents, 0);
             return (
               <div
@@ -91,10 +98,11 @@ export function PipelinePage() {
                 }}
               >
                 <div className="kanban-col-head">
-                  <div className="t"><span className="dot" style={{ background: s.color }} />{s.name}<span className="muted small" style={{ marginLeft: 'auto' }}>{cards.length}</span></div>
+                  <div className="t"><span className="dot" style={{ background: s.color }} />{s.name}<span className="muted small" style={{ marginLeft: 'auto' }}>{all.length}</span></div>
                   <div className="muted tiny">{formatEuro(total)} HT{s.kind === 'open' ? ` · ${s.default_probability} %` : ''}</div>
                 </div>
                 <div className="kanban-col-body">
+                  {hidden && <div className="tiny muted" style={{ padding: 8 }}>{all.length ? `${all.length} affaire(s) perdue(s) masquée(s).` : 'Aucune affaire perdue.'} Glissez une carte ici pour la classer perdue. <button className="linklike" onClick={() => setShowLost(true)}>Afficher</button></div>}
                   {cards.map((o) => (
                     <div key={o.id}>
                       {over?.stage === s.id && over.before === o.id && dragId !== o.id && <div className="drop-marker" />}

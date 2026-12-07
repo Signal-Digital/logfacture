@@ -183,6 +183,8 @@ export interface CompanyFilter {
   city?: string;
   archived?: boolean;
   followUp?: 'today' | 'late' | 'week';
+  /** Masque les prospects « Perdu » (sauf si ce statut est demandé explicitement). */
+  hideLost?: boolean;
   orderBy?: 'name' | 'created_at' | 'next_action_date' | 'potential_cents' | 'updated_at';
   limit?: number;
 }
@@ -210,6 +212,7 @@ export async function listCompanies(db: Db, f: CompanyFilter = {}): Promise<Comp
     params.push(q, q, `%${f.search.trim()}%`, q, q);
   }
   if (f.status) { where.push('c.commercial_status = ?'); params.push(f.status); }
+  else if (f.hideLost) where.push("c.commercial_status <> 'perdu'");
   if (f.source) { where.push('c.source = ?'); params.push(f.source); }
   if (f.sector) { where.push('c.sector = ?'); params.push(f.sector); }
   if (f.city) { where.push('lower(c.city) = lower(?)'); params.push(f.city); }

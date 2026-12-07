@@ -55,7 +55,8 @@ function CompanyList({ kind }: { kind?: CompanyKind }) {
   const [f, setF] = useState<CompanyFilter>({ kind, search: '', followUp: (params.get('relance') as any) ?? undefined });
   const [importing, setImporting] = useState<{ name: string; text: string } | null>(null);
   const [dups, setDups] = useState(false);
-  const { data, loading } = useData((c) => listCompanies(c.db, { ...f, kind }), [JSON.stringify(f), kind]);
+  // Les prospects « Perdu » sont masqués de la liste et du tableau : ils restent accessibles avec le filtre « Perdu ».
+  const { data, loading } = useData((c) => listCompanies(c.db, { ...f, kind, hideLost: kind === 'prospect' }), [JSON.stringify(f), kind]);
   const { sorted, header } = useSort(data, { key: 'name', dir: 'asc' });
   const isClient = kind === 'client';
   const t = today();
@@ -106,7 +107,7 @@ function CompanyList({ kind }: { kind?: CompanyKind }) {
       {showStatus && (
         <div className="row between wrap" style={{ marginBottom: 12, gap: 8 }}>
           <div className="row wrap" style={{ gap: 6 }}>
-            <button className={`chip ${!f.status ? 'on' : ''}`} onClick={() => setF({ ...f, status: undefined })}>Tous <span className="muted">{Object.values(counts ?? {}).reduce((a, b) => a + b, 0)}</span></button>
+            <button className={`chip ${!f.status ? 'on' : ''}`} onClick={() => setF({ ...f, status: undefined })} title={kind === 'prospect' ? 'Tous les prospects, sauf les perdus' : undefined}>{kind === 'prospect' ? 'En cours' : 'Tous'} <span className="muted">{Object.entries(counts ?? {}).filter(([k]) => kind !== 'prospect' || k !== 'perdu').reduce((a, [, b]) => a + b, 0)}</span></button>
             {COMMERCIAL_STATUS_DEFS.filter((d) => kind !== 'prospect' || d.key !== 'client' || counts?.client).map((d) => (
               <button key={d.key} className={`chip ${f.status === d.key ? 'on' : ''}`} onClick={() => setF({ ...f, status: f.status === d.key ? undefined : d.key })} title={d.hint}>
                 <span className="dot" style={{ background: d.color }} /> {d.short} <span className="muted">{counts?.[d.key] ?? 0}</span>
@@ -337,6 +338,7 @@ function StatusBoard({ rows }: { rows: CompanyListRow[] }) {
     <div className="kanban">
       {COMMERCIAL_STATUS_DEFS.map((d) => {
         const cards = rows.filter((r) => r.commercial_status === d.key);
+        const hiddenLost = d.key === 'perdu' && cards.length === 0;
         return (
           <div
             key={d.key}
@@ -356,6 +358,7 @@ function StatusBoard({ rows }: { rows: CompanyListRow[] }) {
               <div className="muted tiny">{d.hint}</div>
             </div>
             <div className="kanban-col-body">
+              {hiddenLost && <div className="tiny muted" style={{ padding: 8 }}>Les prospects perdus sont masqués. Glissez une fiche ici pour la classer « Perdu » ; retrouvez-les avec le filtre « Perdu ».</div>}
               {cards.map((c) => (
                 <div key={c.id} className={`kcard ${drag?.id === c.id ? 'dragging' : ''}`} draggable onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(c.id)); setDrag(c); }} onDragEnd={() => { setDrag(null); setOver(null); }} onClick={() => nav(`/entreprises/${c.id}`)}>
                   <div className="t">{c.name}</div>

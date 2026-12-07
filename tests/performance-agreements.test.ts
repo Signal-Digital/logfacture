@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { newCtx, completeSetup, clientInput } from './helpers';
-import { createCompany, getCompany } from '@/domain/companies';
+import { createCompany, getCompany, listCompanies } from '@/domain/companies';
+import { setCommercialStatus } from '@/domain/prospectStatus';
 import { createQuote, finalizeQuote, getQuote } from '@/domain/quotes';
 import { createActivity } from '@/domain/activities';
 import { patchSetting } from '@/domain/settings';
@@ -82,5 +83,18 @@ describe('contrats et signatures', () => {
     expect(docs.every((d) => d.doc_type !== 'contrat' || d.locked === 1)).toBe(true);
     await expect(setAgreementStatus(ctx.db, id, 'annule')).rejects.toThrow(/signé/);
     expect(await listSignatureItems(ctx.db, 'a_signer')).toEqual([]);
+  });
+});
+
+describe('prospects perdus masqués', () => {
+  it('masqués de la liste « En cours », accessibles avec le filtre « Perdu », jamais supprimés', async () => {
+    const { db } = await newCtx();
+    const a = await createCompany(db, { name: 'Garage Durand', kind: 'prospect' });
+    const b = await createCompany(db, { name: 'Fleuriste Rose', kind: 'prospect' });
+    await setCommercialStatus(db, b, 'perdu', { reason: 'Budget insuffisant' });
+    expect((await listCompanies(db, { kind: 'prospect', hideLost: true })).map((c) => c.id)).toEqual([a]);
+    expect((await listCompanies(db, { kind: 'prospect', hideLost: true, status: 'perdu' })).map((c) => c.id)).toEqual([b]);
+    expect(await listCompanies(db, { kind: 'prospect' })).toHaveLength(2);
+    expect((await getCompany(db, b))!.lost_reason).toBe('Budget insuffisant');
   });
 });
