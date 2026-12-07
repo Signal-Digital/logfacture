@@ -540,3 +540,12 @@ table.table { width: 100%; border-collapse: separate; border-spacing: 0; font-si
 .seg button { border: 0; background: none; padding: 7px 14px; border-radius: 8px; font: inherit; font-size: 13px; color: var(--text-2); cursor: pointer; }
 .seg button.on { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: var(--shadow-sm); }
 @media (max-width: 1100px) { .contract-builder { grid-template-columns: 1fr; } .contract-preview { position: static; max-height: none; } }
+
+/* Ma micro-entreprise : encaissements mensuels (une série, barres fines) */
+.micro-chart { display: grid; grid-template-columns: repeat(12, 1fr); gap: 6px; align-items: end; height: 190px; }
+.micro-col { display: flex; flex-direction: column; align-items: center; height: 100%; min-width: 0; }
+.micro-bar-wrap { flex: 1; width: 100%; display: flex; align-items: flex-end; justify-content: center; border-bottom: 1px solid var(--border); }
+.micro-bar { width: min(28px, 70%); background: var(--accent); border-radius: 4px 4px 0 0; min-height: 0; transition: opacity .15s; }
+.micro-col:hover .micro-bar { opacity: .8; }
+.micro-val { height: 18px; white-space: nowrap; font-size: 10.5px; color: var(--text); overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.micro-lab { margin-top: 4px; white-space: nowrap; font-size: 11px; }

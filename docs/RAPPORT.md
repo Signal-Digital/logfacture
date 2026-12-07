@@ -1,6 +1,6 @@
 # Rapport : fonctionnalités terminées et limites restantes
 
-État au 7 décembre 2026 — version 0.9.0.
+État au 7 décembre 2026 — version 0.10.0.
 
 ## Vérifications réalisées
 
@@ -26,6 +26,8 @@
 - **Statut des prospects** : parcours unique (Nouveau → … → Gagné, À recontacter, Perdu), changement en un clic, vue tableau en glisser-déposer, frise sur la fiche, motif de perte, relance planifiée, mises à jour automatiques par les devis et les échanges réalisés ; pipeline commercial synchronisé dans les deux sens avec le statut des prospects.
 - **Devis externes** : enregistrement d'un devis réalisé ailleurs (référence d'origine, montants par taux de TVA, statut, PDF d'origine verrouillé) et import en masse depuis un CSV/Excel ; suivi, statistiques et facturation comme un devis interne.
 - **Aujourd'hui et motivation (v0.7.0)** : page d'accueil avec objectifs (contacts du jour, rendez-vous de la semaine, devis et chiffre signé du mois), actions du jour, rendez-vous, statistiques 30 jours (taux de réponse, de rendez-vous, de signature), célébrations ; menu resserré avec « Plus ».
+- **Prospection v0.10.0** : ciblage par secteurs, rayon autour d'une ville et mots exclus ; audit offert en PDF joint au premier email ; lecture des réponses (IMAP lecture seule : STOP appliqués, relances suspendues, rebonds) ; vérification des adresses et diagnostic SPF/DKIM/DMARC ; envoi groupé des relances du jour. Lecture IMAP non essayée sur une vraie boîte pendant le développement.
+- **Ma micro-entreprise (v0.10.0)** : chiffre d'affaires encaissé (hors TVA) du mois, de la période de déclaration et de l'année, déclaration URSSAF à faire avec échéance et rappel, cotisations estimées (taux, formation, versement libératoire, ACRE), plafond micro et franchise de TVA avec alertes, encaissements sur 12 mois. Taux et seuils de référence 2026 modifiables, à vérifier chaque année.
 - **Services connectés de l'agent (v0.9.0)** : envoi direct des emails par votre serveur SMTP, Google Places (téléphones, sites, avis), messages rédigés par l'IA Claude ; clés dans le trousseau du système, plafonds mensuels, consommation affichée. Non essayés avec de vraies clés pendant le développement.
 - **Trame de contrat (v0.8.0)** : contrat de prestation généré depuis le texte relu par l'avocat de l'utilisateur, complété pour chaque client (abonnement ou paiement unique, durée, prix, prestations), aperçu en direct, offres enregistrées, facturation récurrente préparée à la signature. Les passages ajoutés pour les variantes sont à faire relire.
 - **Contrats et signatures (v0.7.0)** : devis à faire signer et contrats de prestation (PDF importés) au même endroit ; signature sur place pour les devis ; enregistrement du contrat signé (PDF verrouillé) et acceptation du devis lié. Signature à distance DocuSign non encore intégrée.

@@ -230,6 +230,7 @@ export interface AllSettings {
   contract_offers: import('./contractTemplate').ContractOffer[];
   company: CompanySettings;
   vat: VatSettings;
+  micro: import('./micro').MicroSettings;
   payment: PaymentSettings;
   numbering: NumberingSettings;
   quotes: QuoteSettings;
@@ -246,6 +247,8 @@ export interface AllSettings {
 }
 
 export const DEFAULT_SETTINGS: AllSettings = {
+  // Valeurs de référence 2026 (à vérifier chaque année) — cf. micro.ts.
+  micro: { activity: '', periodicity: 'trimestrielle', contribution_rate: 26.1, cfp_rate: 0.2, versement_liberatoire: false, vl_rate: 2.2, acre_until: '', micro_ceiling_cents: 7_770_000, vat_threshold_cents: 3_750_000, vat_threshold_major_cents: 4_125_000, rates_year: 2026 },
   company: {
     trade_name: 'Signal Digital',
     legal_name: 'Giovani Zunino',

@@ -49,6 +49,7 @@ Voir docs/AGENT-PROSPECTION.md et docs/RGPD-PROSPECTION.md. Contraintes : aucun 
 - [x] Agent : 5 onglets (opposition RGPD et journal réseau sous Réglages)
 - [x] v0.8.0 — Trame de contrat (texte relu par l'avocat, mot pour mot) : client, offre, abonnement récurrent (périodicité, durée, reconduction, préavis) ou paiement unique (acompte, délai), lignes de prestations et d'engagements modifiables, conditions particulières, aperçu PDF en direct, offres enregistrées, facturation récurrente créée à la signature (migration v8). Passages nouveaux signalés pour relecture (contractTemplate.ts, NOUVEAU_TEXTE)
 - [x] v0.9.0 — Services connectés : trousseau du système (keyring), envoi SMTP (lettre), Google Places (téléphone, site, avis, effacement à 30 jours), messages rédigés par Claude (structured outputs, repli serveur, plafond mensuel, repli sur modèles intégrés), consommation consignée (migration v9). Non essayés avec de vraies clés (tests avec services simulés)
+- [x] v0.10.0 — Ciblage précis (secteurs, rayon, mots exclus), audit offert en PDF, lecture des réponses IMAP (migration v10), vérification des adresses et diagnostic SPF/DKIM/DMARC, relances du jour en lot, tableau de bord micro-entrepreneur
 - [ ] Signature à distance DocuSign (OAuth, envoi d'enveloppes, suivi, récupération du PDF signé et du certificat) : en attente de la documentation officielle (accès bloqué depuis l'environnement de développement) et d'un compte développeur DocuSign pour les essais
 
 ## Reprise du développement

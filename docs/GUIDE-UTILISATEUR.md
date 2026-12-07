@@ -51,8 +51,15 @@ Commercial → **Agent de prospection** (mode d'emploi complet : AGENT-PROSPECTI
 2. **Vue d'ensemble** : « Lancer la tournée maintenant » (ensuite automatique chaque jour à l'ouverture).
 3. **Prospects détectés** : ouvrez les fiches qualifiées, lisez l'audit et le score, **Valider et ajouter au CRM** ou **Écarter**.
 4. **Messages** : relisez, envoyez vous-même (messagerie, LinkedIn, téléphone), confirmez l'envoi : relances planifiées automatiquement.
-5. Sur la fiche du prospect, indiquez sa **réponse** (intéressé, rendez-vous pris, pas intéressé, STOP).
+5. Avec « Lecture des réponses » activée (Réglages → Services connectés), les réponses arrivent dans **Messages → Réponses** : STOP appliqués automatiquement, relances suspendues dès qu'un prospect répond. Sinon, indiquez la **réponse** sur la fiche (intéressé, rendez-vous pris, pas intéressé, STOP).
+   - **Relances du jour** : en haut de Messages → À envoyer, cochez et envoyez-les en une fois.
+   - **Audit offert** : bouton « Audit offert (PDF) » sur la fiche ; case « Joindre l'audit » sur le premier email.
+   - **Ciblage** : Réglages → Cibles (secteurs, rayon autour d'une ville, mots exclus).
 6. **Rapports** : le bilan de chaque jour.
+
+## Ma micro-entreprise
+
+Gestion → **Ma micro-entreprise** : chiffre d'affaires encaissé (base de la déclaration URSSAF), déclaration à faire avec son échéance (bouton « J'ai déclaré »), cotisations estimées, plafonds micro et TVA. Dans **Réglages**, choisissez votre type d'activité (BNC ou BIC) et votre rythme de déclaration ; les taux sont des valeurs de référence 2026 à vérifier sur autoentrepreneur.urssaf.fr. Le calcul repose sur les paiements enregistrés dans Signal Desk.
 
 ## Points clés
 

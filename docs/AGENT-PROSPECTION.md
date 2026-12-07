@@ -51,6 +51,15 @@ Agent de prospection → Réglages → **Services connectés**. Clés et mot de 
 
 Les appels à Claude et à Google partent de la partie native de l'application, vers ces seuls hôtes (`api.anthropic.com`, `places.googleapis.com`), la clé étant ajoutée à ce moment-là : elle ne transite pas par l'interface.
 
+## Nouveautés v0.10.0
+
+- **Ciblage précis** (Réglages → Cibles) : 14 secteurs prêts à l'emploi (artisans du bâtiment, restaurants, commerces, garages, coiffure-beauté, santé, professions libérales, immobilier…), traduits en codes d'activité officiels ; zone « autour d'une ville » (rayon de 1 à 80 km : les codes postaux des communes du rayon sont calculés une fois via geo.api.gouv.fr) ou départements ; mots exclus dans le nom (holding, SCI…). Changer le ciblage relance la rotation depuis le début.
+- **Audit offert en PDF** : rapport de 2 pages à vos couleurs (logo) — note globale et par thème, points forts, points à améliorer avec recommandations, chiffres clés, invitation à réserver un créneau. Téléchargeable depuis la fiche du prospect ; joint au premier email d'une case à cocher (envoi direct), puis rangé dans les documents du client.
+- **Lecture des réponses** (Services connectés → Lecture des réponses) : la boîte de réception est lue en lecture seule (IMAP, `imap.ionos.fr` port 993, même mot de passe que l'envoi) toutes les 15 minutes. Seuls les messages d'un prospect contacté (même adresse, même domaine hors messageries grand public, ou rebond le citant) sont retenus, sous forme d'extrait court. STOP / désinscription : opposition enregistrée aussitôt. Réponse : relances suspendues, à qualifier dans Messages → Réponses. Rebond : relances annulées. Réponse automatique : ignorée.
+- **Vérification des adresses** : syntaxe, adresses jetables ou « ne pas répondre », domaine qui reçoit des emails (MX) ; badge sur chaque message ; envoi bloqué vers une adresse invalide.
+- **Diagnostic d'envoi** : contrôle SPF, DKIM (sélecteurs courants, dont IONOS), DMARC et MX de votre domaine, avec la correction à faire chez l'hébergeur.
+- **Relances du jour en un clic** (Messages → À envoyer) : liste cochable avec aperçu, envoi groupé (une pause de 3 s entre deux emails), adresses invalides écartées, bilan affiché.
+
 ## Limites connues
 
 - Un site protégé contre les robots est classé « À vérifier » (adresse indiquée, à contrôler vous-même).
@@ -59,7 +68,8 @@ Les appels à Claude et à Google partent de la partie native de l'application, 
 - PageSpeed Insights sans clé a un quota gratuit limité : en cas de dépassement, la mesure est simplement omise. Une clé Google gratuite (Réglages → Rythme) relève ce quota.
 - OpenStreetMap (service bénévole) est parfois saturé : après deux échecs, l'agent cesse de l'interroger pendant 30 minutes et se fie aux noms de domaine.
 - La tournée et la détection des rendez-vous ne fonctionnent que lorsque Signal Desk est ouvert.
-- Les réponses aux emails ne sont pas lues automatiquement (votre messagerie reste privée) : indiquez-les sur la fiche.
+- Les réponses ne sont lues que si vous activez « Lecture des réponses » ; le classement (STOP, refus, réponse) repose sur des mots-clés : une réponse ambiguë reste « à traiter » pour vous. La lecture IMAP n'a pas pu être essayée sur une vraie boîte pendant le développement (tests avec boîte simulée ; connexion TLS réelle vérifiée par la CI).
+- Le diagnostic DKIM ne teste que des sélecteurs courants : un sélecteur personnalisé peut donner un faux « à améliorer ».
 - Les emails envoyés directement (SMTP) n'apparaissent pas dans le dossier « Envoyés » du webmail ; ils figurent dans la chronologie du prospect.
 - Google Places et l'API Claude n'ont pas pu être essayés avec de vraies clés pendant le développement : leur fonctionnement est vérifié par des tests avec des services simulés.
 

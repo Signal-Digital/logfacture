@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   Bell, BarChart3, BookOpen, Briefcase, Building2, CalendarCheck, ChevronsLeft, CreditCard, FileSignature, FileText, FolderKanban,
-  Bot, ChevronDown, FolderOpen, KanbanSquare, LayoutDashboard, Lock, Moon, MoreHorizontal, Package, Plus, Receipt, Repeat, Search, Settings, Sun, Sunrise, Target, UserPlus, Users,
+  Bot, ChevronDown, FolderOpen, KanbanSquare, Landmark, LayoutDashboard, Lock, Moon, MoreHorizontal, Package, Plus, Receipt, Repeat, Search, Settings, Sun, Sunrise, Target, UserPlus, Users,
 } from 'lucide-react';
 import { useApp, useData } from './core/app';
 import { globalSearch, type SearchHit } from '@/domain/search';
@@ -39,6 +39,7 @@ const NAV: { section: string; items: NavItem[] }[] = [
   {
     section: 'Gestion',
     items: [
+      { to: '/micro-entreprise', label: 'Ma micro-entreprise', icon: Landmark },
       { to: '/clients', label: 'Clients', icon: Users },
       { to: '/projets', label: 'Projets', icon: FolderKanban },
       { to: '/catalogue', label: 'Catalogue', icon: Package },
