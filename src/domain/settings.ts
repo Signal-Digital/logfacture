@@ -179,6 +179,20 @@ export const DEFAULT_EXCLUDED_NAF = [
   '99.', // organisations extraterritoriales
 ];
 
+/** Objectifs commerciaux (page « Aujourd'hui »). */
+export interface GoalSettings {
+  /** Prises de contact par jour (emails, appels, messages LinkedIn). */
+  daily_contacts: number;
+  /** Rendez-vous obtenus par semaine. */
+  weekly_rdv: number;
+  /** Devis envoyés par mois. */
+  monthly_quotes: number;
+  /** Chiffre d'affaires signé par mois (HT, centimes). */
+  monthly_signed_cents: number;
+  /** Afficher les célébrations (objectif atteint, rendez-vous, devis signé). */
+  celebrations: boolean;
+}
+
 export interface AllSettings {
   company: CompanySettings;
   vat: VatSettings;
@@ -192,6 +206,7 @@ export interface AllSettings {
   email: EmailSettings;
   automation: AutomationSettings;
   prospecting: ProspectingSettings;
+  goals: GoalSettings;
 }
 
 export const DEFAULT_SETTINGS: AllSettings = {
@@ -304,6 +319,7 @@ export const DEFAULT_SETTINGS: AllSettings = {
     sender_title: 'développeur web indépendant et consultant SEO',
     pitch: "j'aide les TPE et PME à avoir un site rapide, bien référencé sur Google et qui leur amène des demandes de clients",
   },
+  goals: { daily_contacts: 15, weekly_rdv: 3, monthly_quotes: 4, monthly_signed_cents: 300000, celebrations: true },
 };
 
 export type SettingsKey = keyof AllSettings;

@@ -39,7 +39,7 @@ export function AgentPage() {
       />
       <div style={{ marginBottom: 16 }}>
         <Tabs<TabKey>
-          value={tab}
+          value={tab === 'rgpd' || tab === 'journal' ? 'reglages' : tab}
           onChange={setTab}
           tabs={[
             { key: 'apercu', label: "Vue d'ensemble" },
@@ -47,11 +47,16 @@ export function AgentPage() {
             { key: 'messages', label: 'Messages', count: counts?.m || undefined },
             { key: 'rapports', label: 'Rapports' },
             { key: 'reglages', label: 'Réglages' },
-            { key: 'rgpd', label: 'Opposition et RGPD' },
-            { key: 'journal', label: 'Journal réseau' },
           ]}
         />
       </div>
+      {(tab === 'reglages' || tab === 'rgpd' || tab === 'journal') && (
+        <div className="row wrap" style={{ marginBottom: 14 }}>
+          {([['reglages', 'Réglages de l\'agent'], ['rgpd', 'Opposition et RGPD'], ['journal', 'Journal réseau']] as const).map(([k, l]) => (
+            <button key={k} className={`chip ${tab === k ? 'on' : ''}`} onClick={() => setTab(k)}>{l}</button>
+          ))}
+        </div>
+      )}
       {tab === 'apercu' && <OverviewTab goSettings={() => setTab('reglages')} />}
       {tab === 'prospects' && <ProspectsTab />}
       {tab === 'messages' && <MessagesTab />}

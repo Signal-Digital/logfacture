@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   Bell, BarChart3, BookOpen, Briefcase, Building2, CalendarCheck, ChevronsLeft, CreditCard, FileSignature, FileText, FolderKanban,
-  Bot, FolderOpen, KanbanSquare, LayoutDashboard, Lock, Moon, Package, Plus, Receipt, Repeat, Search, Settings, Sun, Target, UserPlus, Users,
+  Bot, ChevronDown, FolderOpen, KanbanSquare, LayoutDashboard, Lock, Moon, MoreHorizontal, Package, Plus, Receipt, Repeat, Search, Settings, Sun, Sunrise, Target, UserPlus, Users,
 } from 'lucide-react';
 import { useApp, useData } from './core/app';
 import { globalSearch, type SearchHit } from '@/domain/search';
@@ -12,46 +12,50 @@ import { patchSetting } from '@/domain/settings';
 import { CompanyFormModal } from './forms/CompanyForm';
 import { ActivityFormModal, OpportunityFormModal } from './forms/smallForms';
 import { Dropdown } from './components/ui';
+import { Celebrations } from './components/Celebrations';
 import logoUrl from '../../assets/logo.svg';
 
-const NAV: { section: string; items: { to: string; label: string; icon: any; countKey?: 'late' }[] }[] = [
-  { section: '', items: [{ to: '/', label: 'Tableau de bord', icon: LayoutDashboard }] },
+type NavItem = { to: string; label: string; icon: any; countKey?: 'late' };
+
+/** Menu principal : uniquement l'essentiel au quotidien. */
+const NAV: { section: string; items: NavItem[] }[] = [
+  { section: '', items: [{ to: '/', label: "Aujourd'hui", icon: Sunrise, countKey: 'late' }] },
   {
-    section: 'Commercial',
+    section: 'Prospection',
     items: [
       { to: '/prospects', label: 'Prospects', icon: Target },
+      { to: '/pipeline', label: 'Pipeline', icon: KanbanSquare },
       { to: '/agent', label: 'Agent de prospection', icon: Bot },
-      { to: '/entreprises', label: 'Entreprises et contacts', icon: Building2 },
-      { to: '/pipeline', label: 'Pipeline commercial', icon: KanbanSquare },
-      { to: '/activites', label: 'Activités et relances', icon: CalendarCheck, countKey: 'late' },
-      { to: '/clients', label: 'Clients', icon: Users },
     ],
   },
   {
     section: 'Ventes',
     items: [
-      { to: '/devis', label: 'Devis', icon: FileSignature },
-      { to: '/factures', label: 'Factures et avoirs', icon: Receipt },
-      { to: '/paiements', label: 'Paiements', icon: CreditCard },
-      { to: '/catalogue', label: 'Catalogue de prestations', icon: Package },
+      { to: '/signatures', label: 'Contrats et signatures', icon: FileSignature },
+      { to: '/devis', label: 'Devis', icon: FileText },
+      { to: '/factures', label: 'Factures', icon: Receipt },
     ],
   },
   {
-    section: 'Production',
+    section: 'Gestion',
     items: [
-      { to: '/projets', label: 'Projets et tâches', icon: FolderKanban },
-      { to: '/contrats', label: 'Contrats récurrents', icon: Repeat },
-      { to: '/documents', label: 'Documents', icon: FolderOpen },
-      { to: '/modeles', label: 'Modèles de documents', icon: FileText },
+      { to: '/clients', label: 'Clients', icon: Users },
+      { to: '/projets', label: 'Projets', icon: FolderKanban },
+      { to: '/catalogue', label: 'Catalogue', icon: Package },
+      { to: '/modeles', label: 'Modèles', icon: BookOpen },
     ],
   },
-  {
-    section: 'Pilotage',
-    items: [
-      { to: '/rapports', label: 'Rapports', icon: BarChart3 },
-      { to: '/parametres', label: 'Paramètres', icon: Settings },
-    ],
-  },
+];
+
+/** Rubriques moins fréquentes, regroupées sous « Plus » (rien n'est supprimé). */
+const MORE: NavItem[] = [
+  { to: '/tableau-de-bord', label: 'Tableau de bord', icon: LayoutDashboard },
+  { to: '/entreprises', label: 'Entreprises et contacts', icon: Building2 },
+  { to: '/activites', label: 'Activités et relances', icon: CalendarCheck },
+  { to: '/paiements', label: 'Paiements', icon: CreditCard },
+  { to: '/contrats', label: 'Contrats récurrents', icon: Repeat },
+  { to: '/documents', label: 'Documents', icon: FolderOpen },
+  { to: '/rapports', label: 'Rapports', icon: BarChart3 },
 ];
 
 export function Layout({ onLock, canLock }: { onLock: () => void; canLock: boolean }) {
@@ -60,6 +64,12 @@ export function Layout({ onLock, canLock }: { onLock: () => void; canLock: boole
   const [quick, setQuick] = useState<null | 'prospect' | 'client' | 'activite' | 'opportunite'>(null);
   const nav = useNavigate();
   const collapsed = settings.appearance.sidebar_collapsed;
+  const location = useLocation();
+  const inMore = MORE.some((m) => location.pathname === m.to || location.pathname.startsWith(m.to + '/'));
+  const [moreOpen, setMoreOpen] = useState(inMore);
+  useEffect(() => {
+    if (inMore) setMoreOpen(true);
+  }, [inMore]);
   const { data: counts } = useData((c) => activityCounts(c.db));
   const { data: notices } = useData((c) => computeNotices(c.db));
 
@@ -122,6 +132,20 @@ export function Layout({ onLock, canLock }: { onLock: () => void; canLock: boole
               ))}
             </div>
           ))}
+          <div>
+            <button type="button" className={`nav-more ${moreOpen ? 'open' : ''}`} onClick={() => setMoreOpen((o) => !o)} title="Plus" aria-expanded={moreOpen}>
+              <MoreHorizontal />
+              <span>Plus</span>
+              <ChevronDown className="chev" />
+            </button>
+            {moreOpen && MORE.map((it) => (
+              <NavLink key={it.to} to={it.to} title={it.label} className="sub">
+                <it.icon />
+                <span>{it.label}</span>
+              </NavLink>
+            ))}
+          </div>
+          <NavLink to="/parametres" title="Paramètres"><Settings /><span>Paramètres</span></NavLink>
         </nav>
         <div className="sidebar-foot">
           {canLock && (
@@ -202,6 +226,7 @@ export function Layout({ onLock, canLock }: { onLock: () => void; canLock: boole
         </header>
         <main className="content" id="content">
           <Outlet />
+          <Celebrations />
         </main>
       </div>
       {palette && <SearchPalette onClose={() => setPalette(false)} />}

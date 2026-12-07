@@ -18,6 +18,8 @@ import { Dashboard } from './pages/Dashboard';
 import { CompaniesPage } from './pages/Companies';
 import { CompanyDetail } from './pages/CompanyDetail';
 import { AgentPage } from './pages/prospecting/AgentPage';
+import { TodayPage } from './pages/Today';
+import { SignaturesPage } from './pages/Signatures';
 import { CandidateDetailPage } from './pages/prospecting/CandidateDetail';
 import { agentRunner, autoRunDue } from '@/domain/prospecting/runner';
 import { PipelinePage } from './pages/Pipeline';
@@ -208,7 +210,9 @@ function getRouter(lock: () => void, canLock: boolean) {
       path: '/',
       element: <LayoutWithLock />,
       children: [
-        { index: true, element: <Dashboard /> },
+        { index: true, element: <TodayPage /> },
+        { path: 'tableau-de-bord', element: <Dashboard /> },
+        { path: 'signatures', element: <SignaturesPage /> },
         { path: 'prospects', element: <CompaniesPage kind="prospect" /> },
         { path: 'entreprises', element: <CompaniesPage /> },
         { path: 'entreprises/:id', element: <CompanyDetail /> },

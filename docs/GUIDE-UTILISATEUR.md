@@ -2,11 +2,20 @@
 
 ## Prise en main
 
-- **Barre latérale** : toutes les sections (Tableau de bord, Prospects, Entreprises et contacts, Pipeline, Activités et relances, Clients, Devis, Factures et avoirs, Paiements, Catalogue, Projets, Contrats, Documents, Modèles, Rapports, Paramètres).
-- **Recherche globale** : `Ctrl+K` (entreprises, contacts, devis, factures, projets, documents, prestations, opportunités).
+- **Menu** : l'essentiel au quotidien — **Aujourd'hui**, **Prospection** (Prospects, Pipeline, Agent de prospection), **Ventes** (Contrats et signatures, Devis, Factures), **Gestion** (Clients, Projets, Catalogue, Modèles). Les autres rubriques (Tableau de bord, Entreprises et contacts, Activités et relances, Paiements, Contrats récurrents, Documents, Rapports) sont sous **« Plus »** : rien n'a été supprimé.
+- **Aujourd'hui** (page d'accueil) : vos **objectifs** (prises de contact du jour, rendez-vous de la semaine, devis et chiffre signé du mois) avec leur progression, **ce qu'il faut faire maintenant** (prospects à valider, messages à envoyer, relances, signatures en attente, factures en retard), vos rendez-vous et vos statistiques sur 30 jours. Bouton **« Mes objectifs »** pour les régler.
+- **Célébrations** : objectif atteint, rendez-vous décroché, devis signé — une seule fois, désactivables dans « Mes objectifs ».
+- **Recherche globale** : `Ctrl+K` (ou `Cmd+K` sur Mac).
 - **Bouton « Créer »** et raccourcis : `Ctrl+Alt+P` prospect, `Ctrl+Alt+D` devis, `Ctrl+Alt+F` facture, `Ctrl+Alt+A` activité.
-- **Cloche** : notifications calculées (relances en retard, factures échues, devis qui expirent, factures récurrentes à préparer, sauvegarde ancienne, configuration incomplète).
+- **Cloche** : notifications calculées (relances en retard, factures échues, devis qui expirent, sauvegarde ancienne…).
 - **Thème** clair / sombre : icône lune/soleil, ou Paramètres → Apparence.
+
+## Contrats et signatures
+
+Ventes → **Contrats et signatures** réunit les **devis à faire signer** et vos **contrats de prestation** :
+- **Devis** : « Faire signer sur place » ouvre l'écran de signature (le client signe sur votre ordinateur ou tablette).
+- **Contrats** : « Nouveau contrat » → titre, client, devis lié (facultatif), **PDF du contrat** (préparé dans Word, Google Docs ou Pages), signataire. Puis « Envoyé » quand vous l'avez transmis, et « Signé » en joignant le PDF signé : il est conservé et verrouillé, et le devis lié peut passer à « Accepté » (le prospect devient client).
+- **Signature à distance par DocuSign** : en préparation (voir RAPPORT.md).
 
 ## Le parcours complet, du prospect au paiement
 

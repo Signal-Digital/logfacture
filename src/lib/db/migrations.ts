@@ -819,6 +819,34 @@ CREATE TABLE agent_calendar_events (
 );
 `,
   },
+  {
+    version: 7,
+    name: 'contrats de prestation à signer',
+    sql: `
+-- Contrats de prestation (PDF importés) et leur suivi de signature.
+-- Distincts des « contrats récurrents » (table contracts, facturation périodique).
+CREATE TABLE agreements (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  title TEXT NOT NULL CHECK (length(trim(title)) > 0),
+  company_id INTEGER NOT NULL REFERENCES companies(id),
+  quote_id INTEGER REFERENCES quotes(id),
+  document_id INTEGER NOT NULL REFERENCES documents(id),
+  signed_document_id INTEGER REFERENCES documents(id),
+  status TEXT NOT NULL DEFAULT 'brouillon' CHECK (status IN ('brouillon','a_signer','signe','refuse','annule')),
+  signature_channel TEXT,
+  signer_name TEXT,
+  signer_email TEXT,
+  sent_at TEXT,
+  signed_at TEXT,
+  notes TEXT,
+  archived_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX idx_agreements_company ON agreements(company_id);
+CREATE INDEX idx_agreements_status ON agreements(status);
+`,
+  },
 ];
 
 export async function migrate(db: Db): Promise<number> {

@@ -147,6 +147,15 @@ p { margin: 0; }
   font-size: 13.5px; font-weight: 500; text-decoration: none; margin: 1px 0; position: relative;
 }
 .nav a:hover { background: rgba(255, 255, 255, 0.05); color: #fff; }
+.nav-more { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; margin-top: 10px; border: 0; background: none; color: var(--sidebar-muted); font: inherit; font-size: 13.5px; border-radius: 9px; cursor: pointer; }
+.nav-more:hover { background: rgba(255, 255, 255, 0.05); color: #fff; }
+.nav-more svg { width: 17px; height: 17px; flex-shrink: 0; }
+.nav-more .chev { margin-left: auto; transition: transform 0.15s; opacity: 0.7; }
+.nav-more.open .chev { transform: rotate(180deg); }
+.nav a.sub { padding-left: 18px; font-size: 13px; }
+.app.collapsed .nav-more span, .app.collapsed .nav-more .chev { display: none; }
+.app.collapsed .nav-more { justify-content: center; }
+.app.collapsed .nav a.sub { padding-left: 10px; }
 .nav a.active { background: var(--sidebar-active); color: var(--teal-300); }
 .nav a.active::before { content: ''; position: absolute; left: -10px; top: 8px; bottom: 8px; width: 3px; border-radius: 3px; background: var(--teal-400); }
 .nav a svg { width: 17px; height: 17px; flex-shrink: 0; opacity: 0.9; }
@@ -489,3 +498,36 @@ table.table { width: 100%; border-collapse: separate; border-spacing: 0; font-si
 .stepper .step.done .bullet { background: var(--c); border-color: var(--c); color: #fff; }
 .stepper .step.active { color: var(--c); font-weight: 650; background: color-mix(in srgb, var(--c) 12%, transparent); }
 .stepper .step.active .bullet { border-color: var(--c); background: var(--c); color: #fff; box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 25%, transparent); }
+
+/* ---------- Aujourd'hui ---------- */
+.today-hero { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
+.today-hero h1 { margin: 2px 0 4px; font-size: 26px; letter-spacing: -0.02em; }
+.today-date { color: var(--muted); font-size: 13px; }
+.today-sub { color: var(--text-2); }
+.goal-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; box-shadow: var(--shadow-sm); transition: border-color 0.2s, transform 0.2s; }
+.goal-card.reached { border-color: var(--success); background: linear-gradient(180deg, var(--success-soft), var(--surface) 70%); }
+.goal-label { font-size: 12.5px; color: var(--text-2); font-weight: 500; }
+.goal-value { font-size: 24px; font-weight: 700; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.goal-target { font-size: 14px; font-weight: 500; color: var(--muted); }
+.goal-foot { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 4px; }
+.goal-card.reached .goal-foot { color: var(--success); font-weight: 600; }
+.today-action { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); color: var(--text); font: inherit; cursor: pointer; }
+.today-action:hover { border-color: var(--accent); }
+.today-task { display: flex; align-items: center; gap: 10px; padding: 8px 4px; border-bottom: 1px solid var(--border); }
+.today-task:last-child { border-bottom: 0; }
+.today-rdv { padding: 8px 10px; border-left: 3px solid var(--border); background: var(--surface-2); border-radius: 0 8px 8px 0; }
+.today-rdv.now { border-left-color: var(--accent); }
+.today-alert { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 10px; background: var(--warning-soft); color: var(--warning); font-size: 13px; }
+
+/* ---------- Célébrations ---------- */
+.celebration-overlay { position: fixed; inset: 0; z-index: 200; background: rgba(8, 15, 35, 0.55); display: grid; place-items: center; animation: fade 0.2s; overflow: hidden; }
+.celebration-card { position: relative; z-index: 2; background: var(--surface); border-radius: 18px; padding: 28px 30px; width: min(440px, 92vw); text-align: center; box-shadow: 0 20px 60px rgba(0,0,0,0.35); animation: celebrate-pop 0.45s cubic-bezier(0.2, 1.4, 0.4, 1); }
+.celebration-card h2 { margin: 12px 0 6px; font-size: 21px; }
+.celebration-card p { margin: 0 0 14px; color: var(--text-2); }
+.celebration-card ul { text-align: left; margin: 0 0 16px; padding-left: 20px; color: var(--text-2); font-size: 13px; }
+.celebration-icon { width: 66px; height: 66px; border-radius: 50%; margin: 0 auto; display: grid; place-items: center; background: var(--success-soft); color: var(--success); }
+.confetti { position: absolute; inset: 0; pointer-events: none; z-index: 1; }
+.confetti i { position: absolute; top: -20px; border-radius: 2px; animation-name: confetti-fall; animation-timing-function: ease-in; animation-fill-mode: forwards; }
+@keyframes confetti-fall { to { transform: translateY(110vh) rotate(720deg); opacity: 0.9; } }
+@keyframes celebrate-pop { from { transform: scale(0.7); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .confetti { display: none; } .celebration-card { animation: none; } }

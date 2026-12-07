@@ -40,6 +40,15 @@ Voir docs/AGENT-PROSPECTION.md et docs/RGPD-PROSPECTION.md. Contraintes : aucun 
 - [x] 0.5.0 — Fondations : `net.rs` (réseau filtré), migration v5 (tables indépendantes), réglages `prospecting`, opposition, conservation, journal réseau, écran « Agent de prospection »
 - [x] 0.6.0 — Agent opérationnel : recherche SIRENE (département × secteur × tranche, filtres opposition / réseaux / associations / concurrents / doublons CRM), sites (OpenStreetMap + domaines vérifiés par SIREN), audit (~30 contrôles + PageSpeed), score /100, messages (email, relances, LinkedIn, appel), validation → CRM, envoi par l'utilisateur, relances planifiées, réponses, rendez-vous via iCal, rapport quotidien, tournée automatique à l'ouverture (migration v6)
 
+## Simplification et motivation (v0.7.0)
+
+- [x] Menu resserré (Aujourd'hui, Prospection, Ventes, Gestion) + « Plus » pour les rubriques moins fréquentes
+- [x] Page « Aujourd'hui » : objectifs et progression, actions du jour, rendez-vous, statistiques 30 jours
+- [x] Célébrations (objectif atteint, rendez-vous, devis signé), une seule fois, désactivables
+- [x] Contrats et signatures : devis à signer + contrats de prestation (PDF importés), suivi, PDF signé verrouillé (migration v7)
+- [x] Agent : 5 onglets (opposition RGPD et journal réseau sous Réglages)
+- [ ] Signature à distance DocuSign (OAuth, envoi d'enveloppes, suivi, récupération du PDF signé et du certificat) : en attente de la documentation officielle (accès bloqué depuis l'environnement de développement) et d'un compte développeur DocuSign pour les essais
+
 ## Reprise du développement
 
 Voir docs/RAPPORT.md (limites restantes et pistes). Commandes : `npm test`, `cargo test` (src-tauri), `npx tauri dev`.

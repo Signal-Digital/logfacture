@@ -1,12 +1,12 @@
 # Rapport : fonctionnalités terminées et limites restantes
 
-État au 1er décembre 2026 — version 0.6.0.
+État au 7 décembre 2026 — version 0.7.0.
 
 ## Vérifications réalisées
 
 | Vérification | Résultat |
 |---|---|
-| Tests TypeScript (Vitest, 11 suites) | **107/107** réussis (+ tests sur sources réelles exécutés par le workflow Windows) — calculs, CRM, pipeline, activités, devis, factures, acomptes, soldes, avoirs, paiements, numérotation, immutabilité, PDF (1, 45, 100 lignes, ligne géante), modèles PDF/image/DOCX, signatures, sécurité, contrats, rapports, emails, Factur-X |
+| Tests TypeScript (Vitest, 11 suites) | **110/110** réussis (+ tests sur sources réelles exécutés par le workflow Windows) — calculs, CRM, pipeline, activités, devis, factures, acomptes, soldes, avoirs, paiements, numérotation, immutabilité, PDF (1, 45, 100 lignes, ligne géante), modèles PDF/image/DOCX, signatures, sécurité, contrats, rapports, emails, Factur-X |
 | Tests Rust (cargo) | **16/16** réussis — garde-fous réseau de l'agent (adresses privées, protocoles, ports, méthodes, en-têtes, cadence, jeux de caractères), SQLite paramétré, transactions, persistance après réouverture, confinement des chemins, sauvegarde/vérification/restauration, chiffrement, détection d'altération |
 | Parcours complet dans l'interface (Playwright) | Paramètres → prospect → devis (catalogue) → finalisation → signature dessinée → acceptation → facture → émission → paiement partiel → pipeline (glisser-déposer) → éditeur de modèles → rapports : **13/13 étapes, 0 erreur console** |
 | Application de bureau réelle (Tauri pilotée par WebDriver, Linux) | Commandes natives, base SQLite sur disque, déclencheurs, rollback, PDF stockés, signature et vérification, sauvegarde chiffrée, mauvaise phrase refusée, test d'intégrité, restauration avec sauvegarde de sécurité, conversion DOCX→PDF via LibreOffice : **tout réussi** |
@@ -25,6 +25,8 @@
 - **Facturation** : factures ponctuelles, depuis devis (totale, acompte, solde avec déduction par taux de TVA), récurrentes, avoirs totaux/partiels ; numérotation chronologique sans doublon ni trou à l'émission ; contrôles réglementaires avant émission ; mentions automatiques ; instantanés figés ; PDF définitif unique ; immutabilité en base ; recherche, archivage, duplication ; export XML CII (préparation Factur-X).
 - **Statut des prospects** : parcours unique (Nouveau → … → Gagné, À recontacter, Perdu), changement en un clic, vue tableau en glisser-déposer, frise sur la fiche, motif de perte, relance planifiée, mises à jour automatiques par les devis et les échanges réalisés ; pipeline commercial synchronisé dans les deux sens avec le statut des prospects.
 - **Devis externes** : enregistrement d'un devis réalisé ailleurs (référence d'origine, montants par taux de TVA, statut, PDF d'origine verrouillé) et import en masse depuis un CSV/Excel ; suivi, statistiques et facturation comme un devis interne.
+- **Aujourd'hui et motivation (v0.7.0)** : page d'accueil avec objectifs (contacts du jour, rendez-vous de la semaine, devis et chiffre signé du mois), actions du jour, rendez-vous, statistiques 30 jours (taux de réponse, de rendez-vous, de signature), célébrations ; menu resserré avec « Plus ».
+- **Contrats et signatures (v0.7.0)** : devis à faire signer et contrats de prestation (PDF importés) au même endroit ; signature sur place pour les devis ; enregistrement du contrat signé (PDF verrouillé) et acceptation du devis lié. Signature à distance DocuSign non encore intégrée.
 - **Agent de prospection (v0.6.0)** : tournée quotidienne automatique (recherche des TPE/PME dans l'annuaire officiel, site vérifié, audit SEO/technique, PageSpeed, score sur 100, messages email/LinkedIn/appel), validation humaine avant tout ajout au CRM et tout envoi, envoi par vous, relances planifiées, réponses, rendez-vous détectés dans votre agenda (iCal), rapport quotidien, opposition RGPD, conservation, journal réseau. Gratuit (cf. AGENT-PROSPECTION.md).
 - **Paiements** : paiements multiples, refus du trop-perçu, solde, retard en jours, suppression motivée et journalisée, moyens configurables, balance âgée, relances (avant échéance, première, finale) prévisualisées et journalisées, export CSV.
 - **Projets** : statuts configurables, modèles de tâches, échéances, montant, devis/factures liés, fichiers, historique, création depuis devis accepté ou opportunité gagnée.
