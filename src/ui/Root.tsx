@@ -23,6 +23,7 @@ import { SignaturesPage } from './pages/Signatures';
 import { ContractBuilderPage } from './pages/ContractBuilder';
 import { CandidateDetailPage } from './pages/prospecting/CandidateDetail';
 import { agentRunner, autoRunDue } from '@/domain/prospecting/runner';
+import { inboxStatus, syncInbox } from '@/domain/prospecting/inbox';
 import { PipelinePage } from './pages/Pipeline';
 import { ActivitiesPage } from './pages/Activities';
 import { QuotesPage, QuoteNew, QuoteDetail } from './pages/Quotes';
@@ -135,6 +136,7 @@ function Shell() {
         if (rec.prepared && automation.local_notifications) await platform.notify('Factures récurrentes', `${rec.prepared} brouillon(s) préparé(s)${rec.issued ? `, ${rec.issued} émise(s)` : ''}.`);
         await autoBackup();
         await autoProspecting();
+        await autoInbox();
         if (expired || rec.prepared) invalidate();
       } catch (e) {
         console.error('Tâche de fond', e);
@@ -152,6 +154,26 @@ function Shell() {
           }
         })
         .catch((e) => console.error('Tournée automatique', e));
+    };
+    // Lecture des réponses des prospects toutes les 15 minutes (lecture seule).
+    let inboxBusy = false;
+    const autoInbox = async () => {
+      if (inboxBusy) return;
+      const st = await inboxStatus(ctx);
+      if (!st.ready || (st.last && Date.now() - new Date(st.last).getTime() < 15 * 60000)) return;
+      inboxBusy = true;
+      try {
+        const r = await syncInbox(ctx);
+        if (r.matched) {
+          invalidate();
+          const parts = [r.replies && `${r.replies} réponse(s)`, r.stops && `${r.stops} STOP traité(s)`, r.bounces && `${r.bounces} adresse(s) invalide(s)`].filter(Boolean);
+          if (parts.length && (await getAllSettings(ctx.db)).automation.local_notifications) await platform.notify('Réponses de prospects', parts.join(', '));
+        }
+      } catch (e) {
+        console.error('Lecture des réponses', e);
+      } finally {
+        inboxBusy = false;
+      }
     };
     const autoBackup = async () => {
       const s = await getAllSettings(ctx.db);

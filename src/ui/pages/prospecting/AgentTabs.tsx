@@ -1,6 +1,6 @@
 /** Onglets opérationnels de l'agent : tournée, prospects détectés, messages, rapports. */
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { CalendarCheck, CheckCircle2, Circle, Copy, Inbox, Mail, Play, PlugZap, Search, Send, Square, Target, UserRoundSearch, Wifi } from 'lucide-react';
 import { useApp, useData } from '../../core/app';
 import { Alert, Badge, Button, Card, Empty, Kpi, Loading, Progress } from '../../components/ui';
@@ -10,6 +10,8 @@ import { testConnection, type ConnectionTest } from '@/domain/prospecting/net';
 import { CANDIDATE_STATUS, WEBSITE_STATUS, executivesOf, listCandidates, listDrafts, type CandidateStatus } from '@/domain/prospecting/candidates';
 import { listReports, reportText, type DailyReport } from '@/domain/prospecting/report';
 import { displayName } from '@/domain/prospecting/sirene';
+import { INBOX_KIND, inboxCount, inboxStatus, listInbox, setInboxStatus, syncInbox } from '@/domain/prospecting/inbox';
+import { recordReply } from '@/domain/prospecting/candidates';
 import { HEADCOUNT_RANGES } from '@/domain/settings';
 import { formatDate, formatDateTime } from '@/lib/format';
 import { DraftCard, FollowUpBatch, ScoreBadge, linkedinSearchUrl, useRunner } from './agentUi';
@@ -194,8 +196,10 @@ export function ProspectsTab() {
 }
 
 export function MessagesTab() {
-  const [view, setView] = useState<'a_traiter' | 'planifie' | 'envoye'>('a_traiter');
-  const { data, loading } = useData((c) => listDrafts(c.db, { status: view }), [view]);
+  const [params] = useSearchParams();
+  const [view, setView] = useState<'a_traiter' | 'planifie' | 'envoye' | 'reponses'>(params.get('vue') === 'reponses' ? 'reponses' : 'a_traiter');
+  const { data, loading } = useData((c) => (view === 'reponses' ? Promise.resolve([]) : listDrafts(c.db, { status: view })), [view]);
+  const { data: replies } = useData((c) => inboxCount(c), []);
   const { data: counts } = useData(async (c) => {
     const rows = await c.db.all<{ k: string; n: number }>("SELECT CASE WHEN status IN ('brouillon','approuve') THEN 'a_traiter' ELSE status END AS k, COUNT(*) AS n FROM outreach_drafts GROUP BY k");
     return Object.fromEntries(rows.map((r) => [r.k, r.n])) as Record<string, number>;
@@ -206,10 +210,12 @@ export function MessagesTab() {
         {([['a_traiter', 'À envoyer'], ['planifie', 'Relances planifiées'], ['envoye', 'Envoyés']] as const).map(([k, l]) => (
           <button key={k} className={`chip ${view === k ? 'on' : ''}`} onClick={() => setView(k)}>{l} <span className="muted">{counts?.[k] ?? 0}</span></button>
         ))}
+        <button className={`chip ${view === 'reponses' ? 'on' : ''}`} onClick={() => setView('reponses')}>Réponses <span className={replies ? '' : 'muted'}>{replies ?? 0}</span></button>
       </div>
+      {view === 'reponses' && <RepliesView />}
       {view === 'a_traiter' && <FollowUpBatch />}
       {view === 'a_traiter' && <Alert tone="info">Relisez, modifiez si besoin, puis envoyez <b>vous-même</b> : « Ouvrir dans ma messagerie » prépare l'email dans votre logiciel habituel. Confirmez ensuite l'envoi : le prospect passe à « Contacté » et les relances sont planifiées.</Alert>}
-      {loading && !data ? <Loading /> : !data?.length ? <Card><Empty icon={Inbox} title="Aucun message" text={view === 'a_traiter' ? 'Les messages préparés par la tournée apparaîtront ici.' : undefined} /></Card> : (
+      {view === 'reponses' ? null : loading && !data ? <Loading /> : !data?.length ? <Card><Empty icon={Inbox} title="Aucun message" text={view === 'a_traiter' ? 'Les messages préparés par la tournée apparaîtront ici.' : undefined} /></Card> : (
         <div className="col" style={{ gap: 12 }}>
           {data.map((d) => (
             <DraftCard key={d.id} draft={d} showCandidate candidateId={d.candidate_id!} candidateName={displayName({ name: d.candidate_name, enseigne: d.candidate_enseigne })} inCrm={d.candidate_status === 'ajoute_crm'} linkedinUrl={d.candidate_linkedin} linkedinSearch={linkedinSearchUrl(executivesOf({ executives: d.candidate_executives })[0], displayName({ name: d.candidate_name, enseigne: d.candidate_enseigne }))} />
@@ -225,4 +231,59 @@ export function ReportsTab() {
   if (loading && !data) return <Loading />;
   if (!data?.length) return <Card><Empty icon={Inbox} title="Aucun rapport" text="Un rapport est produit à la fin de chaque tournée." /></Card>;
   return <div className="col" style={{ gap: 12 }}>{data.map((r) => <ReportCard key={r.day} report={r} compact />)}</div>;
+}
+
+/** Réponses des prospects lues dans votre boîte de réception. */
+function RepliesView() {
+  const { ctx, run, toast } = useApp();
+  const nav = useNavigate();
+  const [all, setAll] = useState(false);
+  const { data: st } = useData((c) => inboxStatus(c), []);
+  const { data, loading } = useData((c) => listInbox(c, { status: all ? 'tous' : 'a_traiter' }), [all]);
+  const check = () => run(async () => {
+    const r = await syncInbox(ctx);
+    toast(r.matched ? `${r.matched} message(s) de prospects : ${r.replies} réponse(s), ${r.stops} STOP, ${r.bounces} rebond(s), ${r.absences} absence(s)` : `${r.checked} email(s) lus, aucun nouveau message de prospect`, 'success');
+    return true;
+  });
+  return (
+    <div className="col" style={{ gap: 12 }}>
+      <Card>
+        <div className="row" style={{ gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+          {st?.ready
+            ? <span className="small">Boîte de réception vérifiée automatiquement toutes les 15 minutes{st.last ? ` (dernière : ${formatDateTime(st.last)})` : ''}. Les STOP sont appliqués aussitôt ; une réponse suspend les relances du prospect.</span>
+            : <span className="small muted">Lecture des réponses inactive : {st?.reason} Activez-la dans Réglages → Services connectés.</span>}
+          <span className="grow" />
+          <label className="check small"><input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} /> Afficher aussi les messages traités</label>
+          <Button size="sm" icon={Inbox} disabled={!st?.ready} onClick={check}>Vérifier maintenant</Button>
+        </div>
+      </Card>
+      {loading && !data ? <Loading /> : !data?.length ? <Card><Empty icon={Inbox} title="Aucune réponse à traiter" text="Les réponses de vos prospects apparaîtront ici." /></Card> : data.map((m) => {
+        const name = m.candidate_name ? displayName({ name: m.candidate_name, enseigne: m.candidate_enseigne }) : m.from_email;
+        const done = (fn: () => Promise<unknown>, msg: string) => run(async () => { await fn(); await setInboxStatus(ctx, m.id, 'traite'); return true; }, msg);
+        return (
+          <Card key={m.id}>
+            <div className="col" style={{ gap: 6 }}>
+              <div className="row" style={{ gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                <Badge tone={INBOX_KIND[m.kind].tone}>{INBOX_KIND[m.kind].label}</Badge>
+                <b>{name}</b>
+                <span className="small muted">{m.from_email}{m.received_at ? ` · ${formatDateTime(m.received_at)}` : ''}</span>
+                {m.status !== 'a_traiter' && <Badge tone="muted" plain>{m.status === 'traite' ? 'Traité' : 'Ignoré'}</Badge>}
+              </div>
+              <div className="small"><b>{m.subject}</b></div>
+              {m.snippet && <div className="small" style={{ whiteSpace: 'pre-wrap', maxHeight: 160, overflow: 'auto', background: 'var(--surface-2, #f6f6f6)', padding: 8, borderRadius: 6 }}>{m.snippet}</div>}
+              {m.action && <div className="small muted">{m.action}</div>}
+              {m.status === 'a_traiter' && m.candidate_id && (
+                <div className="row wrap" style={{ gap: 6 }}>
+                  <Button size="sm" onClick={() => nav(`/agent/prospects/${m.candidate_id}`)}>Ouvrir la fiche</Button>
+                  {m.kind !== 'rebond' && !m.candidate_outcome && <Button size="sm" variant="accent" onClick={() => done(() => recordReply(ctx, m.candidate_id!, 'interesse', { note: m.snippet.slice(0, 300) }), 'Prospect intéressé')}>Intéressé</Button>}
+                  {m.kind !== 'rebond' && !m.candidate_outcome && <Button size="sm" onClick={() => done(() => recordReply(ctx, m.candidate_id!, 'pas_interesse'), 'Classé : pas intéressé')}>Pas intéressé</Button>}
+                  <Button size="sm" variant="ghost" onClick={() => run(async () => { await setInboxStatus(ctx, m.id, 'traite'); return true; })}>Marquer comme traité</Button>
+                </div>
+              )}
+            </div>
+          </Card>
+        );
+      })}
+    </div>
+  );
 }

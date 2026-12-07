@@ -271,7 +271,7 @@ export async function restoreCandidate(db: Db, id: number): Promise<void> {
   );
 }
 
-async function cancelPending(db: Db, candidateId: number): Promise<number> {
+export async function cancelPending(db: Db, candidateId: number): Promise<number> {
   const r = await db.run("UPDATE outreach_drafts SET status = 'annule', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE candidate_id = ? AND status IN ('planifie','brouillon','approuve')", [candidateId]);
   const c = await db.get<{ company_id: number | null }>('SELECT company_id FROM prospect_candidates WHERE id = ?', [candidateId]);
   if (c?.company_id) {

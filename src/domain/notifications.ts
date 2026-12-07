@@ -38,6 +38,8 @@ export async function computeNotices(db: Db): Promise<Notice[]> {
   if (settings.prospecting.enabled) {
     const q = (await db.get<{ n: number }>("SELECT COUNT(*) AS n FROM prospect_candidates WHERE status = 'qualifie'"))?.n ?? 0;
     const m = (await db.get<{ n: number }>("SELECT COUNT(*) AS n FROM outreach_drafts WHERE status IN ('brouillon','approuve')"))?.n ?? 0;
+    const r = (await db.get<{ n: number }>("SELECT COUNT(*) AS n FROM inbox_messages WHERE status = 'a_traiter'"))?.n ?? 0;
+    if (r) out.push({ key: 'inbox', level: 'warning', title: `${r} réponse(s) de prospect à traiter`, detail: 'Les relances automatiques sont suspendues pour ces prospects.', route: '/agent?onglet=messages&vue=reponses' });
     if (q || m) out.push({ key: 'agent', level: 'info', title: `Agent de prospection : ${q} prospect(s) à valider, ${m} message(s) à envoyer`, detail: 'Relisez, validez, puis envoyez vous-même.', route: m ? '/agent?onglet=messages' : '/agent?onglet=prospects' });
   }
   const b = settings.backup;

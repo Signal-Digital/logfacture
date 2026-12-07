@@ -876,6 +876,28 @@ CREATE TABLE api_usage (
 CREATE INDEX idx_api_usage_at ON api_usage(service, at);
 `,
   },
+  {
+    version: 10,
+    name: 'lecture des réponses de prospection',
+    sql: `
+-- Seuls les messages liés à un prospect contacté sont conservés (extrait court, pas le message entier).
+CREATE TABLE inbox_messages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  message_key TEXT NOT NULL UNIQUE,
+  candidate_id INTEGER REFERENCES prospect_candidates(id) ON DELETE CASCADE,
+  from_email TEXT NOT NULL,
+  subject TEXT NOT NULL DEFAULT '',
+  received_at TEXT,
+  snippet TEXT NOT NULL DEFAULT '',
+  kind TEXT NOT NULL CHECK (kind IN ('reponse','pas_interesse','stop','absence','rebond')),
+  status TEXT NOT NULL DEFAULT 'a_traiter' CHECK (status IN ('a_traiter','traite','ignore')),
+  action TEXT,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX idx_inbox_status ON inbox_messages(status, received_at);
+CREATE INDEX idx_inbox_candidate ON inbox_messages(candidate_id);
+`,
+  },
 ];
 
 export async function migrate(db: Db): Promise<number> {

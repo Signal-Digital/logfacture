@@ -11,6 +11,8 @@ import { patchSetting } from '@/domain/settings';
 import { CLAUDE_PRICES, monthUsage } from '@/domain/prospecting/usage';
 import { sendTestEmail } from '@/domain/prospecting/smtp';
 import { diagnoseDomain, type DiagItem } from '@/domain/prospecting/deliverability';
+import { inboxStatus, syncInbox } from '@/domain/prospecting/inbox';
+import { formatDateTime } from '@/lib/format';
 import type { SecretName } from '@/lib/services';
 
 function SecretField({ name, label, placeholder, help }: { name: SecretName; label: string; placeholder: string; help?: React.ReactNode }) {
@@ -73,6 +75,8 @@ export function ServicesTab() {
           <div className="small muted">Les emails envoyés ainsi n'apparaissent pas dans le dossier « Envoyés » de votre webmail : ils sont enregistrés dans la fiche du prospect (chronologie). Envoyez au plus 20 à 30 emails par jour pour préserver la réputation de votre adresse.</div>
         </div>
       </Card>
+
+      <InboxCard />
 
       <DomainDiagCard defaultDomain={(e.smtp_from || e.smtp_user).split('@')[1] ?? ''} ionos={/ionos/i.test(e.smtp_host)} />
 
@@ -138,6 +142,36 @@ function DomainDiagCard({ defaultDomain, ionos }: { defaultDomain: string; ionos
             ))}
           </div>
         )}
+      </div>
+    </Card>
+  );
+}
+
+/** Lecture des réponses (IMAP, lecture seule). */
+function InboxCard() {
+  const { settings, ctx, run, reloadSettings, toast } = useApp();
+  const e = settings.email;
+  const [host, setHost] = useState(e.imap_host);
+  const [port, setPort] = useState(e.imap_port);
+  const { data: st } = useData((c) => inboxStatus(c), [e.imap_enabled]);
+  const save = (patch: Partial<typeof e>) => run(async () => { await patchSetting(ctx.db, 'email', patch); await reloadSettings(); return true; }, 'Enregistré');
+  return (
+    <Card title={<span className="row"><Mail size={17} /> Lecture des réponses des prospects</span>}>
+      <div className="col" style={{ gap: 10 }}>
+        <Switch checked={e.imap_enabled} onChange={(v) => save({ imap_enabled: v })} label={<b>Lire ma boîte de réception pour repérer les réponses des prospects</b>} />
+        <p className="small muted" style={{ margin: 0 }}>
+          Lecture seule (rien n'est supprimé ni marqué comme lu), toutes les 15 minutes, avec le même identifiant et mot de passe que l'envoi.
+          Seuls les messages venant d'un prospect que vous avez contacté sont retenus (extrait court) : STOP appliqués aussitôt, relances suspendues dès qu'un prospect répond, adresses invalides signalées.
+        </p>
+        <div className="grid-3">
+          <Field label="Serveur de réception (IMAP)"><input className="input" value={host} onChange={(x) => setHost(x.target.value.trim())} placeholder="imap.ionos.fr" /></Field>
+          <Field label="Port"><input className="input" type="number" value={port} onChange={(x) => setPort(Number(x.target.value) || 993)} /></Field>
+          <Field label=" "><Button onClick={() => save({ imap_host: host, imap_port: port })}>Enregistrer</Button></Field>
+        </div>
+        <div className="row" style={{ gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+          <Button icon={Mail} disabled={!st?.ready} onClick={() => run(async () => { const r = await syncInbox(ctx); toast(`Connexion réussie : ${r.checked} email(s) lus, ${r.matched} de prospects.`, 'success'); return true; })}>Vérifier maintenant</Button>
+          <span className="small muted">{st?.ready ? (st.last ? `Dernière vérification : ${formatDateTime(st.last)}` : 'Jamais vérifiée') : st?.reason}</span>
+        </div>
       </div>
     </Card>
   );

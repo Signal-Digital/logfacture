@@ -102,6 +102,10 @@ export interface EmailSettings {
   smtp_security: 'starttls' | 'tls';
   /** Copie cachée de chaque email envoyé à votre propre adresse. */
   smtp_bcc_self: boolean;
+  /** Lecture des réponses (IMAP, lecture seule, même mot de passe que l'envoi). */
+  imap_enabled: boolean;
+  imap_host: string;
+  imap_port: number;
   signature: string;
 }
 
@@ -327,6 +331,9 @@ export const DEFAULT_SETTINGS: AllSettings = {
     smtp_from: '',
     smtp_security: 'tls',
     smtp_bcc_self: false,
+    imap_enabled: false,
+    imap_host: 'imap.ionos.fr',
+    imap_port: 993,
     signature: 'Giovani Zunino\nSignal Digital',
   },
   automation: { recurring_auto_issue: false, payment_reminders_auto: false, local_notifications: true },
