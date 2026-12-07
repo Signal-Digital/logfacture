@@ -3,7 +3,7 @@ import { newCtx, completeSetup } from './helpers';
 import { getCompany } from '@/domain/companies';
 import { patchSetting } from '@/domain/settings';
 import { fakeServices } from './fakeServices';
-import { pickPlace, placesLookup, PLACES_FIELDS } from '@/domain/prospecting/places';
+import { googleError, pickPlace, placesLookup, PLACES_FIELDS } from '@/domain/prospecting/places';
 import { AI_SCHEMA, buildAiRequest, validateAiTexts } from '@/domain/prospecting/ai';
 import { budgetBlock, claudeCostMicroUsd, monthUsage, recordUsage } from '@/domain/prospecting/usage';
 import { clearStaleGoogleData, generateDrafts, getCandidate, listDrafts, promoteCandidate } from '@/domain/prospecting/candidates';
@@ -214,5 +214,39 @@ describe('services connectés', () => {
     expect(r.failed.length).toBeGreaterThan(0);
     expect(svc.mails.length - before).toBe(r.sent);
     expect(r.sent).toBeGreaterThan(0);
+  });
+
+  it('Google Places : entrepreneur individuel (nom de famille, puis activité + adresse) et erreurs explicites', async () => {
+    const exec = JSON.stringify([{ first_name: 'Jean', last_name: 'Dupont', role: '' }]);
+    const sole = { name: 'DUPONT JEAN', enseigne: null, city: 'Alençon', postal_code: '61000', latitude: 48.43, longitude: 0.09, address: '12 RUE DES LILAS 61000 ALENCON', naf_label: 'Travaux d\'installation d\'eau et de gaz en tous locaux', executives: exec };
+    const near = { latitude: 48.4301, longitude: 0.0901 };
+    // Nom de famille dans le nom commercial
+    expect(pickPlace([{ id: 'a', displayName: { text: 'Plomberie Dupont' }, formattedAddress: '12 Rue des Lilas, 61000 Alençon', location: near }], sole)?.place_id).toBe('a');
+    // Mot générique seul : refusé
+    expect(pickPlace([{ id: 'b', displayName: { text: 'Boulangerie Durand' }, formattedAddress: '1 rue X, 69001 Lyon' }], { name: 'Boulangerie Martin', enseigne: null, city: 'Lyon', postal_code: '69001', latitude: null, longitude: null })).toBeNull();
+    // Nom sans rapport : seulement par l'adresse, à moins de 150 m et même code postal
+    const other = { id: 'c', displayName: { text: 'Aqua Services 61' }, formattedAddress: '12 Rue des Lilas, 61000 Alençon', location: near, nationalPhoneNumber: '02 33 00 00 00' };
+    expect(pickPlace([other], sole)).toBeNull();
+    expect(pickPlace([other], sole, { byAddress: true })?.phone).toBe('02 33 00 00 00');
+    expect(pickPlace([{ ...other, location: { latitude: 48.44, longitude: 0.09 } }], sole, { byAddress: true })).toBeNull();
+
+    const ctx = await newCtx();
+    let n = 0;
+    const svc = fakeServices(() => ({ status: 200, body: { places: n++ === 0 ? [] : [other] } }));
+    ctx.services = svc;
+    svc.secrets.set('google_places_api_key', 'k');
+    await patchSetting(ctx.db, 'places', { enabled: true, monthly_requests: 50 });
+    const r = await placesLookup(ctx, sole);
+    expect(r.match?.place_id).toBe('c');
+    expect((svc.calls[0].body as any).textQuery).toBe('DUPONT JEAN 12 RUE DES LILAS 61000 Alençon');
+    expect((svc.calls[1].body as any).textQuery).toBe("Travaux d'installation d'eau 12 RUE DES LILAS 61000 Alençon");
+
+    const bad = fakeServices(() => ({ status: 403, body: { error: { message: 'Places API (New) has not been used in project 123 before or it is disabled.' } } }));
+    ctx.services = bad;
+    bad.secrets.set('google_places_api_key', 'k');
+    expect((await placesLookup(ctx, sole)).skipped).toMatch(/n'est pas activée/);
+    expect(googleError(400, { error: { message: 'API key not valid. Please pass a valid API key.' } })).toMatch(/clé API invalide/);
+    expect(googleError(403, { error: { message: 'This API method requires billing to be enabled.' } })).toMatch(/facturation/);
+    expect(googleError(403, { error: { message: 'Requests to this API places.googleapis.com method are blocked.' } })).toMatch(/restreinte/);
   });
 });

@@ -38,6 +38,7 @@ function SecretField({ name, label, placeholder, help }: { name: SecretName; lab
 export function ServicesTab() {
   const { settings, ctx, run, reloadSettings, platform, toast } = useApp();
   const { data: usage } = useData((c) => monthUsage(c.db), []);
+  const { data: lastPlaces } = useData((c) => c.db.get<{ at: string; ok: number; error: string | null }>("SELECT at, ok, error FROM api_usage WHERE service = 'places' ORDER BY id DESC LIMIT 1"), []);
   const e = settings.email;
   const [smtp, setSmtp] = useState({ host: e.smtp_host, port: e.smtp_port, security: e.smtp_security, user: e.smtp_user, from: e.smtp_from, bcc: e.smtp_bcc_self });
   const saveEmail = (patch: Partial<typeof settings.email>) => run(async () => { await patchSetting(ctx.db, 'email', patch); await reloadSettings(); }, 'Enregistré');
@@ -87,6 +88,8 @@ export function ServicesTab() {
           <Field label="Plafond : recherches par mois" help="Une recherche par entreprise analysée. L'agent s'arrête d'interroger Google une fois le plafond atteint.">
             <input className="input" type="number" min={0} max={20000} style={{ width: 140 }} defaultValue={places.monthly_requests} onBlur={(x) => run(async () => { await patchSetting(ctx.db, 'places', { monthly_requests: Math.max(0, Math.round(Number(x.target.value) || 0)) }); await reloadSettings(); })} />
           </Field>
+          {lastPlaces && !lastPlaces.ok && <Alert tone="danger">Dernier appel à Google en échec ({formatDateTime(lastPlaces.at)}) : {lastPlaces.error ?? 'erreur inconnue'}</Alert>}
+          {lastPlaces?.ok === 1 && <div className="small muted">Dernier appel à Google réussi ({formatDateTime(lastPlaces.at)}).</div>}
           {usage && <div><div className="small">Ce mois-ci : <b>{usage.placesRequests}</b> recherche(s) sur {places.monthly_requests}</div><Progress value={places.monthly_requests ? (usage.placesRequests / places.monthly_requests) * 100 : 0} /></div>}
           <div className="small muted">Conformément aux conditions de Google, les données Google des prospects non retenus sont effacées après 30 jours.</div>
         </div>

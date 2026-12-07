@@ -31,6 +31,7 @@ export function CandidateDetailPage() {
   if (loading && !data) return <Loading />;
   if (!data) return <Empty icon={Building2} title="Prospect introuvable" action={<Button onClick={() => nav('/agent?onglet=prospects')}>Retour</Button>} />;
   const c = data.candidate;
+  const googleCheck = (() => { try { return (JSON.parse(c.extra ?? '{}')?.google_check ?? null) as { at: string; ok: boolean; note: string } | null; } catch { return null; } })();
   const name = displayName(c);
   const inCrm = !!c.company_id;
   const exec = data.executives[0];
@@ -61,7 +62,7 @@ export function CandidateDetailPage() {
         subtitle={<>{[c.naf_label, c.city, c.legal_form].filter(Boolean).join(' · ')} — <Badge tone={CANDIDATE_STATUS[c.status].tone} plain>{CANDIDATE_STATUS[c.status].label}</Badge>{c.outcome ? <> · <b>{REPLY_LABELS[c.outcome as ReplyKind]}</b></> : null}</>}
         actions={
           <>
-            {canNet && !inCrm && c.status !== 'oppose' && <Button icon={RefreshCw} disabled={runner.running} onClick={() => run(() => analyseCandidate(ctx, id, { pagespeed: true }), 'Analyse mise à jour')}>Relancer l'analyse</Button>}
+            {canNet && !inCrm && c.status !== 'oppose' && <Button icon={RefreshCw} disabled={runner.running} onClick={async () => { const r = await run(() => analyseCandidate(ctx, id, { pagespeed: true })); if (r) toast(r.google ? `Analyse mise à jour — ${r.google}` : 'Analyse mise à jour', r.google && /erreur|refus|invalide|activée|restreinte|facturation|quota/i.test(r.google) ? 'error' : 'success'); }}>Relancer l'analyse</Button>}
             {c.status === 'ecarte' && <Button icon={Undo2} onClick={() => run(() => restoreCandidate(ctx.db, id))}>Remettre dans la liste</Button>}
             {!inCrm && c.status !== 'ecarte' && c.status !== 'oppose' && <Button icon={X} onClick={async () => { const r = await confirm({ title: 'Écarter ce prospect', message: 'Il ne sera plus proposé (vous pourrez le remettre dans la liste).', confirmLabel: 'Écarter', input: { label: 'Motif (facultatif)' } }); if (r !== false) await run(() => rejectCandidate(ctx.db, id, r), 'Prospect écarté'); }}>Écarter</Button>}
             {!inCrm && c.status !== 'oppose' && <Button variant="primary" icon={UserPlus} onClick={() => promote()}>Valider et ajouter au CRM</Button>}
@@ -108,6 +109,7 @@ export function CandidateDetailPage() {
               <div><span className="muted">Site : </span>{c.website ? <a href="#" onClick={(e) => { e.preventDefault(); platform.openUrl(c.website!); }}>{c.website}</a> : 'aucun'} — <b>{WEBSITE_STATUS[c.website_status] ?? c.website_status}</b></div>
               <div><span className="muted">Email : </span>{c.email ?? '—'}</div>
               <div><span className="muted">Téléphone : </span>{c.phone ?? '—'}</div>
+              {googleCheck && <div className={googleCheck.ok ? '' : 'muted'}><span className="muted">Fiche Google : </span>{googleCheck.note.replace(/^Google : /, '')} <span className="tiny muted">({formatDate(googleCheck.at)})</span></div>}
               <div><span className="muted">LinkedIn : </span>{c.linkedin_url ? <a href="#" onClick={(e) => { e.preventDefault(); platform.openUrl(c.linkedin_url!); }}>profil</a> : '—'}</div>
               <div className="row wrap" style={{ marginTop: 6 }}>
                 <Button size="sm" icon={Search} onClick={() => platform.openUrl(`https://www.google.com/maps/search/${encodeURIComponent(`${name} ${c.postal_code ?? ''} ${c.city ?? ''}`.trim())}`)}>Chercher sur Google Maps</Button>

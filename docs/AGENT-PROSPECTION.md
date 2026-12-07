@@ -60,6 +60,11 @@ Les appels à Claude et à Google partent de la partie native de l'application, 
 - **Diagnostic d'envoi** : contrôle SPF, DKIM (sélecteurs courants, dont IONOS), DMARC et MX de votre domaine, avec la correction à faire chez l'hébergeur.
 - **Relances du jour en un clic** (Messages → À envoyer) : liste cochable avec aperçu, envoi groupé (une pause de 3 s entre deux emails), adresses invalides écartées, bilan affiché.
 
+### v0.10.1 — Google Places plus efficace
+
+- Recherche avec l'adresse complète ; reconnaissance d'un entrepreneur individuel par le nom de famille du dirigeant (« Plomberie Dupont ») ; à défaut, second essai « activité + adresse » (fiche retenue seulement à moins de 150 m, même code postal). Ce second essai compte comme une recherche de plus.
+- Résultat affiché sur la fiche du prospect (« Fiche Google : trouvée / aucune fiche correspondante / erreur ») et après « Relancer l'analyse » ; dernier appel en échec affiché dans Services connectés avec la cause (API non activée, facturation, clé invalide ou restreinte).
+
 ## Limites connues
 
 - Un site protégé contre les robots est classé « À vérifier » (adresse indiquée, à contrôler vous-même).

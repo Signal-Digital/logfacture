@@ -160,7 +160,7 @@ function bestEmail(emails: string[], website: string | null): string | null {
 }
 
 /** Analyse complète d'un prospect : site, audit, score. Ne contacte personne. */
-export async function analyseCandidate(ctx: Ctx, id: number, opts: { pagespeed?: boolean; onProgress?: (m: string) => void } = {}): Promise<{ score: number; status: CandidateStatus }> {
+export async function analyseCandidate(ctx: Ctx, id: number, opts: { pagespeed?: boolean; onProgress?: (m: string) => void } = {}): Promise<{ score: number; status: CandidateStatus; google?: string }> {
   const c = await getCandidate(ctx.db, id);
   assert(c, 'Prospect introuvable.');
   if (c.status === 'oppose' || c.status === 'ecarte' || c.status === 'ajoute_crm') return { score: c.score ?? 0, status: c.status };
@@ -168,6 +168,8 @@ export async function analyseCandidate(ctx: Ctx, id: number, opts: { pagespeed?:
   // Google Places (facultatif) : téléphone, site, note et avis Google.
   const pl = await placesLookup(ctx, c);
   const g = pl.match;
+  const googleNote = pl.skipped === 'désactivé' ? undefined : g ? `Google : fiche trouvée${g.phone ? ', téléphone repris' : ''}${g.rating != null ? `, note ${g.rating.toFixed(1)} (${g.reviews ?? 0} avis)` : ''}` : pl.skipped ? (pl.skipped.startsWith('Google') ? pl.skipped : `Google : ${pl.skipped}`) : undefined;
+  if (googleNote) await ctx.db.run("UPDATE prospect_candidates SET extra = json_set(extra, '$.google_check', json(?)) WHERE id = ?", [JSON.stringify({ at: new Date().toISOString(), ok: !!g, note: googleNote }), id]);
   opts.onProgress?.(`${displayName(c)} : recherche du site`);
   const site = await findWebsite(ctx, { ...c, website: c.website ?? g?.website ?? null }, { onProgress: opts.onProgress });
   let findings: Finding[];
@@ -233,7 +235,7 @@ export async function analyseCandidate(ctx: Ctx, id: number, opts: { pagespeed?:
     };
     await ctx.db.run("UPDATE prospect_candidates SET extra = json_set(extra, '$.google', json(?)) WHERE id = ?", [JSON.stringify(google), id]);
   }
-  return { score: score.total, status };
+  return { score: score.total, status, google: googleNote };
 }
 
 /** Saisie manuelle du site (ou correction) ; relancer ensuite l'analyse. */
