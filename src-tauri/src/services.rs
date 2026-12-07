@@ -1,0 +1,256 @@
+//! Services connectés (facultatifs, activés par l'utilisateur) :
+//! - trousseau du système pour les secrets (clés d'API, mot de passe SMTP) ;
+//!   l'interface peut enregistrer, tester la présence ou supprimer un secret,
+//!   jamais le relire ;
+//! - appels à l'API Claude (Anthropic) et à Google Places, vers ces seuls
+//!   hôtes, avec la clé ajoutée ici (elle ne transite pas par l'interface) ;
+//! - envoi d'un email validé par l'utilisateur via son serveur SMTP.
+
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value as Json;
+
+const KEYRING_SERVICE: &str = "fr.signaldigital.signaldesk";
+/// Seuls ces secrets peuvent être enregistrés.
+pub const SECRET_NAMES: &[&str] = &["anthropic_api_key", "google_places_api_key", "smtp_password"];
+
+fn check_name(name: &str) -> Result<(), String> {
+    if SECRET_NAMES.contains(&name) { Ok(()) } else { Err(format!("Secret inconnu : {name}")) }
+}
+
+fn entry(name: &str) -> Result<keyring::Entry, String> {
+    check_name(name)?;
+    keyring::Entry::new(KEYRING_SERVICE, name).map_err(|e| format!("Trousseau indisponible : {e}"))
+}
+
+pub fn secret_set(name: &str, value: &str) -> Result<(), String> {
+    let v = value.trim();
+    if v.is_empty() { return Err("Valeur vide.".into()); }
+    if v.len() > 4096 { return Err("Valeur trop longue.".into()); }
+    entry(name)?.set_password(v).map_err(|e| format!("Enregistrement dans le trousseau impossible : {e}"))
+}
+
+pub fn secret_has(name: &str) -> Result<bool, String> {
+    match entry(name)?.get_password() {
+        Ok(v) => Ok(!v.is_empty()),
+        Err(keyring::Error::NoEntry) => Ok(false),
+        Err(e) => Err(format!("Trousseau indisponible : {e}")),
+    }
+}
+
+pub fn secret_delete(name: &str) -> Result<(), String> {
+    match entry(name)?.delete_credential() {
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(e) => Err(format!("Suppression impossible : {e}")),
+    }
+}
+
+fn secret_get(name: &str) -> Result<String, String> {
+    match entry(name)?.get_password() {
+        Ok(v) if !v.is_empty() => Ok(v),
+        Ok(_) | Err(keyring::Error::NoEntry) => Err("Clé non configurée : renseignez-la dans les réglages de l'agent.".into()),
+        Err(e) => Err(format!("Trousseau indisponible : {e}")),
+    }
+}
+
+// ---------- Appels d'API (hôtes fixes) ----------
+
+#[derive(Debug, Deserialize)]
+pub struct ApiRequest {
+    /// « anthropic » ou « places »
+    pub service: String,
+    pub body: Json,
+    /// Places : liste des champs demandés (X-Goog-FieldMask).
+    #[serde(default)]
+    pub field_mask: Option<String>,
+    /// Anthropic : en-tête anthropic-beta (liste blanche).
+    #[serde(default)]
+    pub beta: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ApiResponse {
+    pub status: u16,
+    pub body: Json,
+}
+
+pub const ANTHROPIC_URL: &str = "https://api.anthropic.com/v1/messages";
+pub const ANTHROPIC_VERSION: &str = "2026-10-21";
+pub const PLACES_URL: &str = "https://places.googleapis.com/v1/places:searchText";
+const ALLOWED_BETAS: &[&str] = &["server-side-fallback-2026-07-01"];
+
+/// Prépare (sans l'envoyer) une requête vers un service autorisé. Testable sans réseau.
+pub fn build_request(req: &ApiRequest, key: &str) -> Result<(String, Vec<(String, String)>), String> {
+    match req.service.as_str() {
+        "anthropic" => {
+            let mut h = vec![
+                ("x-api-key".to_string(), key.to_string()),
+                ("anthropic-version".to_string(), ANTHROPIC_VERSION.to_string()),
+                ("content-type".to_string(), "application/json".to_string()),
+            ];
+            if let Some(b) = &req.beta {
+                if !ALLOWED_BETAS.contains(&b.as_str()) {
+                    return Err(format!("En-tête bêta refusé : {b}"));
+                }
+                h.push(("anthropic-beta".to_string(), b.clone()));
+            }
+            Ok((ANTHROPIC_URL.to_string(), h))
+        }
+        "places" => {
+            let mask = req.field_mask.clone().unwrap_or_default();
+            if mask.is_empty() || !mask.split(',').all(|f| f.starts_with("places.") && f.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_')) {
+                return Err("Liste de champs Places invalide.".into());
+            }
+            Ok((
+                PLACES_URL.to_string(),
+                vec![
+                    ("x-goog-api-key".to_string(), key.to_string()),
+                    ("x-goog-fieldmask".to_string(), mask),
+                    ("content-type".to_string(), "application/json".to_string()),
+                ],
+            ))
+        }
+        s => Err(format!("Service inconnu : {s}")),
+    }
+}
+
+pub async fn api_request(req: ApiRequest) -> Result<ApiResponse, String> {
+    let key = secret_get(match req.service.as_str() {
+        "anthropic" => "anthropic_api_key",
+        "places" => "google_places_api_key",
+        s => return Err(format!("Service inconnu : {s}")),
+    })?;
+    let (url, headers) = build_request(&req, &key)?;
+    let client = reqwest::Client::builder()
+        .user_agent(crate::net::USER_AGENT)
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(if req.service == "anthropic" { 300 } else { 30 }))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let mut rb = client.post(&url);
+    for (k, v) in headers {
+        rb = rb.header(k, v);
+    }
+    let body = serde_json::to_vec(&req.body).map_err(|e| e.to_string())?;
+    if body.len() > 1_000_000 {
+        return Err("Requête trop volumineuse.".into());
+    }
+    let resp = rb.body(body).send().await.map_err(|e| format!("Service injoignable : {e}"))?;
+    let status = resp.status().as_u16();
+    let bytes = resp.bytes().await.map_err(|e| e.to_string())?;
+    let body: Json = serde_json::from_slice(&bytes).unwrap_or_else(|_| Json::String(String::from_utf8_lossy(&bytes).chars().take(2000).collect()));
+    Ok(ApiResponse { status, body })
+}
+
+// ---------- Envoi SMTP ----------
+
+#[derive(Debug, Deserialize)]
+pub struct SmtpMessage {
+    pub host: String,
+    pub port: u16,
+    /// « tls » (SSL direct, port 465) ou « starttls » (port 587)
+    pub security: String,
+    pub username: String,
+    pub from_name: String,
+    pub from_email: String,
+    pub to: String,
+    pub subject: String,
+    pub body: String,
+    #[serde(default)]
+    pub bcc_self: bool,
+}
+
+fn valid_host(h: &str) -> bool {
+    !h.is_empty() && h.len() < 254 && h.contains('.') && h.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+}
+
+pub fn build_email(m: &SmtpMessage) -> Result<lettre::Message, String> {
+    use lettre::message::{header::ContentType, Mailbox};
+    if !valid_host(&m.host) {
+        return Err("Serveur SMTP invalide.".into());
+    }
+    if m.subject.contains('\n') || m.subject.contains('\r') {
+        return Err("Objet invalide.".into());
+    }
+    let from: Mailbox = format!("{} <{}>", m.from_name.replace(['<', '>', '"', '\n', '\r'], ""), m.from_email.trim())
+        .parse()
+        .map_err(|_| "Adresse d'expédition invalide.".to_string())?;
+    let to: Mailbox = m.to.trim().parse().map_err(|_| "Adresse du destinataire invalide.".to_string())?;
+    let mut b = lettre::Message::builder().from(from.clone()).reply_to(from.clone()).to(to).subject(m.subject.trim());
+    if m.bcc_self {
+        b = b.bcc(from);
+    }
+    b.header(ContentType::TEXT_PLAIN).body(m.body.replace("\r\n", "\n")).map_err(|e| format!("Message invalide : {e}"))
+}
+
+pub fn smtp_send(m: SmtpMessage) -> Result<(), String> {
+    use lettre::transport::smtp::authentication::Credentials;
+    use lettre::{SmtpTransport, Transport};
+    let email = build_email(&m)?;
+    let password = secret_get("smtp_password")?;
+    let builder = match m.security.as_str() {
+        "tls" => SmtpTransport::relay(&m.host),
+        "starttls" => SmtpTransport::starttls_relay(&m.host),
+        _ => return Err("Sécurité SMTP inconnue (tls ou starttls).".into()),
+    }
+    .map_err(|e| format!("Serveur SMTP : {e}"))?;
+    let transport = builder
+        .port(m.port)
+        .credentials(Credentials::new(m.username.clone(), password))
+        .timeout(Some(Duration::from_secs(30)))
+        .build();
+    transport.send(&email).map(|_| ()).map_err(|e| {
+        let s = e.to_string();
+        if s.contains("535") || s.to_lowercase().contains("auth") {
+            "Identifiants SMTP refusés : vérifiez l'adresse et le mot de passe de votre boîte mail.".to_string()
+        } else {
+            format!("Envoi impossible : {}", s.chars().take(300).collect::<String>())
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn requetes_vers_hotes_fixes_uniquement() {
+        let r = ApiRequest { service: "anthropic".into(), body: serde_json::json!({}), field_mask: None, beta: Some("server-side-fallback-2026-07-01".into()) };
+        let (url, h) = build_request(&r, "cle").unwrap();
+        assert_eq!(url, "https://api.anthropic.com/v1/messages");
+        assert!(h.contains(&("anthropic-version".into(), "2026-10-21".into())));
+        assert!(h.contains(&("anthropic-beta".into(), "server-side-fallback-2026-07-01".into())));
+        let bad = ApiRequest { beta: Some("autre-beta".into()), ..r };
+        assert!(build_request(&bad, "cle").is_err());
+        let p = ApiRequest { service: "places".into(), body: serde_json::json!({}), field_mask: Some("places.id,places.websiteUri".into()), beta: None };
+        let (url, h) = build_request(&p, "k").unwrap();
+        assert_eq!(url, "https://places.googleapis.com/v1/places:searchText");
+        assert!(h.contains(&("x-goog-fieldmask".into(), "places.id,places.websiteUri".into())));
+        let p2 = ApiRequest { field_mask: Some("*".into()), ..p };
+        assert!(build_request(&p2, "k").is_err());
+        let x = ApiRequest { service: "http://evil".into(), body: serde_json::json!({}), field_mask: None, beta: None };
+        assert!(build_request(&x, "k").is_err());
+    }
+
+    #[test]
+    fn secrets_limites_a_une_liste() {
+        assert!(check_name("anthropic_api_key").is_ok());
+        assert!(check_name("autre").is_err());
+    }
+
+    #[test]
+    fn construction_email() {
+        let m = SmtpMessage {
+            host: "smtp.ionos.fr".into(), port: 465, security: "tls".into(), username: "contact@signal-digital.fr".into(),
+            from_name: "Giovani Zunino".into(), from_email: "contact@signal-digital.fr".into(), to: "client@exemple.fr".into(),
+            subject: "Votre site — quelques remarques".into(), body: "Bonjour,\nTest.".into(), bcc_self: false,
+        };
+        let e = build_email(&m).unwrap();
+        let raw = String::from_utf8(e.formatted()).unwrap();
+        assert!(raw.contains("To: client@exemple.fr"));
+        assert!(raw.contains("Reply-To:"));
+        assert!(!raw.contains("Bcc"));
+        assert!(build_email(&SmtpMessage { subject: "a\r\nBcc: x@y.fr".into(), ..m }).is_err());
+    }
+}

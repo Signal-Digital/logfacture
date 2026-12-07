@@ -1,6 +1,6 @@
 [package]
 name = "signal-desk"
-version = "0.8.0"
+version = "0.9.0"
 description = "Signal Desk — CRM, devis, facturation et signatures (Signal Digital)"
 authors = ["Signal Digital"]
 edition = "2021"
@@ -34,6 +34,18 @@ reqwest = { version = "0.13", default-features = false, features = ["native-tls"
 tokio = { version = "1", features = ["net", "time", "sync"] }
 encoding_rs = "0.8"
 url = "2"
+# Envoi des emails validés par l'utilisateur, via son serveur SMTP (IONOS…).
+lettre = { version = "0.11", default-features = false, features = ["smtp-transport", "builder", "native-tls", "hostname"] }
+
+# Clés d'API et mot de passe SMTP : trousseau du système (jamais en clair dans la base).
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3", features = ["apple-native"] }
+
+[target.'cfg(windows)'.dependencies]
+keyring = { version = "3", features = ["windows-native"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3" }
 
 [dev-dependencies]
 tempfile = "3"

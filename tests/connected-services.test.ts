@@ -1,0 +1,168 @@
+import { describe, expect, it } from 'vitest';
+import { newCtx, completeSetup } from './helpers';
+import { getCompany } from '@/domain/companies';
+import { patchSetting } from '@/domain/settings';
+import type { ApiRequest, ConnectedServices, SecretName, SmtpMessage } from '@/lib/services';
+import { pickPlace, placesLookup, PLACES_FIELDS } from '@/domain/prospecting/places';
+import { AI_SCHEMA, buildAiRequest, validateAiTexts } from '@/domain/prospecting/ai';
+import { budgetBlock, claudeCostMicroUsd, monthUsage, recordUsage } from '@/domain/prospecting/usage';
+import { clearStaleGoogleData, generateDrafts, getCandidate, listDrafts, promoteCandidate } from '@/domain/prospecting/candidates';
+import { sendDraftBySmtp, sendTestEmail, smtpStatus } from '@/domain/prospecting/smtp';
+import { addOptout } from '@/domain/prospecting/compliance';
+
+function fakeServices(handler: (req: ApiRequest) => { status: number; body: any }) {
+  const secrets = new Map<SecretName, string>();
+  const calls: ApiRequest[] = [];
+  const mails: SmtpMessage[] = [];
+  const s: ConnectedServices & { calls: ApiRequest[]; mails: SmtpMessage[]; secrets: Map<SecretName, string> } = {
+    calls, mails, secrets,
+    async secretSet(n, v) { secrets.set(n, v); },
+    async secretHas(n) { return secrets.has(n); },
+    async secretDelete(n) { secrets.delete(n); },
+    async api(req) { calls.push(req); return handler(req); },
+    async smtpSend(m) { mails.push(m); },
+  };
+  return s;
+}
+
+const AI_OK = {
+  email_subject: 'Boulangerie Martin : votre site sur mobile',
+  email_body: "Bonjour Paul Martin,\n\nJe suis Giovani Zunino, développeur web à Rânes. En visitant votre site, j'ai remarqué qu'il ne s'affiche pas correctement sur téléphone.\n\nSeriez-vous disponible pour un échange de 20 minutes ? https://calendar.app.google/rdv",
+  linkedin_note: 'Bonjour Paul, développeur web indépendant, j’ai noté une piste simple pour votre site. Au plaisir d’échanger !',
+  linkedin_message: 'Merci pour la connexion Paul ! Votre site ne s’affiche pas bien sur mobile : 20 minutes pour en parler ? https://calendar.app.google/rdv',
+  call_opening: 'Bonjour, Giovani Zunino, développeur web. Votre site ne s’affiche pas bien sur mobile. Est-ce un sujet pour vous en ce moment ?',
+};
+
+async function seedCandidate(db: any, over: Record<string, unknown> = {}) {
+  const base = { name: 'Boulangerie Martin', siren: '811234567', city: 'Lyon', postal_code: '69001', latitude: 45.76, longitude: 4.83, source: 'sirene', status: 'qualifie', score: 70, email: 'contact@bm.fr', executives: JSON.stringify([{ first_name: 'Paul', last_name: 'Martin', role: 'Gérant' }]), website: 'https://www.bm.fr', website_status: 'verifie', ...over };
+  const keys = Object.keys(base);
+  return (await db.run(`INSERT INTO prospect_candidates (${keys.join(',')}) VALUES (${keys.map(() => '?').join(',')})`, keys.map((k) => (base as any)[k]))).lastInsertId as number;
+}
+
+describe('services connectés', () => {
+  it('Google Places : bonne fiche choisie (nom + ville/proximité), plafond mensuel', async () => {
+    const places = [
+      { id: 'p1', displayName: { text: 'Boulangerie Dupont' }, formattedAddress: '1 rue X, 69001 Lyon', nationalPhoneNumber: '04 00 00 00 00' },
+      { id: 'p2', displayName: { text: 'Boulangerie Martin' }, formattedAddress: '3 Pl. du Marché, 69001 Lyon, France', nationalPhoneNumber: '04 78 00 00 00', websiteUri: 'https://www.bm.fr/', rating: 4.6, userRatingCount: 7, businessStatus: 'OPERATIONAL', location: { latitude: 45.761, longitude: 4.831 } },
+    ];
+    const id = { name: 'Boulangerie Martin', enseigne: null, city: 'Lyon', postal_code: '69001', latitude: 45.76, longitude: 4.83 };
+    expect(pickPlace(places, id)).toMatchObject({ place_id: 'p2', phone: '04 78 00 00 00', website: 'https://www.bm.fr/', rating: 4.6, reviews: 7 });
+    expect(pickPlace([{ ...places[1], formattedAddress: 'Paris', location: { latitude: 48.85, longitude: 2.35 } }], id)).toBeNull();
+    expect(pickPlace([{ ...places[1], businessStatus: 'CLOSED_PERMANENTLY' }], id)).toBeNull();
+
+    const ctx = await newCtx();
+    const svc = fakeServices(() => ({ status: 200, body: { places } }));
+    ctx.services = svc;
+    expect((await placesLookup(ctx, id)).skipped).toBe('désactivé');
+    await patchSetting(ctx.db, 'places', { enabled: true, monthly_requests: 2 });
+    expect((await placesLookup(ctx, id)).skipped).toBe('clé non configurée');
+    svc.secrets.set('google_places_api_key', 'k');
+    expect((await placesLookup(ctx, id)).match?.place_id).toBe('p2');
+    expect(svc.calls[0]).toMatchObject({ service: 'places', field_mask: PLACES_FIELDS });
+    expect((svc.calls[0].body as any).textQuery).toBe('Boulangerie Martin 69001 Lyon');
+    await placesLookup(ctx, id);
+    expect((await placesLookup(ctx, id)).skipped).toMatch(/Plafond Google Places/);
+    expect(svc.calls).toHaveLength(2);
+    expect((await monthUsage(ctx.db)).placesRequests).toBe(2);
+  });
+
+  it('IA : requête conforme (modèle, format JSON, effort, repli), coût, plafond', async () => {
+    const r = buildAiRequest('claude-opus-5-5', { entreprise: 'X' });
+    expect(r.beta).toBe('server-side-fallback-2026-07-01');
+    expect(r.body).toMatchObject({ model: 'claude-opus-5-5', fallbacks: 'default', output_config: { effort: 'low', format: { type: 'json_schema', schema: AI_SCHEMA } } });
+    expect(r.body).not.toHaveProperty('thinking');
+    expect(r.body).not.toHaveProperty('temperature');
+    const h = buildAiRequest('claude-haiku-5-5', {});
+    expect(h.beta).toBeUndefined();
+    expect(h.body).not.toHaveProperty('fallbacks');
+    expect(claudeCostMicroUsd('claude-opus-5-5', 3000, 1000)).toBe(3000 * 4 + 1000 * 20); // 0,032 $
+    expect(() => validateAiTexts({ ...AI_OK, email_body: '' })).toThrow(/incomplète/);
+    expect(validateAiTexts({ ...AI_OK, linkedin_note: 'x'.repeat(400) }).linkedin_note.length).toBeLessThanOrEqual(300);
+
+    const ctx = await newCtx();
+    await patchSetting(ctx.db, 'ai', { enabled: true, monthly_budget_usd: 0.05 });
+    expect(await budgetBlock(ctx.db, 'anthropic')).toBeNull();
+    await recordUsage(ctx.db, { service: 'anthropic', purpose: 't', model: 'claude-opus-5-5', input: 5000, output: 2000, ok: true });
+    expect(await budgetBlock(ctx.db, 'anthropic')).toMatch(/Plafond IA/);
+  });
+
+  it('messages rédigés par l’IA (signature et mention RGPD ajoutées par Signal Desk), repli sur les modèles intégrés', async () => {
+    const ctx = await newCtx();
+    await completeSetup(ctx.db);
+    await patchSetting(ctx.db, 'ai', { enabled: true });
+    let fail = false;
+    const svc = fakeServices((req) => {
+      if (fail) return { status: 529, body: { error: { message: 'Overloaded' } } };
+      expect(req.service).toBe('anthropic');
+      const facts = (req.body as any).messages[0].content as string;
+      expect(facts).toContain('"salutation": "Bonjour Paul Martin,"');
+      expect(facts).not.toContain('<html');
+      return { status: 200, body: { model: 'claude-opus-5-5', stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify(AI_OK) }], usage: { input_tokens: 2500, output_tokens: 900 } } };
+    });
+    svc.secrets.set('anthropic_api_key', 'sk');
+    ctx.services = svc;
+    const id = await seedCandidate(ctx.db);
+    expect(await generateDrafts(ctx.db, id, { ctx })).toBe(2);
+    const drafts = await listDrafts(ctx.db, { candidateId: id });
+    const email = drafts.find((d) => d.channel === 'email')!;
+    expect(email.subject).toBe(AI_OK.email_subject);
+    expect(email.body.startsWith(AI_OK.email_body)).toBe(true);
+    expect(email.body).toContain('Bien cordialement,');
+    expect(email.body).toContain('STOP');
+    expect(drafts.find((d) => d.channel === 'linkedin')!.body).toContain(AI_OK.linkedin_note);
+    expect((await monthUsage(ctx.db)).claudeUsd).toBeCloseTo((2500 * 4 + 900 * 20) / 1e6);
+
+    fail = true;
+    const skips: string[] = [];
+    await generateDrafts(ctx.db, id, { ctx, replace: true, onAiSkip: (w) => skips.push(w) });
+    expect(skips[0]).toMatch(/Overloaded/);
+    expect((await listDrafts(ctx.db, { candidateId: id })).find((d) => d.channel === 'email' && d.status === 'brouillon')!.body).toMatch(/^Bonjour Paul Martin,/); // modèle intégré
+  });
+
+  it('envoi SMTP : prêt seulement si configuré, prospect validé exigé, opposition respectée, relances planifiées', async () => {
+    const ctx = await newCtx();
+    await completeSetup(ctx.db);
+    const svc = fakeServices(() => ({ status: 200, body: {} }));
+    ctx.services = svc;
+    expect((await smtpStatus(ctx)).ready).toBe(false);
+    await patchSetting(ctx.db, 'email', { smtp_enabled: true, smtp_host: 'smtp.ionos.fr', smtp_port: 465, smtp_security: 'tls', smtp_user: 'contact@signal-digital.fr', smtp_from: 'contact@signal-digital.fr' });
+    expect((await smtpStatus(ctx)).reason).toMatch(/Mot de passe/);
+    svc.secrets.set('smtp_password', 'secret');
+    expect((await smtpStatus(ctx)).ready).toBe(true);
+    expect(await sendTestEmail(ctx)).toBe('contact@signal-digital.fr');
+    const id = await seedCandidate(ctx.db);
+    await generateDrafts(ctx.db, id);
+    const email = (await listDrafts(ctx.db, { candidateId: id })).find((d) => d.channel === 'email')!;
+    await expect(sendDraftBySmtp(ctx, email.id)).rejects.toThrow(/Ajoutez d'abord/);
+    const companyId = await promoteCandidate(ctx, id);
+    await sendDraftBySmtp(ctx, email.id);
+    expect(svc.mails.at(-1)).toMatchObject({ host: 'smtp.ionos.fr', port: 465, security: 'tls', to: 'contact@bm.fr', subject: email.subject, from_email: 'contact@signal-digital.fr' });
+    expect(svc.mails.at(-1)!.from_name).toContain('Signal Digital');
+    expect((await getCompany(ctx.db, companyId))!.commercial_status).toBe('contacte');
+    expect((await listDrafts(ctx.db, { status: 'planifie', candidateId: id })).length).toBe(2);
+    // Opposition : envoi bloqué
+    const id2 = await seedCandidate(ctx.db, { siren: '822345678', name: 'Garage', email: 'garage@g.fr' });
+    await generateDrafts(ctx.db, id2);
+    await promoteCandidate(ctx, id2, { force: true });
+    const e2 = (await listDrafts(ctx.db, { candidateId: id2 })).find((d) => d.channel === 'email')!;
+    await addOptout(ctx.db, 'email', 'garage@g.fr');
+    await expect(sendDraftBySmtp(ctx, e2.id)).rejects.toThrow(/annulé|opposition/);
+  });
+
+  it('données Google effacées après 30 jours pour les prospects non retenus', async () => {
+    const ctx = await newCtx();
+    const old = new Date(Date.now() - 31 * 86400000).toISOString();
+    const g = (fetched: string) => JSON.stringify({ google: { place_id: 'p', fetched_at: fetched, rating: 4.2, reviews: 3, phone_from_google: true, website_from_google: true } });
+    const a = await seedCandidate(ctx.db, { phone: '04 78 00 00 00', extra: g(old), status: 'analyse' });
+    const b = await seedCandidate(ctx.db, { siren: '822345678', phone: '04 11 11 11 11', extra: g(new Date().toISOString()), status: 'analyse' });
+    const c = await seedCandidate(ctx.db, { siren: '833456789', phone: '04 22 22 22 22', extra: g(old), status: 'ajoute_crm' });
+    expect(await clearStaleGoogleData(ctx.db)).toBe(1);
+    const ca = (await getCandidate(ctx.db, a))!;
+    expect(ca.phone).toBeNull();
+    expect(ca.website).toBeNull();
+    expect(JSON.parse(ca.extra).google).toEqual({ place_id: 'p', fetched_at: old, cleared: true });
+    expect((await getCandidate(ctx.db, b))!.phone).toBe('04 11 11 11 11');
+    expect((await getCandidate(ctx.db, c))!.phone).toBe('04 22 22 22 22');
+    expect(await clearStaleGoogleData(ctx.db)).toBe(0);
+  });
+});

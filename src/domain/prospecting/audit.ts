@@ -54,6 +54,8 @@ export const FINDINGS: Record<string, FindingDef> = {
   no_legal: { category: 'legal', severity: 'important', label: 'Mentions légales introuvables', pitch: 'je ne trouve pas de mentions légales sur votre site, pourtant obligatoires', service: 'Mise en conformité' },
   no_cookie_consent: { category: 'legal', severity: 'important', label: 'Mesure d\'audience sans bandeau de consentement', pitch: 'votre site utilise des cookies de mesure d\'audience sans demander le consentement des visiteurs (obligation CNIL)', service: 'Mise en conformité' },
   no_favicon: { category: 'contenu', severity: 'info', label: 'Pas d\'icône de site (favicon)', pitch: "votre site n'a pas d'icône dans les onglets et les résultats Google", service: 'Refonte du site' },
+  google_few_reviews: { category: 'contenu', severity: 'mineur', label: "Peu d'avis Google", pitch: "votre fiche Google compte encore peu d'avis, alors que c'est l'un des premiers critères de choix de vos futurs clients", service: 'Optimisation SEO' },
+  google_low_rating: { category: 'contenu', severity: 'important', label: 'Note Google perfectible', pitch: 'votre note Google pourrait être valorisée en sollicitant davantage vos clients satisfaits et en répondant aux avis', service: 'Optimisation SEO' },
   no_og: { category: 'contenu', severity: 'info', label: 'Partage sur les réseaux non optimisé', pitch: 'le partage de votre site sur Facebook ou LinkedIn n\'affiche pas d\'aperçu soigné', service: 'Optimisation SEO' },
 };
 
@@ -303,6 +305,15 @@ export async function saveAudit(db: Db, candidateId: number, a: AuditResult | nu
     }
     return r.lastInsertId;
   });
+}
+
+/** Ajoute des constats à l'audit le plus récent (signaux Google). */
+export async function addFindings(db: Db, candidateId: number, findings: Finding[]): Promise<void> {
+  const a = await db.get<{ id: number }>('SELECT id FROM site_audits WHERE candidate_id = ? ORDER BY id DESC LIMIT 1', [candidateId]);
+  if (!a) return;
+  for (const f of findings) {
+    await db.run('INSERT INTO audit_findings (audit_id, code, category, severity, message, evidence, service) VALUES (?, ?, ?, ?, ?, ?, ?)', [a.id, f.code, f.category, f.severity, f.message, f.evidence ?? null, f.service]);
+  }
 }
 
 export async function loadAudit(db: Db, candidateId: number): Promise<{ audit: any; data: AuditData | null; findings: Finding[] } | null> {

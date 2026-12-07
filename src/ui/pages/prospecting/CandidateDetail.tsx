@@ -22,7 +22,7 @@ const SEV_LABEL: Record<string, string> = { critique: 'Critique', important: 'Im
 export function CandidateDetailPage() {
   const id = Number(useParams().id);
   const nav = useNavigate();
-  const { ctx, run, confirm, platform } = useApp();
+  const { ctx, run, confirm, platform, toast } = useApp();
   const runner = useRunner();
   const { data, loading } = useData((c) => candidateDetail(c.db, id), [id]);
   const [contactEdit, setContactEdit] = useState(false);
@@ -37,7 +37,7 @@ export function CandidateDetailPage() {
 
   const promote = async (attachTo?: number) => {
     const companyId = await run(() => promoteCandidate(ctx, id, { attachTo }), attachTo ? 'Analyse rattachée à la fiche existante' : 'Prospect ajouté au CRM');
-    if (companyId && !attachTo && !data.drafts.some((d) => d.status !== 'annule')) await run(() => generateDrafts(ctx.db, id));
+    if (companyId && !attachTo && !data.drafts.some((d) => d.status !== 'annule')) await run(() => generateDrafts(ctx.db, id, { ctx }));
   };
   const reply = async (kind: ReplyKind) => {
     if (kind === 'rdv') return setRdvOpen(true);
@@ -170,7 +170,7 @@ export function CandidateDetailPage() {
               <div className="small muted" style={{ marginTop: 8 }}>Toute réponse annule les relances prévues. Un rendez-vous réservé via votre lien est aussi détecté automatiquement si l'adresse iCal de votre agenda est renseignée.</div>
             </Card>
           )}
-          <Card title="Messages" actions={c.status !== 'oppose' && <Button size="sm" icon={RefreshCw} onClick={() => run(() => generateDrafts(ctx.db, id, { replace: true }), 'Messages régénérés')}>{data.drafts.length ? 'Régénérer' : 'Préparer les messages'}</Button>}>
+          <Card title="Messages" actions={c.status !== 'oppose' && <Button size="sm" icon={RefreshCw} onClick={() => run(() => generateDrafts(ctx.db, id, { replace: true, ctx, onAiSkip: (w) => toast(`IA non utilisée : ${w}`, 'info') }), 'Messages régénérés')}>{data.drafts.length ? 'Régénérer' : 'Préparer les messages'}</Button>}>
             {!data.drafts.length ? <div className="muted">Aucun message préparé.</div> : (
               <div className="col" style={{ gap: 12 }}>
                 {data.drafts.map((d) => <DraftCard key={d.id} draft={d} candidateId={id} candidateName={name} inCrm={inCrm} linkedinUrl={c.linkedin_url} linkedinSearch={linkedinSearchUrl(exec, name)} />)}

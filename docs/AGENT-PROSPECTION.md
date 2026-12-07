@@ -39,6 +39,18 @@ Module indépendant du CRM (version 0.6.0) : il recherche des TPE et PME en Fran
 - **RGPD** : voir RGPD-PROSPECTION.md. Opposition vérifiée à la détection, à l'analyse, à la rédaction, à la validation et à l'envoi.
 - **Transparence** : chaque requête réseau est consignée (Journal réseau).
 
+## Services connectés (facultatifs, v0.9.0)
+
+Agent de prospection → Réglages → **Services connectés**. Clés et mot de passe sont rangés dans le trousseau du système (Trousseau d'accès sur Mac, Gestionnaire d'identification sur Windows) ; ils ne sont jamais réaffichés ni stockés en clair. Chaque appel payant est consigné (table `api_usage`) et un plafond mensuel l'arrête net.
+
+| Service | Apport | Coût | Garde-fous |
+|---|---|---|---|
+| **Envoi direct (SMTP)** | Bouton « Envoyer » sur chaque email : départ depuis votre adresse (IONOS : `smtp.ionos.fr`, SSL port 465 ou STARTTLS port 587) | Gratuit | Envoi uniquement sur votre clic après confirmation ; prospect validé exigé ; opposition vérifiée ; relances planifiées ensuite |
+| **Google Places** | Fiche Google de chaque entreprise analysée : téléphone, site, note et nombre d'avis (constats « peu d'avis » / « note perfectible ») | Payant à l'usage après le quota gratuit mensuel de Google (tarifs à vérifier sur Google Maps Platform) | Plafond de recherches par mois ; données Google effacées après 30 jours pour les prospects non retenus (conditions de Google) |
+| **IA Claude** | Email, note et message LinkedIn, accroche d'appel rédigés pour chaque prospect | Paiement à l'usage chez Anthropic (Opus 5.5 : 4 $ / 20 $ par million de jetons ; Sonnet 5.5 : 2 $ / 10 $ ; Haiku 5.5 : 0,10 $ / 0,50 $) | Seuls des faits vérifiés sont transmis (jamais le texte des sites) ; réponse au format imposé et contrôlée ; signature et mention RGPD ajoutées par Signal Desk ; plafond mensuel en dollars ; repli automatique sur les modèles intégrés |
+
+Les appels à Claude et à Google partent de la partie native de l'application, vers ces seuls hôtes (`api.anthropic.com`, `places.googleapis.com`), la clé étant ajoutée à ce moment-là : elle ne transite pas par l'interface.
+
 ## Limites connues
 
 - Un site protégé contre les robots est classé « À vérifier » (adresse indiquée, à contrôler vous-même).
@@ -48,6 +60,8 @@ Module indépendant du CRM (version 0.6.0) : il recherche des TPE et PME en Fran
 - OpenStreetMap (service bénévole) est parfois saturé : après deux échecs, l'agent cesse de l'interroger pendant 30 minutes et se fie aux noms de domaine.
 - La tournée et la détection des rendez-vous ne fonctionnent que lorsque Signal Desk est ouvert.
 - Les réponses aux emails ne sont pas lues automatiquement (votre messagerie reste privée) : indiquez-les sur la fiche.
+- Les emails envoyés directement (SMTP) n'apparaissent pas dans le dossier « Envoyés » du webmail ; ils figurent dans la chronologie du prospect.
+- Google Places et l'API Claude n'ont pas pu être essayés avec de vraies clés pendant le développement : leur fonctionnement est vérifié par des tests avec des services simulés.
 
 ## Sécurité du réseau
 

@@ -15,11 +15,14 @@ import { createActivity } from '../activities';
 import { createCompany, createContact, findDuplicates, getCompany, type DuplicateMatch } from '../companies';
 import { autoStatus, setCommercialStatus } from '../prospectStatus';
 import { getAllSettings, getSetting, type ProspectingSettings } from '../settings';
-import { addOptout, findOptout, purgeDateFrom } from './compliance';
-import { auditSite, loadAudit, saveAudit, type Finding } from './audit';
+import { addOptout, findOptout, optoutMention, purgeDateFrom } from './compliance';
+import { addFindings, auditSite, finding, loadAudit, saveAudit, type Finding } from './audit';
+import { placesLookup } from './places';
+import { aiDraftTexts } from './ai';
 import { findWebsite } from './website';
 import { computeScore, type ScoreResult } from './scoring';
 import { buildCallScript, buildEmail, buildFollowUp, buildLinkedIn, defaultSignature, proposeSlots, type DraftText, type MessageContext } from './messages';
+import type { AiTexts } from './ai';
 import { displayName } from './sirene';
 
 export type CandidateStatus = 'nouveau' | 'analyse' | 'qualifie' | 'ecarte' | 'ajoute_crm' | 'oppose';
@@ -162,8 +165,11 @@ export async function analyseCandidate(ctx: Ctx, id: number, opts: { pagespeed?:
   assert(c, 'Prospect introuvable.');
   if (c.status === 'oppose' || c.status === 'ecarte' || c.status === 'ajoute_crm') return { score: c.score ?? 0, status: c.status };
   const s = await getSetting(ctx.db, 'prospecting');
+  // Google Places (facultatif) : téléphone, site, note et avis Google.
+  const pl = await placesLookup(ctx, c);
+  const g = pl.match;
   opts.onProgress?.(`${displayName(c)} : recherche du site`);
-  const site = await findWebsite(ctx, { ...c, website: c.website }, { onProgress: opts.onProgress });
+  const site = await findWebsite(ctx, { ...c, website: c.website ?? g?.website ?? null }, { onProgress: opts.onProgress });
   let findings: Finding[];
   let email = c.email;
   let phone = c.phone;
@@ -183,6 +189,17 @@ export async function analyseCandidate(ctx: Ctx, id: number, opts: { pagespeed?:
     await saveAudit(ctx.db, id, null);
     findings = (await loadAudit(ctx.db, id))?.findings ?? [];
   }
+  // Signaux Google : peu d'avis ou note faible (constats ajoutés à l'audit).
+  if (g) {
+    const extraFindings: Finding[] = [];
+    if (g.reviews != null && g.reviews < 10) extraFindings.push(finding('google_few_reviews', `${g.reviews} avis Google`));
+    if (g.rating != null && g.reviews != null && g.reviews >= 5 && g.rating < 4) extraFindings.push(finding('google_low_rating', `note ${g.rating.toFixed(1)} / 5`));
+    if (extraFindings.length) {
+      await addFindings(ctx.db, id, extraFindings);
+      findings = [...findings, ...extraFindings];
+    }
+  }
+  if (!phone && g?.phone) phone = formatPhoneFr(g.phone);
   // Coordonnées publiées dans OpenStreetMap (utile quand l'entreprise n'a pas de site retrouvé).
   if (!email && site.osm?.emails.length) email = site.osm.emails[0];
   if (!phone && site.osm?.phones.length) phone = formatPhoneFr(site.osm.phones[0]);
@@ -208,6 +225,14 @@ export async function analyseCandidate(ctx: Ctx, id: number, opts: { pagespeed?:
        extra = json_set(extra, '$.website_how', ?) WHERE id = ?`,
     [site.url, site.status, email, phone, linkedin, score.total, JSON.stringify(score), status, site.how, id],
   );
+  if (g) {
+    const google = {
+      place_id: g.place_id, fetched_at: new Date().toISOString(), rating: g.rating, reviews: g.reviews, maps_uri: g.maps_uri,
+      phone_from_google: !c.phone && !!g.phone && phone === formatPhoneFr(g.phone),
+      website_from_google: !c.website && !!g.website && site.url != null,
+    };
+    await ctx.db.run("UPDATE prospect_candidates SET extra = json_set(extra, '$.google', json(?)) WHERE id = ?", [JSON.stringify(google), id]);
+  }
   return { score: score.total, status };
 }
 
@@ -299,7 +324,7 @@ async function messageContext(db: Db, c: Candidate): Promise<MessageContext> {
 }
 
 /** Prépare les premiers messages d'un prospect (email si une adresse est connue, LinkedIn, appel si un numéro est connu). */
-export async function generateDrafts(db: Db, candidateId: number, opts: { replace?: boolean } = {}): Promise<number> {
+export async function generateDrafts(db: Db, candidateId: number, opts: { replace?: boolean; ctx?: Ctx; onAiSkip?: (why: string) => void } = {}): Promise<number> {
   const c = await getCandidate(db, candidateId);
   assert(c, 'Prospect introuvable.');
   if (c.status === 'oppose') throw new BusinessError("Ce prospect est sur la liste d'opposition.");
@@ -308,10 +333,28 @@ export async function generateDrafts(db: Db, candidateId: number, opts: { replac
   if (opts.replace) await db.run("DELETE FROM outreach_drafts WHERE candidate_id = ? AND step = 0 AND status IN ('brouillon','approuve','rejete','annule')", [candidateId]);
   else if (existing.some((d) => ['brouillon', 'approuve'].includes(d.status))) return 0;
   const m = await messageContext(db, c);
+  // Rédaction par l'IA si elle est activée ; sinon (ou en cas d'échec) modèles intégrés.
+  let ai: AiTexts | null = null;
+  if (opts.ctx) {
+    const google = (() => { try { return JSON.parse(c.extra)?.google ?? null; } catch { return null; } })();
+    const r = await aiDraftTexts(opts.ctx, m, google);
+    ai = r.texts;
+    if (!ai && r.skipped && r.skipped !== 'IA désactivée') opts.onAiSkip?.(r.skipped);
+  }
   const drafts: (DraftText & { recipient: string | null })[] = [];
-  if (c.email && !(await findOptout(db, { email: c.email }))) drafts.push({ ...buildEmail(m), recipient: c.email });
-  drafts.push({ ...buildLinkedIn(m), recipient: c.linkedin_url });
-  if (c.phone) drafts.push({ ...buildCallScript(m), recipient: c.phone });
+  const optout = optoutMention(m.company.trade_name || m.company.manager, m.company.email);
+  if (c.email && !(await findOptout(db, { email: c.email }))) {
+    drafts.push(ai
+      ? { channel: 'email', step: 0, subject: ai.email_subject, body: `${ai.email_body}\n\nBien cordialement,\n${m.signature}\n\n—\n${optout}`, recipient: c.email }
+      : { ...buildEmail(m), recipient: c.email });
+  }
+  drafts.push(ai
+    ? { channel: 'linkedin', step: 0, subject: null, body: `INVITATION (à coller dans « Ajouter une note », 300 caractères max) :\n${ai.linkedin_note}\n\nMESSAGE APRÈS ACCEPTATION :\n${ai.linkedin_message}`, recipient: c.linkedin_url }
+    : { ...buildLinkedIn(m), recipient: c.linkedin_url });
+  if (c.phone) {
+    const script = buildCallScript(m);
+    drafts.push({ ...script, body: ai ? `ACCROCHE PERSONNALISÉE\n« ${ai.call_opening} »\n\n${script.body}` : script.body, recipient: c.phone });
+  }
   // Un canal déjà utilisé (message envoyé) n'est jamais rédigé à nouveau.
   const sentChannels = new Set(existing.filter((d) => d.status === 'envoye').map((d) => d.channel));
   const todo = drafts.filter((d) => !sentChannels.has(d.channel));
@@ -547,4 +590,28 @@ export async function candidateDetail(db: Db, id: number): Promise<CandidateDeta
     duplicates: c.company_id ? [] : await crmDuplicatesFor(db, c),
     settings: await getSetting(db, 'prospecting'),
   };
+}
+
+/**
+ * Conditions de Google Maps Platform : les données récupérées (téléphone,
+ * site, note) ne sont pas conservées au-delà de 30 jours pour les prospects
+ * que vous n'avez pas retenus ; seul l'identifiant Google est gardé.
+ */
+export async function clearStaleGoogleData(db: Db, now = new Date()): Promise<number> {
+  const limit = new Date(now.getTime() - 30 * 86400000).toISOString();
+  const rows = await db.all<{ id: number; phone: string | null; website: string | null; g: string }>(
+    `SELECT id, phone, website, json_extract(extra, '$.google') AS g FROM prospect_candidates
+     WHERE status <> 'ajoute_crm' AND json_extract(extra, '$.google.fetched_at') < ? AND json_extract(extra, '$.google.cleared') IS NULL`,
+    [limit],
+  );
+  for (const r of rows) {
+    const g = JSON.parse(r.g);
+    await db.run(
+      `UPDATE prospect_candidates SET phone = CASE WHEN ? THEN NULL ELSE phone END, website = CASE WHEN ? THEN NULL ELSE website END,
+         website_status = CASE WHEN ? THEN 'inconnu' ELSE website_status END,
+         extra = json_set(extra, '$.google', json(?)), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?`,
+      [g.phone_from_google ? 1 : 0, g.website_from_google ? 1 : 0, g.website_from_google ? 1 : 0, JSON.stringify({ place_id: g.place_id, fetched_at: g.fetched_at, cleared: true }), r.id],
+    );
+  }
+  return rows.length;
 }

@@ -6,6 +6,8 @@ import { useApp } from '../../core/app';
 import { Badge, Button, Field } from '../../components/ui';
 import { agentRunner, type RunProgress } from '@/domain/prospecting/runner';
 import { discardDraft, markDraftSent, promoteCandidate, updateDraft, type Draft } from '@/domain/prospecting/candidates';
+import { sendDraftBySmtp, smtpStatus } from '@/domain/prospecting/smtp';
+import { useData } from '../../core/app';
 import { mailtoLink } from '@/domain/emails';
 import { formatDate, formatDateTime } from '@/lib/format';
 
@@ -87,6 +89,14 @@ export function DraftCard({ draft, candidateName, candidateId, inCrm, linkedinUr
     setRecipient(draft.recipient ?? '');
   }, [draft.id, draft.updated_at]);
   const editable = ['brouillon', 'approuve', 'planifie'].includes(draft.status);
+  const { data: smtp } = useData((c) => (draft.channel === 'email' ? smtpStatus(c) : Promise.resolve({ ready: false })), [draft.channel]);
+  const sendNow = async () => {
+    if (!recipient.trim()) return toast("Indiquez l'adresse du destinataire.", 'error');
+    const ok = await confirm({ title: 'Envoyer cet email ?', message: `À : ${recipient.trim()}\nObjet : ${subject}\n\nL'email part immédiatement depuis votre adresse ; les relances seront planifiées.`, confirmLabel: 'Envoyer' });
+    if (!ok) return;
+    if (!(await save()) || !(await ensureCrm())) return;
+    await run(() => sendDraftBySmtp(ctx, draft.id), 'Email envoyé — relances planifiées');
+  };
   const dirty = subject !== (draft.subject ?? '') || body !== draft.body || recipient !== (draft.recipient ?? '');
   const Icon = CHANNEL[draft.channel].icon;
 
@@ -154,7 +164,8 @@ export function DraftCard({ draft, candidateName, candidateId, inCrm, linkedinUr
       {editable && draft.status !== 'planifie' && (
         <div className="row wrap" style={{ marginTop: 10 }}>
           {dirty && <Button size="sm" onClick={save}>Enregistrer les modifications</Button>}
-          <Button size="sm" variant={opened ? 'default' : 'primary'} icon={draft.channel === 'email' ? Send : draft.channel === 'linkedin' ? ExternalLink : Phone} onClick={open}>
+          {draft.channel === 'email' && smtp?.ready && <Button size="sm" variant="accent" icon={Send} onClick={sendNow}>Envoyer</Button>}
+          <Button size="sm" variant={opened || (draft.channel === 'email' && smtp?.ready) ? 'default' : 'primary'} icon={draft.channel === 'email' ? Send : draft.channel === 'linkedin' ? ExternalLink : Phone} onClick={open}>
             {draft.channel === 'email' ? 'Ouvrir dans ma messagerie' : draft.channel === 'linkedin' ? 'Copier la note et ouvrir LinkedIn' : 'Appeler'}
           </Button>
           {draft.channel === 'linkedin' && <Button size="sm" icon={Copy} onClick={async () => { await platform.copyText(linkedinParts(body).message); toast('Message après acceptation copié', 'success'); }}>Copier le message</Button>}

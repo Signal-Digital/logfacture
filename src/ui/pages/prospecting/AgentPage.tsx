@@ -17,8 +17,9 @@ import {
 import { formatDate, formatDateTime, formatFileSize, today } from '@/lib/format';
 import { MessagesTab, OverviewTab, ProspectsTab, ReportsTab } from './AgentTabs';
 import { useRunner } from './agentUi';
+import { ServicesTab } from './ServicesTab';
 
-type TabKey = 'apercu' | 'prospects' | 'messages' | 'rapports' | 'reglages' | 'rgpd' | 'journal';
+type TabKey = 'apercu' | 'prospects' | 'messages' | 'rapports' | 'reglages' | 'services' | 'rgpd' | 'journal';
 
 export function AgentPage() {
   const [params, setParams] = useSearchParams();
@@ -39,7 +40,7 @@ export function AgentPage() {
       />
       <div style={{ marginBottom: 16 }}>
         <Tabs<TabKey>
-          value={tab === 'rgpd' || tab === 'journal' ? 'reglages' : tab}
+          value={tab === 'rgpd' || tab === 'journal' || tab === 'services' ? 'reglages' : tab}
           onChange={setTab}
           tabs={[
             { key: 'apercu', label: "Vue d'ensemble" },
@@ -50,9 +51,9 @@ export function AgentPage() {
           ]}
         />
       </div>
-      {(tab === 'reglages' || tab === 'rgpd' || tab === 'journal') && (
+      {(tab === 'reglages' || tab === 'services' || tab === 'rgpd' || tab === 'journal') && (
         <div className="row wrap" style={{ marginBottom: 14 }}>
-          {([['reglages', 'Réglages de l\'agent'], ['rgpd', 'Opposition et RGPD'], ['journal', 'Journal réseau']] as const).map(([k, l]) => (
+          {([['reglages', 'Réglages de l\'agent'], ['services', 'Services connectés (IA, Google, email)'], ['rgpd', 'Opposition et RGPD'], ['journal', 'Journal réseau']] as const).map(([k, l]) => (
             <button key={k} className={`chip ${tab === k ? 'on' : ''}`} onClick={() => setTab(k)}>{l}</button>
           ))}
         </div>
@@ -62,6 +63,7 @@ export function AgentPage() {
       {tab === 'messages' && <MessagesTab />}
       {tab === 'rapports' && <ReportsTab />}
       {tab === 'reglages' && <SettingsTab />}
+      {tab === 'services' && <ServicesTab />}
       {tab === 'rgpd' && <RgpdTab />}
       {tab === 'journal' && <JournalTab />}
     </>

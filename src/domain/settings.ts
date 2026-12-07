@@ -100,6 +100,8 @@ export interface EmailSettings {
   smtp_user: string;
   smtp_from: string;
   smtp_security: 'starttls' | 'tls';
+  /** Copie cachée de chaque email envoyé à votre propre adresse. */
+  smtp_bcc_self: boolean;
   signature: string;
 }
 
@@ -180,6 +182,21 @@ export const DEFAULT_EXCLUDED_NAF = [
   '99.', // organisations extraterritoriales
 ];
 
+/** Rédaction des messages par l'IA (API Claude, facturée à l'usage par Anthropic). */
+export interface AiSettings {
+  enabled: boolean;
+  model: 'claude-opus-5-5' | 'claude-sonnet-5-5' | 'claude-haiku-5-5';
+  /** Plafond mensuel estimé, en dollars (prix publics de l'API). */
+  monthly_budget_usd: number;
+}
+
+/** Google Places : téléphone, site, note et avis Google des entreprises. */
+export interface PlacesSettings {
+  enabled: boolean;
+  /** Nombre maximal de recherches par mois (plafond de dépense). */
+  monthly_requests: number;
+}
+
 /** Objectifs commerciaux (page « Aujourd'hui »). */
 export interface GoalSettings {
   /** Prises de contact par jour (emails, appels, messages LinkedIn). */
@@ -210,6 +227,8 @@ export interface AllSettings {
   automation: AutomationSettings;
   prospecting: ProspectingSettings;
   goals: GoalSettings;
+  ai: AiSettings;
+  places: PlacesSettings;
 }
 
 export const DEFAULT_SETTINGS: AllSettings = {
@@ -292,11 +311,12 @@ export const DEFAULT_SETTINGS: AllSettings = {
   appearance: { theme: 'systeme', sidebar_collapsed: false },
   email: {
     smtp_enabled: false,
-    smtp_host: '',
-    smtp_port: 587,
+    smtp_host: 'smtp.ionos.fr',
+    smtp_port: 465,
     smtp_user: '',
     smtp_from: '',
-    smtp_security: 'starttls',
+    smtp_security: 'tls',
+    smtp_bcc_self: false,
     signature: 'Giovani Zunino\nSignal Digital',
   },
   automation: { recurring_auto_issue: false, payment_reminders_auto: false, local_notifications: true },
@@ -323,6 +343,8 @@ export const DEFAULT_SETTINGS: AllSettings = {
     pitch: "j'aide les TPE et PME à avoir un site rapide, bien référencé sur Google et qui leur amène des demandes de clients",
   },
   contract_offers: [DEFAULT_OFFER],
+  ai: { enabled: false, model: 'claude-opus-5-5', monthly_budget_usd: 20 },
+  places: { enabled: false, monthly_requests: 600 },
   goals: { daily_contacts: 15, weekly_rdv: 3, monthly_quotes: 4, monthly_signed_cents: 300000, celebrations: true },
 };
 

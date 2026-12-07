@@ -1,6 +1,7 @@
 import type { Db } from '@/lib/db';
 import type { FileStore } from '@/lib/files';
 import type { NetClient } from '@/lib/net';
+import type { ConnectedServices } from '@/lib/services';
 
 /** Contexte partagé par tous les services métier. */
 export interface Ctx {
@@ -10,6 +11,8 @@ export interface Ctx {
   convertDocx?: (docx: Uint8Array) => Promise<Uint8Array>;
   /** Accès réseau de l'agent de prospection (application de bureau uniquement). */
   net?: NetClient;
+  /** Trousseau, API Claude / Google Places, envoi SMTP (application de bureau uniquement). */
+  services?: ConnectedServices;
 }
 
 /** Erreur métier : message destiné à l'utilisateur, sans détail technique. */

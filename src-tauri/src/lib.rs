@@ -10,6 +10,7 @@ pub mod convert;
 pub mod db;
 pub mod files;
 pub mod net;
+pub mod services;
 
 use base64::Engine;
 use serde_json::{Map, Value as Json};
@@ -68,6 +69,33 @@ fn app_info(state: tauri::State<AppState>, app: tauri::AppHandle) -> AppInfo {
 #[tauri::command]
 async fn net_fetch(state: tauri::State<'_, AppState>, req: net::NetRequest) -> CmdResult<net::NetResponse> {
     state.net.fetch(req).await
+}
+
+#[tauri::command]
+fn secret_set(name: String, value: String) -> CmdResult<()> {
+    services::secret_set(&name, &value)
+}
+
+#[tauri::command]
+fn secret_has(name: String) -> CmdResult<bool> {
+    services::secret_has(&name)
+}
+
+#[tauri::command]
+fn secret_delete(name: String) -> CmdResult<()> {
+    services::secret_delete(&name)
+}
+
+/// Appel à l'API Claude ou à Google Places (clé ajoutée côté natif).
+#[tauri::command]
+async fn api_request(req: services::ApiRequest) -> CmdResult<services::ApiResponse> {
+    services::api_request(req).await
+}
+
+/// Envoi d'un email validé par l'utilisateur via son serveur SMTP.
+#[tauri::command]
+async fn smtp_send(message: services::SmtpMessage) -> CmdResult<()> {
+    tauri::async_runtime::spawn_blocking(move || services::smtp_send(message)).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -241,6 +269,11 @@ pub fn run() {
             converters_detect,
             docx_to_pdf,
             net_fetch,
+            secret_set,
+            secret_has,
+            secret_delete,
+            api_request,
+            smtp_send,
         ])
         .run(tauri::generate_context!())
         .expect("erreur au lancement de Signal Desk");

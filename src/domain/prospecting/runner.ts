@@ -10,6 +10,7 @@ import { getSetting } from '../settings';
 import { discoverCompanies, displayName, SKIP_LABELS, type SkipReason } from './sirene';
 import { analyseCandidate, generateDrafts, releaseDueFollowUps, type Candidate } from './candidates';
 import { syncCalendar } from './calendar';
+import { clearStaleGoogleData } from './candidates';
 import { buildDailyReport, saveDailyReport, type DailyReport, type RunSummary } from './report';
 
 export interface RunProgress {
@@ -88,6 +89,9 @@ export async function runDailyRound(ctx: Ctx, opts: RoundOptions = {}): Promise<
   const reqBefore = (await db.get<{ n: number }>('SELECT COUNT(*) AS n FROM agent_http_log'))?.n ?? 0;
   let status: 'termine' | 'erreur' | 'interrompu' = 'termine';
   try {
+    // 0. Données Google de plus de 30 jours effacées des prospects non retenus (conditions de Google)
+    await clearStaleGoogleData(db);
+
     // 1. Relances arrivées à échéance
     progress('Relances', 'Préparation des relances du jour');
     sum.followups_released = await releaseDueFollowUps(db, day);
@@ -155,7 +159,9 @@ export async function runDailyRound(ctx: Ctx, opts: RoundOptions = {}): Promise<
       for (const b of best) {
         progress('Messages', 'Rédaction des messages personnalisés');
         try {
-          if ((await generateDrafts(db, b.id)) > 0) sum.drafts += 1;
+          let aiNote: string | null = null;
+          if ((await generateDrafts(db, b.id, { ctx, onAiSkip: (why) => (aiNote = why) })) > 0) sum.drafts += 1;
+          if (aiNote && !sum.errors.some((e) => e.startsWith('IA :'))) sum.errors.push(`IA : ${aiNote} (messages rédigés par les modèles intégrés)`);
         } catch (e) {
           sum.errors.push(`Messages : ${e instanceof Error ? e.message : String(e)}`);
         }

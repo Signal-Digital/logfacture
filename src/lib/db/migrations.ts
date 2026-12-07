@@ -856,6 +856,26 @@ ALTER TABLE agreements ADD COLUMN data TEXT;
 ALTER TABLE agreements ADD COLUMN periodic_contract_id INTEGER REFERENCES contracts(id);
 `,
   },
+  {
+    version: 9,
+    name: 'consommation des services payants',
+    sql: `
+-- Chaque appel payant (API Claude, Google Places) est consigné : plafonds mensuels et transparence.
+CREATE TABLE api_usage (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  service TEXT NOT NULL CHECK (service IN ('anthropic','places')),
+  purpose TEXT NOT NULL,
+  model TEXT,
+  input_tokens INTEGER,
+  output_tokens INTEGER,
+  cost_usd_micro INTEGER NOT NULL DEFAULT 0,
+  ok INTEGER NOT NULL DEFAULT 1,
+  error TEXT
+);
+CREATE INDEX idx_api_usage_at ON api_usage(service, at);
+`,
+  },
 ];
 
 export async function migrate(db: Db): Promise<number> {
