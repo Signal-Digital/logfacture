@@ -36,9 +36,9 @@ jobs:
         working-directory: src-tauri
         run: cargo test --release
 
-      - name: Test réseau réel (API Recherche d'entreprises, TLS Windows)
+      - name: Tests réseau réels (annuaire, TLS, DNS)
         working-directory: src-tauri
-        run: cargo test --release -- --ignored appel_reel
+        run: cargo test --release -- --ignored
 
       - name: Sources réelles de l'agent (annuaire, OpenStreetMap)
         run: npx vitest run tests/live-sources.test.ts

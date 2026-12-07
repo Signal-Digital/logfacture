@@ -10,7 +10,7 @@ import { base64ToBytes, bytesToBase64 } from '@/lib/crypto';
 import type { FileStore } from '@/lib/files';
 import type { AppInfo, Platform } from './types';
 import type { NetRequest, NetResponse } from '@/lib/net';
-import type { ApiResponse, ConnectedServices } from '@/lib/services';
+import type { ApiResponse, ConnectedServices, DnsAnswer, InboxMessage } from '@/lib/services';
 
 const files: FileStore = {
   write: async (rel, data) => {
@@ -35,6 +35,8 @@ export async function createTauriPlatform(): Promise<Platform> {
       secretDelete: (name) => invoke<void>('secret_delete', { name }),
       api: (req) => invoke<ApiResponse>('api_request', { req }),
       smtpSend: (message) => invoke<void>('smtp_send', { message }),
+      dnsLookup: (name, rtype) => invoke<DnsAnswer>('dns_lookup', { name, rtype }),
+      inboxFetch: (query) => invoke<InboxMessage[]>('inbox_fetch', { query }),
     } satisfies ConnectedServices,
     convertDocx: converters.libreoffice || converters.word ? async (docx: Uint8Array) => base64ToBytes(await invoke<string>('docx_to_pdf', { docxB64: bytesToBase64(docx) })) : undefined,
   };

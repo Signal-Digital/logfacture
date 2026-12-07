@@ -3,10 +3,12 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { CalendarCheck, Copy, ExternalLink, Linkedin, Mail, Phone, Send, X } from 'lucide-react';
 import { useApp } from '../../core/app';
-import { Badge, Button, Field } from '../../components/ui';
+import { Alert, Badge, Button, Card, Checkbox, Field, Progress } from '../../components/ui';
 import { agentRunner, type RunProgress } from '@/domain/prospecting/runner';
 import { discardDraft, markDraftSent, promoteCandidate, updateDraft, type Draft } from '@/domain/prospecting/candidates';
-import { sendDraftBySmtp, smtpStatus } from '@/domain/prospecting/smtp';
+import { dueFollowUps, sendDraftBySmtp, sendFollowUpBatch, smtpStatus, type BatchResult } from '@/domain/prospecting/smtp';
+import { checkEmail } from '@/domain/prospecting/deliverability';
+import { displayName } from '@/domain/prospecting/sirene';
 import { useData } from '../../core/app';
 import { mailtoLink } from '@/domain/emails';
 import { formatDate, formatDateTime } from '@/lib/format';
@@ -155,7 +157,7 @@ export function DraftCard({ draft, candidateName, candidateId, inCrm, linkedinUr
       </div>
       {draft.channel === 'email' && (
         <div className="grid-2" style={{ marginBottom: 8 }}>
-          <Field label="Destinataire"><input className="input" value={recipient} disabled={!editable} onChange={(e) => setRecipient(e.target.value)} placeholder="contact@entreprise.fr" /></Field>
+          <Field label={<span className="row" style={{ gap: 6, alignItems: 'center' }}>Destinataire {draft.recipient && <EmailCheckBadge email={draft.recipient} />}</span>}><input className="input" value={recipient} disabled={!editable} onChange={(e) => setRecipient(e.target.value)} placeholder="contact@entreprise.fr" /></Field>
           <Field label="Objet"><input className="input" value={subject} disabled={!editable} onChange={(e) => setSubject(e.target.value)} /></Field>
         </div>
       )}
@@ -177,5 +179,81 @@ export function DraftCard({ draft, candidateName, candidateId, inCrm, linkedinUr
       )}
       {editable && draft.status === 'planifie' && <div className="small muted" style={{ marginTop: 8 }}>Cette relance passera dans « À envoyer » le {formatDate(draft.scheduled_for)}, sauf si le prospect répond avant.</div>}
     </div>
+  );
+}
+
+/** Badge de vérification de l'adresse (syntaxe, domaine qui reçoit les emails). */
+export function EmailCheckBadge({ email }: { email: string }) {
+  const { data } = useData((c) => (email.trim() ? checkEmail(c, email) : Promise.resolve(null)), [email]);
+  if (!data) return null;
+  const tone = data.level === 'ok' ? 'success' : data.level === 'warn' ? 'warning' : 'danger';
+  const label = data.level === 'ok' ? 'Adresse vérifiée' : data.level === 'warn' ? 'Adresse incertaine' : 'Adresse invalide';
+  return <span title={data.reasons.join('\n')}><Badge tone={tone}>{label}</Badge></span>;
+}
+
+/** Relances du jour : relecture rapide, sélection, envoi en une fois. */
+export function FollowUpBatch() {
+  const { ctx, confirm, toast, invalidate } = useApp();
+  const { data: due } = useData((c) => dueFollowUps(c), []);
+  const { data: smtp } = useData((c) => smtpStatus(c), []);
+  const [picked, setPicked] = useState<Set<number> | null>(null);
+  const [open, setOpen] = useState<number | null>(null);
+  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
+  const [result, setResult] = useState<BatchResult | null>(null);
+  if (!due?.length && !result) return null;
+  const list = due ?? [];
+  const sel = picked ?? new Set(list.filter((d) => d.recipient).map((d) => d.id));
+  const toggle = (id: number, on: boolean) => {
+    const n = new Set(sel);
+    if (on) n.add(id); else n.delete(id);
+    setPicked(n);
+  };
+  const send = async () => {
+    const ids = list.filter((d) => sel.has(d.id)).map((d) => d.id);
+    if (!ids.length) return;
+    const ok = await confirm({ title: `Envoyer ${ids.length} relance${ids.length > 1 ? 's' : ''} ?`, message: `Les emails partent depuis votre adresse, un toutes les 3 secondes environ. Les adresses invalides sont automatiquement écartées.`, confirmLabel: 'Envoyer' });
+    if (!ok) return;
+    setResult(null);
+    setProgress({ done: 0, total: ids.length });
+    try {
+      const r = await sendFollowUpBatch(ctx, ids, { onProgress: (done, total) => setProgress({ done, total }) });
+      setResult(r);
+      toast(`${r.sent} relance${r.sent > 1 ? 's' : ''} envoyée${r.sent > 1 ? 's' : ''}${r.failed.length ? `, ${r.failed.length} en échec` : ''}`, r.failed.length ? 'error' : 'success');
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e), 'error');
+    } finally {
+      setProgress(null);
+      setPicked(null);
+      invalidate();
+    }
+  };
+  return (
+    <Card title={`Relances du jour (${list.length})`}>
+      <div className="col" style={{ gap: 10 }}>
+        {!smtp?.ready && <Alert tone="warning">Envoi groupé indisponible : {smtp?.reason ?? '…'} Vous pouvez toujours envoyer chaque relance ci-dessous depuis votre messagerie.</Alert>}
+        {list.map((d) => (
+          <div key={d.id} className="col" style={{ gap: 4, borderBottom: '1px solid var(--border)', paddingBottom: 6 }}>
+            <div className="row" style={{ gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+              <Checkbox checked={sel.has(d.id)} onChange={(v) => toggle(d.id, v)} label={<b>{displayName({ name: d.candidate_name, enseigne: d.candidate_enseigne })}</b>} />
+              <span className="small muted">Relance {d.step} · {d.recipient || 'adresse manquante'}</span>
+              {d.recipient && <EmailCheckBadge email={d.recipient} />}
+              <button className="btn ghost sm" onClick={() => setOpen(open === d.id ? null : d.id)}>{open === d.id ? 'Masquer' : 'Aperçu'}</button>
+            </div>
+            {open === d.id && <div className="small" style={{ whiteSpace: 'pre-wrap', background: 'var(--surface-2, #f6f6f6)', padding: 8, borderRadius: 6 }}><b>{d.subject}</b>{'\n\n'}{d.body}</div>}
+          </div>
+        ))}
+        {progress && <div className="col" style={{ gap: 4 }}><Progress value={(progress.done / progress.total) * 100} /><span className="small muted">Envoi {progress.done}/{progress.total}…</span></div>}
+        {result && (
+          <Alert tone={result.failed.length ? 'warning' : 'success'}>
+            {result.sent} envoyée(s).{result.failed.map((f) => <div key={f.id}>{f.name} : {f.error}</div>)}
+          </Alert>
+        )}
+        <div className="row" style={{ gap: 8 }}>
+          <Button variant="primary" icon={Send} disabled={!smtp?.ready || !!progress || !list.some((d) => sel.has(d.id))} onClick={send}>
+            Envoyer les {list.filter((d) => sel.has(d.id)).length} relances sélectionnées
+          </Button>
+        </div>
+      </div>
+    </Card>
   );
 }

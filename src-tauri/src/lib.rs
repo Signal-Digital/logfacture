@@ -11,6 +11,7 @@ pub mod db;
 pub mod files;
 pub mod net;
 pub mod services;
+pub mod mailbox;
 
 use base64::Engine;
 use serde_json::{Map, Value as Json};
@@ -96,6 +97,23 @@ async fn api_request(req: services::ApiRequest) -> CmdResult<services::ApiRespon
 #[tauri::command]
 async fn smtp_send(message: services::SmtpMessage) -> CmdResult<()> {
     tauri::async_runtime::spawn_blocking(move || services::smtp_send(message)).await.map_err(|e| e.to_string())?
+}
+
+/// Requête DNS (MX, TXT, A) par le résolveur du système.
+#[tauri::command]
+async fn dns_lookup(name: String, rtype: String) -> CmdResult<mailbox::DnsAnswer> {
+    mailbox::dns_lookup(&name, &rtype).await
+}
+
+/// Messages récents de la boîte de réception (lecture seule), mot de passe lu dans le trousseau.
+#[tauri::command]
+async fn inbox_fetch(query: mailbox::InboxQuery) -> CmdResult<Vec<mailbox::InboxMessage>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let password = services::secret_value("smtp_password")?;
+        mailbox::fetch_inbox(query, &password)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -274,6 +292,8 @@ pub fn run() {
             secret_delete,
             api_request,
             smtp_send,
+            dns_lookup,
+            inbox_fetch,
         ])
         .run(tauri::generate_context!())
         .expect("erreur au lancement de Signal Desk");

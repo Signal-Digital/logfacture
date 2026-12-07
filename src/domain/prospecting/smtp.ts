@@ -6,7 +6,8 @@
 import { BusinessError, assert, type Ctx } from '../context';
 import { getAllSettings } from '../settings';
 import { findOptout } from './compliance';
-import { getCandidate, markDraftSent, type Draft } from './candidates';
+import { getCandidate, markDraftSent, type Draft, type DraftRow } from './candidates';
+import { assertDeliverable } from './deliverability';
 
 export interface SmtpStatus {
   ready: boolean;
@@ -23,7 +24,13 @@ export async function smtpStatus(ctx: Ctx): Promise<SmtpStatus> {
   return { ready: true };
 }
 
-async function message(ctx: Ctx, to: string, subject: string, body: string) {
+export interface SmtpAttachment {
+  filename: string;
+  content_b64: string;
+  mime: string;
+}
+
+async function message(ctx: Ctx, to: string, subject: string, body: string, attachments: SmtpAttachment[] = []) {
   const s = await getAllSettings(ctx.db);
   const e = s.email;
   return {
@@ -37,6 +44,7 @@ async function message(ctx: Ctx, to: string, subject: string, body: string) {
     subject,
     body,
     bcc_self: e.smtp_bcc_self,
+    attachments,
   };
 }
 
@@ -51,7 +59,7 @@ export async function sendTestEmail(ctx: Ctx): Promise<string> {
 }
 
 /** Envoie un email préparé (après votre relecture), puis l'enregistre comme envoyé (relances planifiées). */
-export async function sendDraftBySmtp(ctx: Ctx, draftId: number): Promise<void> {
+export async function sendDraftBySmtp(ctx: Ctx, draftId: number, opts: { attachments?: SmtpAttachment[] } = {}): Promise<void> {
   const d = await ctx.db.get<Draft>('SELECT * FROM outreach_drafts WHERE id = ?', [draftId]);
   assert(d && d.candidate_id, 'Message introuvable.');
   if (d.channel !== 'email') throw new BusinessError('Seuls les emails peuvent être envoyés directement.');
@@ -64,6 +72,46 @@ export async function sendDraftBySmtp(ctx: Ctx, draftId: number): Promise<void> 
   if (await findOptout(ctx.db, { siren: c.siren, email: d.recipient })) throw new BusinessError("Ce destinataire est sur la liste d'opposition : envoi impossible.");
   const st = await smtpStatus(ctx);
   if (!st.ready) throw new BusinessError(st.reason!);
-  await ctx.services!.smtpSend(await message(ctx, d.recipient, d.subject ?? '', d.body));
+  await assertDeliverable(ctx, d.recipient);
+  await ctx.services!.smtpSend(await message(ctx, d.recipient, d.subject ?? '', d.body, opts.attachments));
   await markDraftSent(ctx, draftId, { note: 'Envoyé directement par Signal Desk (SMTP).' });
+}
+
+/** Relances email arrivées à échéance (prospects validés), prêtes à être envoyées en lot. */
+export async function dueFollowUps(ctx: Ctx): Promise<DraftRow[]> {
+  return ctx.db.all<DraftRow>(
+    `SELECT d.*, c.name AS candidate_name, c.enseigne AS candidate_enseigne, c.city AS candidate_city, c.executives AS candidate_executives,
+            c.linkedin_url AS candidate_linkedin, c.status AS candidate_status, c.score AS candidate_score
+     FROM outreach_drafts d JOIN prospect_candidates c ON c.id = d.candidate_id
+     WHERE d.channel = 'email' AND d.step > 0 AND d.status IN ('brouillon','approuve') AND c.status = 'ajoute_crm' AND c.outcome IS NULL
+     ORDER BY d.scheduled_for, d.id`,
+  );
+}
+
+export interface BatchResult {
+  sent: number;
+  failed: { id: number; name: string; error: string }[];
+}
+
+/**
+ * Envoi en lot des relances que vous avez cochées après relecture
+ * (une pause de quelques secondes entre deux envois, pour la réputation de votre adresse).
+ */
+export async function sendFollowUpBatch(ctx: Ctx, ids: number[], opts: { onProgress?: (done: number, total: number) => void; pauseMs?: number } = {}): Promise<BatchResult> {
+  const st = await smtpStatus(ctx);
+  if (!st.ready) throw new BusinessError(st.reason!);
+  const res: BatchResult = { sent: 0, failed: [] };
+  for (let i = 0; i < ids.length; i++) {
+    opts.onProgress?.(i, ids.length);
+    const d = await ctx.db.get<{ id: number; name: string }>('SELECT d.id, c.name FROM outreach_drafts d JOIN prospect_candidates c ON c.id = d.candidate_id WHERE d.id = ?', [ids[i]]);
+    try {
+      await sendDraftBySmtp(ctx, ids[i]);
+      res.sent += 1;
+    } catch (e) {
+      res.failed.push({ id: ids[i], name: d?.name ?? `#${ids[i]}`, error: e instanceof Error ? e.message : String(e) });
+    }
+    if (i < ids.length - 1 && (opts.pauseMs ?? 3000) > 0) await new Promise((r) => setTimeout(r, opts.pauseMs ?? 3000));
+  }
+  opts.onProgress?.(ids.length, ids.length);
+  return res;
 }

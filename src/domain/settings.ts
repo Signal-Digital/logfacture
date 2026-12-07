@@ -138,6 +138,16 @@ export interface ProspectingSettings {
   followup_days: number[];
   /** Conservation des prospects non convertis, en mois (référence CNIL : 3 ans). */
   retention_months: number;
+  /** Secteurs ciblés (préréglages, voir targeting.ts) ; vide = tous les secteurs. */
+  sectors: string[];
+  /** « standard » : toute la France ou départements ; « rayon » : autour d'une ville. */
+  zone_mode: 'standard' | 'rayon';
+  zone_city: import('./prospecting/targeting').CityRef | null;
+  zone_radius_km: number;
+  /** Codes postaux du rayon (calculés une fois à l'enregistrement). */
+  zone_postal_codes: string[];
+  /** Entreprises dont le nom contient l'un de ces mots : ignorées. */
+  excluded_keywords: string[];
   /** Délai entre deux pages d'un même site (politesse), en millisecondes. */
   crawl_delay_ms: number;
   max_pages_per_site: number;
@@ -333,6 +343,12 @@ export const DEFAULT_SETTINGS: AllSettings = {
     calendar_ics_url: '',
     followup_days: [4, 10],
     retention_months: 36,
+    sectors: [],
+    zone_mode: 'standard',
+    zone_city: null,
+    zone_radius_km: 30,
+    zone_postal_codes: [],
+    excluded_keywords: [],
     crawl_delay_ms: 1500,
     max_pages_per_site: 6,
     pagespeed_enabled: true,

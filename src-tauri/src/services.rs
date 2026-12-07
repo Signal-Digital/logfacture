@@ -46,6 +46,11 @@ pub fn secret_delete(name: &str) -> Result<(), String> {
     }
 }
 
+/// Valeur d'un secret, pour les autres modules natifs uniquement (jamais renvoyée à l'interface).
+pub fn secret_value(name: &str) -> Result<String, String> {
+    secret_get(name)
+}
+
 fn secret_get(name: &str) -> Result<String, String> {
     match entry(name)?.get_password() {
         Ok(v) if !v.is_empty() => Ok(v),
@@ -159,6 +164,15 @@ pub struct SmtpMessage {
     pub body: String,
     #[serde(default)]
     pub bcc_self: bool,
+    #[serde(default)]
+    pub attachments: Vec<SmtpAttachment>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SmtpAttachment {
+    pub filename: String,
+    pub content_b64: String,
+    pub mime: String,
 }
 
 fn valid_host(h: &str) -> bool {
@@ -181,7 +195,30 @@ pub fn build_email(m: &SmtpMessage) -> Result<lettre::Message, String> {
     if m.bcc_self {
         b = b.bcc(from);
     }
-    b.header(ContentType::TEXT_PLAIN).body(m.body.replace("\r\n", "\n")).map_err(|e| format!("Message invalide : {e}"))
+    let text = m.body.replace("\r\n", "\n");
+    if m.attachments.is_empty() {
+        return b.header(ContentType::TEXT_PLAIN).body(text).map_err(|e| format!("Message invalide : {e}"));
+    }
+    use base64::Engine;
+    use lettre::message::{Attachment, MultiPart, SinglePart};
+    if m.attachments.len() > 5 {
+        return Err("Trop de pièces jointes.".into());
+    }
+    let mut mp = MultiPart::mixed().singlepart(SinglePart::plain(text));
+    let mut total = 0usize;
+    for a in &m.attachments {
+        if a.mime != "application/pdf" {
+            return Err("Seuls les PDF peuvent être joints.".into());
+        }
+        let bytes = base64::engine::general_purpose::STANDARD.decode(&a.content_b64).map_err(|_| "Pièce jointe illisible.".to_string())?;
+        total += bytes.len();
+        if total > 10 * 1024 * 1024 {
+            return Err("Pièces jointes trop volumineuses (10 Mo au plus).".into());
+        }
+        let name = a.filename.replace(['/', '\\', '\n', '\r', '"'], "_");
+        mp = mp.singlepart(Attachment::new(name).body(bytes, ContentType::parse("application/pdf").map_err(|e| e.to_string())?));
+    }
+    b.multipart(mp).map_err(|e| format!("Message invalide : {e}"))
 }
 
 pub fn smtp_send(m: SmtpMessage) -> Result<(), String> {
@@ -244,13 +281,20 @@ mod tests {
         let m = SmtpMessage {
             host: "smtp.ionos.fr".into(), port: 465, security: "tls".into(), username: "contact@signal-digital.fr".into(),
             from_name: "Giovani Zunino".into(), from_email: "contact@signal-digital.fr".into(), to: "client@exemple.fr".into(),
-            subject: "Votre site — quelques remarques".into(), body: "Bonjour,\nTest.".into(), bcc_self: false,
+            subject: "Votre site — quelques remarques".into(), body: "Bonjour,\nTest.".into(), bcc_self: false, attachments: vec![],
         };
         let e = build_email(&m).unwrap();
         let raw = String::from_utf8(e.formatted()).unwrap();
         assert!(raw.contains("To: client@exemple.fr"));
         assert!(raw.contains("Reply-To:"));
         assert!(!raw.contains("Bcc"));
+        let pdf = SmtpAttachment { filename: "Audit.pdf".into(), content_b64: "JVBERi0xLjQK".into(), mime: "application/pdf".into() };
+        let with = build_email(&SmtpMessage { attachments: vec![pdf], ..SmtpMessage { attachments: vec![], subject: m.subject.clone(), body: m.body.clone(), to: m.to.clone(), from_email: m.from_email.clone(), from_name: m.from_name.clone(), username: m.username.clone(), security: m.security.clone(), host: m.host.clone(), port: m.port, bcc_self: false } }).unwrap();
+        let raw = String::from_utf8(with.formatted()).unwrap();
+        assert!(raw.contains("multipart/mixed"));
+        assert!(raw.contains("Audit.pdf"));
+        let exe = SmtpAttachment { filename: "x.exe".into(), content_b64: "AA==".into(), mime: "application/octet-stream".into() };
+        assert!(build_email(&SmtpMessage { attachments: vec![exe], ..SmtpMessage { attachments: vec![], subject: m.subject.clone(), body: m.body.clone(), to: m.to.clone(), from_email: m.from_email.clone(), from_name: m.from_name.clone(), username: m.username.clone(), security: m.security.clone(), host: m.host.clone(), port: m.port, bcc_self: false } }).is_err());
         assert!(build_email(&SmtpMessage { subject: "a\r\nBcc: x@y.fr".into(), ..m }).is_err());
     }
 }

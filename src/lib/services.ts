@@ -28,6 +28,33 @@ export interface SmtpMessage {
   subject: string;
   body: string;
   bcc_self?: boolean;
+  attachments?: { filename: string; content_b64: string; mime: string }[];
+}
+
+export interface DnsAnswer {
+  records: string[];
+  status: 'ok' | 'absent';
+}
+
+export interface InboxQuery {
+  host: string;
+  port: number;
+  username: string;
+  since: string;
+  max?: number;
+}
+
+export interface InboxMessage {
+  uid: number;
+  message_id: string;
+  from: string;
+  subject: string;
+  date: string;
+  in_reply_to: string;
+  references: string;
+  auto_submitted: string;
+  content_type: string;
+  text: string;
 }
 
 export interface ConnectedServices {
@@ -36,4 +63,6 @@ export interface ConnectedServices {
   secretDelete(name: SecretName): Promise<void>;
   api(req: ApiRequest): Promise<ApiResponse>;
   smtpSend(message: SmtpMessage): Promise<void>;
+  dnsLookup(name: string, rtype: 'MX' | 'TXT' | 'A'): Promise<DnsAnswer>;
+  inboxFetch(query: InboxQuery): Promise<InboxMessage[]>;
 }

@@ -10,6 +10,7 @@ import { Alert, Badge, Button, Card, Field, Progress, Switch } from '../../compo
 import { patchSetting } from '@/domain/settings';
 import { CLAUDE_PRICES, monthUsage } from '@/domain/prospecting/usage';
 import { sendTestEmail } from '@/domain/prospecting/smtp';
+import { diagnoseDomain, type DiagItem } from '@/domain/prospecting/deliverability';
 import type { SecretName } from '@/lib/services';
 
 function SecretField({ name, label, placeholder, help }: { name: SecretName; label: string; placeholder: string; help?: React.ReactNode }) {
@@ -73,6 +74,8 @@ export function ServicesTab() {
         </div>
       </Card>
 
+      <DomainDiagCard defaultDomain={(e.smtp_from || e.smtp_user).split('@')[1] ?? ''} ionos={/ionos/i.test(e.smtp_host)} />
+
       <Card title={<span className="row"><MapPin size={17} /> Google Places : téléphones, sites et avis Google</span>}>
         <div className="col" style={{ gap: 12 }}>
           <Switch checked={places.enabled} onChange={(v) => run(async () => { await patchSetting(ctx.db, 'places', { enabled: v }); await reloadSettings(); })} label={<b>Rechercher la fiche Google de chaque entreprise analysée</b>} />
@@ -105,5 +108,37 @@ export function ServicesTab() {
         </div>
       </Card>
     </div>
+  );
+}
+
+/** Diagnostic SPF / DKIM / DMARC du domaine d'envoi (requêtes DNS locales). */
+function DomainDiagCard({ defaultDomain, ionos }: { defaultDomain: string; ionos: boolean }) {
+  const { ctx, run } = useApp();
+  const [domain, setDomain] = useState(defaultDomain);
+  const [items, setItems] = useState<DiagItem[] | null>(null);
+  const tone = (l: DiagItem['level']) => (l === 'ok' ? 'success' : l === 'warn' ? 'warning' : 'danger');
+  const score = items ? items.filter((i) => i.level === 'ok').length : 0;
+  return (
+    <Card title={<span className="row"><CheckCircle2 size={17} /> Diagnostic d'envoi : éviter les spams</span>}>
+      <div className="col" style={{ gap: 10 }}>
+        <p className="small muted" style={{ margin: 0 }}>Vérifie que votre domaine est correctement déclaré (SPF, DKIM, DMARC) : sans ces réglages, vos emails arrivent souvent en spam. Lecture des enregistrements DNS publics, rien n'est modifié.</p>
+        <div className="row" style={{ gap: 8 }}>
+          <input className="input" value={domain} onChange={(x) => setDomain(x.target.value)} placeholder="signal-digital.fr" style={{ maxWidth: 280 }} />
+          <Button onClick={() => run(async () => { setItems(await diagnoseDomain(ctx, domain, { provider: ionos ? 'ionos' : 'autre' })); return true; })}>Lancer le diagnostic</Button>
+        </div>
+        {items && (
+          <div className="col" style={{ gap: 8 }}>
+            <div><b>{score}/{items.length}</b> points corrects</div>
+            {items.map((i) => (
+              <div key={i.key} className="col" style={{ gap: 2 }}>
+                <div className="row" style={{ gap: 8, alignItems: 'center' }}><Badge tone={tone(i.level)}>{i.level === 'ok' ? 'OK' : i.level === 'warn' ? 'À améliorer' : 'À corriger'}</Badge><b>{i.label}</b></div>
+                <div className="small">{i.advice}</div>
+                {i.found && <div className="small muted" style={{ wordBreak: 'break-all' }}>Trouvé : {i.found}</div>}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </Card>
   );
 }

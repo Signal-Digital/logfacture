@@ -13,6 +13,7 @@ import { findDuplicates } from '../companies';
 import { today } from '@/lib/format';
 import { agentFetch, SIRENE_API } from './net';
 import { findOptout, purgeDateFrom } from './compliance';
+import { hasExcludedKeyword, querySpecs, specMatches, zonesFor, type QuerySpec, type Zone } from './targeting';
 import { ALL_DEPARTMENTS, COMPETITOR_NAF, SECTION_ROTATION, legalFormLabel, nafDivisionLabel } from './naf';
 
 export interface SearchCursor {
@@ -21,6 +22,8 @@ export interface SearchCursor {
   /** Tranche d'effectif (une à la fois : sinon l'annuaire renvoie d'abord les grands réseaux). */
   t: number;
   page: number;
+  /** Empreinte du ciblage : si elle change, la rotation repart du début. */
+  key?: string;
 }
 
 export interface CandidateDraft {
@@ -43,7 +46,7 @@ export interface CandidateDraft {
   is_individual: boolean;
 }
 
-export type SkipReason = 'inactive' | 'diffusion' | 'naf_exclu' | 'concurrent' | 'trop_recent' | 'association' | 'reseau' | 'hors_zone' | 'deja_detecte' | 'deja_crm' | 'opposition';
+export type SkipReason = 'inactive' | 'diffusion' | 'naf_exclu' | 'concurrent' | 'trop_recent' | 'association' | 'reseau' | 'hors_zone' | 'mot_exclu' | 'hors_secteur' | 'deja_detecte' | 'deja_crm' | 'opposition';
 
 export const SKIP_LABELS: Record<SkipReason, string> = {
   inactive: 'Entreprise fermée',
@@ -54,6 +57,8 @@ export const SKIP_LABELS: Record<SkipReason, string> = {
   association: 'Association, fondation ou organisme public',
   reseau: 'Réseau ou franchise (plus de 3 établissements)',
   hors_zone: 'Siège hors de la zone ciblée',
+  mot_exclu: 'Nom contenant un mot exclu',
+  hors_secteur: 'Hors des secteurs ciblés',
   deja_detecte: 'Déjà détectée',
   deja_crm: 'Déjà dans votre CRM',
   opposition: "Sur votre liste d'opposition",
@@ -78,10 +83,11 @@ export function titleCase(s: string): string {
     .trim();
 }
 
-export function buildSearchUrl(s: ProspectingSettings, dept: string, section: string, page: number, tranche?: string): string {
+export function buildSearchUrl(s: ProspectingSettings, zoneArg: string | Zone, specArg: string | QuerySpec, page: number, tranche?: string): string {
+  const zone: Zone = typeof zoneArg === 'string' ? { label: zoneArg, departement: zoneArg } : zoneArg;
+  const spec: QuerySpec = typeof specArg === 'string' ? { section: specArg } : specArg;
   const p = new URLSearchParams({
-    departement: dept,
-    section_activite_principale: section,
+    section_activite_principale: spec.section,
     etat_administratif: 'A',
     est_association: 'false',
     est_administration: 'false',
@@ -89,6 +95,9 @@ export function buildSearchUrl(s: ProspectingSettings, dept: string, section: st
     per_page: '25',
     page: String(page),
   });
+  if (zone.codesPostaux?.length) p.set('code_postal', zone.codesPostaux.join(','));
+  else if (zone.departement) p.set('departement', zone.departement);
+  if (spec.codes?.length) p.set('activite_principale', spec.codes.join(','));
   // Réponse complète (pas de mode « minimal ») : les indicateurs d'opposition à la prospection doivent toujours être présents.
   if (tranche) p.set('tranche_effectif_salarie', tranche);
   else if (s.headcount_ranges.length) p.set('tranche_effectif_salarie', s.headcount_ranges.join(','));
@@ -119,7 +128,11 @@ export function mapSireneResult(r: any, s: ProspectingSettings, todayIso: string
   // 7 : personnes morales de droit public ; 8 : sécurité sociale, mutuelles ; 9 : associations, fondations.
   if (c.est_association || c.est_administration || c.est_service_public || c.collectivite_territoriale || /^[789]/.test(nj)) return 'association';
   if (Number(r.nombre_etablissements_ouverts ?? 1) > 3) return 'reseau';
-  if (s.departments.length && siege.departement && !s.departments.includes(String(siege.departement))) return 'hors_zone';
+  if (s.zone_mode === 'rayon' && s.zone_postal_codes.length) {
+    if (siege.code_postal && !s.zone_postal_codes.includes(String(siege.code_postal))) return 'hors_zone';
+  } else if (s.departments.length && siege.departement && !s.departments.includes(String(siege.departement))) return 'hors_zone';
+  const nameForKw = `${r.nom_complet ?? r.nom_raison_sociale ?? ''} ${siege.nom_commercial ?? ''} ${(siege.liste_enseignes ?? []).join(' ')}`;
+  if (s.excluded_keywords?.length && hasExcludedKeyword(nameForKw, s.excluded_keywords)) return 'mot_exclu';
   const naf: string | null = r.activite_principale ?? siege.activite_principale ?? null;
   if (naf && COMPETITOR_NAF.includes(naf)) return 'concurrent';
   if (nafExcluded(naf, s.excluded_naf)) return 'naf_exclu';
@@ -179,7 +192,7 @@ async function getCursor(ctx: Ctx): Promise<{ id: number; cursor: SearchCursor }
   } catch {
     c = {};
   }
-  return { id: row.id, cursor: { d: c.d ?? 0, s: c.s ?? 0, t: c.t ?? 0, page: c.page ?? 1 } };
+  return { id: row.id, cursor: { d: c.d ?? 0, s: c.s ?? 0, t: c.t ?? 0, page: c.page ?? 1, key: c.key } };
 }
 
 /** Insère une entreprise dans la zone d'attente si elle n'y est pas déjà, ni dans le CRM, ni en opposition. */
@@ -208,6 +221,10 @@ export async function addCandidate(ctx: Ctx, d: CandidateDraft, source: string, 
   return r.lastInsertId;
 }
 
+export function targetingKey(s: ProspectingSettings): string {
+  return JSON.stringify([s.zone_mode, s.zone_mode === 'rayon' ? s.zone_postal_codes.length + (s.zone_city?.code ?? '') + s.zone_radius_km : s.departments, s.sectors ?? [], s.headcount_ranges]);
+}
+
 /**
  * Cherche de nouvelles entreprises jusqu'à en avoir ajouté `target`.
  * Le curseur avance de page en page, puis de secteur en secteur et de département en département.
@@ -220,10 +237,13 @@ export async function discoverCompanies(
 ): Promise<DiscoveryStats> {
   const stats: DiscoveryStats = { requests: 0, seen: 0, added: 0, skipped: {}, exhausted: false };
   if (target <= 0) return stats;
-  const depts = s.departments.length ? s.departments : ALL_DEPARTMENTS;
-  const sections = SECTION_ROTATION;
+  const depts = zonesFor(s, ALL_DEPARTMENTS);
+  const sections = querySpecs(s.sectors ?? [], SECTION_ROTATION);
   const tranches = s.headcount_ranges.length ? s.headcount_ranges : [''];
   const { id: searchId, cursor } = await getCursor(ctx);
+  // Ciblage modifié : on repart du début de la nouvelle zone.
+  const key = targetingKey(s);
+  if (cursor.key !== key) Object.assign(cursor, { d: 0, s: 0, t: 0, page: 1, key });
   const maxRequests = opts.maxRequests ?? 40;
   const MAX_PAGE = 20; // 500 entreprises par département et secteur, puis on passe au suivant
   const totalCombos = depts.length * sections.length * tranches.length;
@@ -249,11 +269,11 @@ export async function discoverCompanies(
       stats.exhausted = true;
       break;
     }
-    const dept = depts[cursor.d];
-    const section = sections[cursor.s];
+    const zone = depts[cursor.d];
+    const spec = sections[cursor.s];
     const tranche = tranches[cursor.t] || undefined;
-    opts.onProgress?.(`Annuaire : département ${dept}, secteur ${section}${tranche ? `, effectif ${tranche}` : ''}, page ${cursor.page}`);
-    const url = buildSearchUrl(s, dept, section, cursor.page, tranche);
+    opts.onProgress?.(`Annuaire : ${zone.label}, secteur ${spec.section}${spec.codes ? ` (${spec.codes.length} activités)` : ''}${tranche ? `, effectif ${tranche}` : ''}, page ${cursor.page}`);
+    const url = buildSearchUrl(s, zone, spec, cursor.page, tranche);
     let res = await agentFetch(ctx, { url, headers: { accept: 'application/json' }, min_interval_ms: 400, timeout_ms: 20000 }, 'Recherche d\'entreprises');
     stats.requests += 1;
     if (res.status === 429) {
@@ -285,7 +305,8 @@ export async function discoverCompanies(
       if (stats.added >= target) break;
       consumed += 1;
       stats.seen += 1;
-      const mapped = mapSireneResult(r, s, today());
+      const naf = r.activite_principale ?? r.siege?.activite_principale ?? null;
+      const mapped = specMatches(spec, naf) ? mapSireneResult(r, s, today()) : 'hors_secteur';
       const out = typeof mapped === 'string' ? mapped : await addCandidate(ctx, mapped, 'Annuaire des entreprises', s, searchId);
       if (typeof out === 'string') stats.skipped[out] = (stats.skipped[out] ?? 0) + 1;
       else stats.added += 1;

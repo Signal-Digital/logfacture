@@ -2,28 +2,15 @@ import { describe, expect, it } from 'vitest';
 import { newCtx, completeSetup } from './helpers';
 import { getCompany } from '@/domain/companies';
 import { patchSetting } from '@/domain/settings';
-import type { ApiRequest, ConnectedServices, SecretName, SmtpMessage } from '@/lib/services';
+import { fakeServices } from './fakeServices';
 import { pickPlace, placesLookup, PLACES_FIELDS } from '@/domain/prospecting/places';
 import { AI_SCHEMA, buildAiRequest, validateAiTexts } from '@/domain/prospecting/ai';
 import { budgetBlock, claudeCostMicroUsd, monthUsage, recordUsage } from '@/domain/prospecting/usage';
 import { clearStaleGoogleData, generateDrafts, getCandidate, listDrafts, promoteCandidate } from '@/domain/prospecting/candidates';
-import { sendDraftBySmtp, sendTestEmail, smtpStatus } from '@/domain/prospecting/smtp';
+import { dueFollowUps, sendDraftBySmtp, sendFollowUpBatch, sendTestEmail, smtpStatus } from '@/domain/prospecting/smtp';
+import { checkEmail, diagnoseDomain } from '@/domain/prospecting/deliverability';
+import { markDraftSent, releaseDueFollowUps } from '@/domain/prospecting/candidates';
 import { addOptout } from '@/domain/prospecting/compliance';
-
-function fakeServices(handler: (req: ApiRequest) => { status: number; body: any }) {
-  const secrets = new Map<SecretName, string>();
-  const calls: ApiRequest[] = [];
-  const mails: SmtpMessage[] = [];
-  const s: ConnectedServices & { calls: ApiRequest[]; mails: SmtpMessage[]; secrets: Map<SecretName, string> } = {
-    calls, mails, secrets,
-    async secretSet(n, v) { secrets.set(n, v); },
-    async secretHas(n) { return secrets.has(n); },
-    async secretDelete(n) { secrets.delete(n); },
-    async api(req) { calls.push(req); return handler(req); },
-    async smtpSend(m) { mails.push(m); },
-  };
-  return s;
-}
 
 const AI_OK = {
   email_subject: 'Boulangerie Martin : votre site sur mobile',
@@ -128,6 +115,7 @@ describe('services connectés', () => {
     await patchSetting(ctx.db, 'email', { smtp_enabled: true, smtp_host: 'smtp.ionos.fr', smtp_port: 465, smtp_security: 'tls', smtp_user: 'contact@signal-digital.fr', smtp_from: 'contact@signal-digital.fr' });
     expect((await smtpStatus(ctx)).reason).toMatch(/Mot de passe/);
     svc.secrets.set('smtp_password', 'secret');
+    svc.dns.set('MX bm.fr', { records: ['10 mx.bm.fr.'], status: 'ok' });
     expect((await smtpStatus(ctx)).ready).toBe(true);
     expect(await sendTestEmail(ctx)).toBe('contact@signal-digital.fr');
     const id = await seedCandidate(ctx.db);
@@ -164,5 +152,67 @@ describe('services connectés', () => {
     expect((await getCandidate(ctx.db, b))!.phone).toBe('04 11 11 11 11');
     expect((await getCandidate(ctx.db, c))!.phone).toBe('04 22 22 22 22');
     expect(await clearStaleGoogleData(ctx.db)).toBe(0);
+  });
+
+  it('vérification des adresses : syntaxe, jetable, domaine sans messagerie ; envoi bloqué', async () => {
+    const ctx = await newCtx();
+    const svc = fakeServices();
+    ctx.services = svc;
+    svc.dns.set('MX ok.fr', { records: ['10 mx.ok.fr.'], status: 'ok' });
+    svc.dns.set('A amx.fr', { records: ['1.2.3.4'], status: 'ok' });
+    expect((await checkEmail(ctx, 'contact@ok.fr')).level).toBe('ok');
+    expect((await checkEmail(ctx, 'contact@@ok.fr')).level).toBe('bad');
+    expect((await checkEmail(ctx, 'x@yopmail.com')).level).toBe('bad');
+    expect((await checkEmail(ctx, 'x@amx.fr')).level).toBe('warn');
+    expect((await checkEmail(ctx, 'x@mort-domaine.fr')).reasons[0]).toMatch(/ne reçoit pas/);
+    expect((await checkEmail(ctx, 'noreply@ok.fr')).level).toBe('bad');
+  });
+
+  it('diagnostic du domaine : SPF, DKIM, DMARC avec conseils IONOS', async () => {
+    const ctx = await newCtx();
+    const svc = fakeServices();
+    ctx.services = svc;
+    svc.dns.set('MX signal-digital.fr', { records: ['10 mx00.ionos.fr.'], status: 'ok' });
+    svc.dns.set('TXT signal-digital.fr', { records: ['v=spf1 include:_spf-eu.ionos.com ~all'], status: 'ok' });
+    let d = await diagnoseDomain(ctx, 'contact@signal-digital.fr', { provider: 'ionos' });
+    expect(d.map((i) => [i.key, i.level])).toEqual([['mx', 'ok'], ['spf', 'ok'], ['dkim', 'warn'], ['dmarc', 'warn']]);
+    expect(d[3].advice).toMatch(/_dmarc/);
+    svc.dns.set('TXT s1-ionos._domainkey.signal-digital.fr', { records: ['v=DKIM1; k=rsa; p=MIIB'], status: 'ok' });
+    svc.dns.set('TXT _dmarc.signal-digital.fr', { records: ['v=DMARC1; p=none;'], status: 'ok' });
+    svc.dns.set('TXT signal-digital.fr', { records: ['v=spf1 +all', 'v=spf1 -all'], status: 'ok' });
+    d = await diagnoseDomain(ctx, 'signal-digital.fr', { provider: 'ionos' });
+    expect(d.map((i) => i.level)).toEqual(['ok', 'bad', 'ok', 'ok']);
+  });
+
+  it('relances du jour envoyées en lot (adresse invalide écartée)', async () => {
+    const ctx = await newCtx();
+    await completeSetup(ctx.db);
+    const svc = fakeServices();
+    ctx.services = svc;
+    await patchSetting(ctx.db, 'email', { smtp_enabled: true, smtp_host: 'smtp.ionos.fr', smtp_user: 'contact@signal-digital.fr', smtp_from: 'contact@signal-digital.fr' });
+    svc.secrets.set('smtp_password', 'x');
+    svc.dns.set('MX bm.fr', { records: ['10 mx.bm.fr.'], status: 'ok' });
+    const ids: number[] = [];
+    for (const [siren, email] of [['811234567', 'contact@bm.fr'], ['822345678', 'contact@inexistant-zz.fr']] as const) {
+      const id = await seedCandidate(ctx.db, { siren, name: `Entreprise ${siren}`, email });
+      await generateDrafts(ctx.db, id);
+      await promoteCandidate(ctx, id, { force: true });
+      const e = (await listDrafts(ctx.db, { candidateId: id })).find((d) => d.channel === 'email')!;
+      await ctx.db.run("UPDATE outreach_drafts SET recipient = ? WHERE id = ?", [email, e.id]);
+      if (email.endsWith('bm.fr')) await sendDraftBySmtp(ctx, e.id);
+      else await markDraftSent(ctx, e.id);
+      // relances : rendues dues
+      await ctx.db.run("UPDATE outreach_drafts SET scheduled_for = '2000-01-01', recipient = ? WHERE candidate_id = ? AND step > 0", [email, id]);
+      ids.push(id);
+    }
+    await releaseDueFollowUps(ctx.db);
+    const due = await dueFollowUps(ctx);
+    expect(due.length).toBeGreaterThanOrEqual(2);
+    const before = svc.mails.length;
+    const r = await sendFollowUpBatch(ctx, due.map((d) => d.id), { pauseMs: 0 });
+    expect(r.failed.every((f) => /ne reçoit pas/.test(f.error))).toBe(true);
+    expect(r.failed.length).toBeGreaterThan(0);
+    expect(svc.mails.length - before).toBe(r.sent);
+    expect(r.sent).toBeGreaterThan(0);
   });
 });

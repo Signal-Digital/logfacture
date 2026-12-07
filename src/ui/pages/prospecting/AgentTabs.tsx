@@ -12,7 +12,7 @@ import { listReports, reportText, type DailyReport } from '@/domain/prospecting/
 import { displayName } from '@/domain/prospecting/sirene';
 import { HEADCOUNT_RANGES } from '@/domain/settings';
 import { formatDate, formatDateTime } from '@/lib/format';
-import { DraftCard, ScoreBadge, linkedinSearchUrl, useRunner } from './agentUi';
+import { DraftCard, FollowUpBatch, ScoreBadge, linkedinSearchUrl, useRunner } from './agentUi';
 
 export function OverviewTab({ goSettings }: { goSettings: () => void }) {
   const { ctx, settings, run, platform, toast } = useApp();
@@ -44,7 +44,7 @@ export function OverviewTab({ goSettings }: { goSettings: () => void }) {
         ) : (
           <div className="col" style={{ gap: 6 }}>
             <div>
-              La tournée cherche jusqu'à <b>{settings.prospecting.daily_candidates}</b> entreprises par jour ({settings.prospecting.departments.length ? `départements ${settings.prospecting.departments.join(', ')}` : 'toute la France'}), analyse leur site, calcule leur score et prépare des messages pour les <b>{settings.prospecting.daily_drafts}</b> meilleures.
+              La tournée cherche jusqu'à <b>{settings.prospecting.daily_candidates}</b> entreprises par jour ({settings.prospecting.zone_mode === 'rayon' && settings.prospecting.zone_city ? `${settings.prospecting.zone_radius_km} km autour de ${settings.prospecting.zone_city.nom}` : settings.prospecting.departments.length ? `départements ${settings.prospecting.departments.join(', ')}` : 'toute la France'}{settings.prospecting.sectors.length ? `, ${settings.prospecting.sectors.length} secteur(s) ciblé(s)` : ''}), analyse leur site, calcule leur score et prépare des messages pour les <b>{settings.prospecting.daily_drafts}</b> meilleures.
             </div>
             <div className="small muted">
               {settings.prospecting.auto_daily_run ? 'Elle se lance automatiquement une fois par jour à l\'ouverture de Signal Desk.' : 'Lancement automatique désactivé (Réglages).'}
@@ -207,6 +207,7 @@ export function MessagesTab() {
           <button key={k} className={`chip ${view === k ? 'on' : ''}`} onClick={() => setView(k)}>{l} <span className="muted">{counts?.[k] ?? 0}</span></button>
         ))}
       </div>
+      {view === 'a_traiter' && <FollowUpBatch />}
       {view === 'a_traiter' && <Alert tone="info">Relisez, modifiez si besoin, puis envoyez <b>vous-même</b> : « Ouvrir dans ma messagerie » prépare l'email dans votre logiciel habituel. Confirmez ensuite l'envoi : le prospect passe à « Contacté » et les relances sont planifiées.</Alert>}
       {loading && !data ? <Loading /> : !data?.length ? <Card><Empty icon={Inbox} title="Aucun message" text={view === 'a_traiter' ? 'Les messages préparés par la tournée apparaîtront ici.' : undefined} /></Card> : (
         <div className="col" style={{ gap: 12 }}>

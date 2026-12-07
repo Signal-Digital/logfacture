@@ -18,6 +18,7 @@ import { formatDate, formatDateTime, formatFileSize, today } from '@/lib/format'
 import { MessagesTab, OverviewTab, ProspectsTab, ReportsTab } from './AgentTabs';
 import { useRunner } from './agentUi';
 import { ServicesTab } from './ServicesTab';
+import { SECTOR_PRESETS, postalCodesWithin, searchCities, type CityRef } from '@/domain/prospecting/targeting';
 
 type TabKey = 'apercu' | 'prospects' | 'messages' | 'rapports' | 'reglages' | 'services' | 'rgpd' | 'journal';
 
@@ -79,6 +80,11 @@ function SettingsTab() {
   const [deps, setDeps] = useState(listToText(settings.prospecting.departments));
   const [naf, setNaf] = useState(settings.prospecting.excluded_naf.join('\n'));
   const [follow, setFollow] = useState(listToText(settings.prospecting.followup_days));
+  const [kw, setKw] = useState((settings.prospecting.excluded_keywords ?? []).join('\n'));
+  const [cityQ, setCityQ] = useState(settings.prospecting.zone_city?.nom ?? '');
+  const [cities, setCities] = useState<CityRef[]>([]);
+  const [zoneInfo, setZoneInfo] = useState<string | null>(null);
+  const zoneMissing = v.zone_mode === 'rayon' && !v.zone_postal_codes.length;
   const [dirty, setDirty] = useState(false);
   useLeaveGuard(dirty);
   const set = (p: Partial<ProspectingSettings>) => {
@@ -91,12 +97,13 @@ function SettingsTab() {
   const badFollow = followList.some((n) => !Number.isInteger(n) || n < 1 || n > 60);
   const bookingBad = v.booking_url !== '' && !/^https:\/\/\S+$/.test(v.booking_url);
   const icsBad = v.calendar_ics_url !== '' && !/^https:\/\/\S+$/.test(v.calendar_ics_url);
-  const invalid = badDeps.length > 0 || badFollow || bookingBad || icsBad || v.headcount_ranges.length === 0 || !v.sender_title.trim() || !v.pitch.trim();
+  const invalid = zoneMissing || badDeps.length > 0 || badFollow || bookingBad || icsBad || v.headcount_ranges.length === 0 || !v.sender_title.trim() || !v.pitch.trim();
 
   const save = async () => {
     const next: ProspectingSettings = {
       ...v,
       departments: depList,
+      excluded_keywords: kw.split(/[\n,;]+/).map((x) => x.trim()).filter(Boolean),
       excluded_naf: textToList(naf).map((x) => x.toUpperCase()),
       followup_days: followList.sort((a, b) => a - b),
       daily_candidates: clamp(v.daily_candidates, 1, 500),
@@ -161,10 +168,66 @@ function SettingsTab() {
               ))}
             </div>
           </Field>
+          <Field label="Secteurs ciblés" help="Aucun coché : tous les secteurs, en rotation.">
+            <div className="grid-2" style={{ gap: 6 }}>
+              {SECTOR_PRESETS.map((p) => (
+                <Checkbox
+                  key={p.key}
+                  checked={v.sectors.includes(p.key)}
+                  onChange={(c) => set({ sectors: c ? [...v.sectors, p.key] : v.sectors.filter((x) => x !== p.key) })}
+                  label={<span>{p.label} <span className="muted small">— {p.hint}</span></span>}
+                />
+              ))}
+            </div>
+          </Field>
+          <Field label="Zone de prospection">
+            <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+              <Button size="sm" variant={v.zone_mode === 'standard' ? 'primary' : 'default'} onClick={() => set({ zone_mode: 'standard' })}>France ou départements</Button>
+              <Button size="sm" variant={v.zone_mode === 'rayon' ? 'primary' : 'default'} onClick={() => set({ zone_mode: 'rayon' })}>Autour d'une ville</Button>
+            </div>
+          </Field>
+          {v.zone_mode === 'rayon' && (
+            <div className="col" style={{ gap: 8 }}>
+              <div className="grid-2">
+                <Field label="Ville (nom ou code postal)">
+                  <div className="row" style={{ gap: 6 }}>
+                    <input className="input" value={cityQ} onChange={(e) => setCityQ(e.target.value)} placeholder="Ex. Lyon, 69003" />
+                    <Button size="sm" onClick={() => run(async () => { const r = await searchCities(ctx, cityQ); setCities(r); if (!r.length) setZoneInfo('Aucune ville trouvée.'); return true; })}>Chercher</Button>
+                  </div>
+                </Field>
+                <Field label="Rayon (km)" help="De 1 à 80 km.">
+                  <input className="input" type="number" min={1} max={80} value={v.zone_radius_km} onChange={(e) => set({ zone_radius_km: Number(e.target.value), zone_postal_codes: [] })} />
+                </Field>
+              </div>
+              {cities.length > 0 && (
+                <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                  {cities.map((c) => (
+                    <Button key={c.code} size="sm" variant={v.zone_city?.code === c.code ? 'primary' : 'ghost'} onClick={() => { set({ zone_city: c, zone_postal_codes: [] }); setCityQ(c.nom); setCities([]); }}>
+                      {c.nom} ({c.codesPostaux[0] ?? c.codeDepartement})
+                    </Button>
+                  ))}
+                </div>
+              )}
+              <div className="row" style={{ gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                <Button size="sm" disabled={!v.zone_city} onClick={() => run(async () => {
+                  const z = await postalCodesWithin(ctx, v.zone_city!, clamp(v.zone_radius_km, 1, 80));
+                  set({ zone_postal_codes: z.codes, zone_radius_km: clamp(v.zone_radius_km, 1, 80) });
+                  setZoneInfo(`${z.communes} communes, ${z.codes.length} codes postaux (départements ${z.departments.join(', ')}).`);
+                  return true;
+                })}>Calculer la zone</Button>
+                {v.zone_city && <span className="small">{v.zone_postal_codes.length ? <Badge tone="success">{v.zone_radius_km} km autour de {v.zone_city.nom} : {v.zone_postal_codes.length} codes postaux</Badge> : <Badge tone="warning">Cliquez sur « Calculer la zone » avant d'enregistrer</Badge>}</span>}
+                {!v.zone_city && <span className="small muted">Cherchez puis choisissez une ville.</span>}
+              </div>
+              {zoneInfo && <div className="small muted">{zoneInfo}</div>}
+            </div>
+          )}
+          <Field label="Mots exclus (un par ligne)" help="Les entreprises dont le nom contient l'un de ces mots sont ignorées. Ex. : holding, SCI, franchise.">
+            <textarea className="input" rows={3} value={kw} onChange={(e) => { setKw(e.target.value); setDirty(true); }} />
+          </Field>
           <div className="grid-2">
-            <Field label="Départements" help="Laissez vide pour toute la France. Exemple : 69, 38, 2A." error={badDeps.length ? `Département(s) non reconnu(s) : ${badDeps.join(', ')}` : null}>
+            {v.zone_mode === 'standard' ? <Field label="Départements" help="Laissez vide pour toute la France. Exemple : 69, 38, 2A." error={badDeps.length ? `Département(s) non reconnu(s) : ${badDeps.join(', ')}` : null}>
               <input className="input" value={deps} placeholder="Toute la France" onChange={(e) => { setDeps(e.target.value); setDirty(true); }} />
-            </Field>
+            </Field> : <div />}
             <Field label="Ancienneté minimale de l'entreprise (mois)" help="Écarte les entreprises trop récentes, encore sans budget.">
               <input className="input" type="number" min={0} max={120} value={v.min_company_age_months} onChange={(e) => set({ min_company_age_months: Number(e.target.value) })} />
             </Field>

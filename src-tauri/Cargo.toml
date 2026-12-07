@@ -36,6 +36,12 @@ encoding_rs = "0.8"
 url = "2"
 # Envoi des emails validés par l'utilisateur, via son serveur SMTP (IONOS…).
 lettre = { version = "0.11", default-features = false, features = ["smtp-transport", "builder", "native-tls", "hostname"] }
+# Vérification des adresses (MX) et diagnostic de délivrabilité (SPF, DKIM, DMARC) : résolveur DNS du système.
+hickory-resolver = "0.24"
+# Lecture des réponses des prospects (IMAP, lecture seule, messages non marqués comme lus).
+imap = "2.4"
+native-tls = "0.2"
+mailparse = "0.15"
 
 # Clés d'API et mot de passe SMTP : trousseau du système (jamais en clair dans la base).
 [target.'cfg(target_os = "macos")'.dependencies]
