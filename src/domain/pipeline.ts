@@ -316,4 +316,6 @@ export const WON_WITHOUT_QUOTE = `
   FROM opportunities o JOIN companies c ON c.id = o.company_id
   WHERE o.status = 'won' AND o.archived_at IS NULL AND o.closed_at IS NOT NULL
     AND NOT EXISTS (SELECT 1 FROM quotes q WHERE q.accepted_at IS NOT NULL AND (q.opportunity_id = o.id
-      OR (q.company_id = o.company_id AND abs(julianday(q.accepted_at) - julianday(o.closed_at)) <= 30)))`;
+      OR (q.company_id = o.company_id AND abs(julianday(q.accepted_at) - julianday(o.closed_at)) <= 30)))
+    AND NOT EXISTS (SELECT 1 FROM agreements g WHERE g.status = 'signe' AND g.archived_at IS NULL AND g.company_id = o.company_id
+      AND abs(julianday(g.signed_at) - julianday(o.closed_at)) <= 30)`;

@@ -10,7 +10,8 @@
 import type { Db } from '@/lib/db';
 import { addMonths, today, toLocalIsoDate, parseIsoDate } from '@/lib/format';
 import { activityCounts } from './activities';
-import { WON_WITHOUT_QUOTE, pipelineSummary } from './pipeline';
+import { pipelineSummary } from './pipeline';
+import { signatureEvents, signedTotal } from './signedRevenue';
 import { recurringSummary } from './contracts';
 import { listInvoices } from './invoices';
 
@@ -106,13 +107,9 @@ export async function dashboard(db: Db, period: Period): Promise<DashboardData> 
      FROM quotes WHERE sent_at IS NOT NULL AND date(sent_at,'localtime') BETWEEN ? AND ?`,
     p,
   );
-  const acceptedQuotes = await db.get<any>(
-    `SELECT COUNT(*) AS n, COALESCE(SUM(total_ht_cents), 0) AS cents FROM quotes WHERE status = 'accepte' AND date(accepted_at,'localtime') BETWEEN ? AND ?`,
-    p,
-  );
-  // Affaires gagnées sans devis Signal Desk (statut « Gagné » avec montant signé).
-  const wonNoQuote = await db.get<any>(`SELECT COUNT(*) AS n, COALESCE(SUM(o.amount_cents), 0) AS cents ${WON_WITHOUT_QUOTE} AND date(o.closed_at, 'localtime') BETWEEN ? AND ?`, p);
-  const accepted = { n: (acceptedQuotes?.n ?? 0) + (wonNoQuote?.n ?? 0), cents: (acceptedQuotes?.cents ?? 0) + (wonNoQuote?.cents ?? 0) };
+  // Signé : devis acceptés, contrats signés et affaires gagnées (chacun une fois).
+  const signed = await signedTotal(db, period.from, period.to);
+  const accepted = { n: signed.count, cents: signed.cents };
   const invoiced = await db.get<any>(
     `SELECT COALESCE(SUM(CASE WHEN kind = 'avoir' THEN -total_ht_cents ELSE total_ht_cents END), 0) AS ht,
             COALESCE(SUM(CASE WHEN kind = 'avoir' THEN -total_ttc_cents ELSE total_ttc_cents END), 0) AS ttc
@@ -189,11 +186,12 @@ export async function monthlySeries(db: Db, period: Period): Promise<MonthPoint[
     p,
   );
   const pay = await db.all<any>('SELECT substr(paid_at, 1, 7) AS m, SUM(amount_cents) AS s FROM payments WHERE paid_at BETWEEN ? AND ? GROUP BY m', p);
-  const qa = await db.all<any>(
-    `SELECT substr(date(accepted_at,'localtime'), 1, 7) AS m, SUM(total_ht_cents) AS s FROM quotes WHERE status = 'accepte' AND date(accepted_at,'localtime') BETWEEN ? AND ? GROUP BY m`,
-    p,
-  );
-  const won = await db.all<any>(`SELECT substr(date(o.closed_at,'localtime'), 1, 7) AS m, SUM(o.amount_cents) AS s ${WON_WITHOUT_QUOTE} AND date(o.closed_at,'localtime') BETWEEN ? AND ? GROUP BY m`, p);
+  const signedByMonth = new Map<string, number>();
+  for (const e of await signatureEvents(db, period.from, period.to)) {
+    const d = new Date(e.at);
+    const m = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    signedByMonth.set(m, (signedByMonth.get(m) ?? 0) + e.cents);
+  }
   return monthsBetween(period.from, period.to).map((m) => {
     const d = parseIsoDate(m + '-01')!;
     return {
@@ -201,7 +199,7 @@ export async function monthlySeries(db: Db, period: Period): Promise<MonthPoint[
       label: d.toLocaleDateString('fr-FR', { month: 'short', year: '2-digit' }),
       invoiced_ht_cents: inv.find((r) => r.m === m)?.ht ?? 0,
       collected_cents: pay.find((r) => r.m === m)?.s ?? 0,
-      quotes_accepted_cents: (qa.find((r) => r.m === m)?.s ?? 0) + (won.find((r) => r.m === m)?.s ?? 0),
+      quotes_accepted_cents: signedByMonth.get(m) ?? 0,
     };
   });
 }

@@ -60,6 +60,12 @@ Commercial → **Agent de prospection** (mode d'emploi complet : AGENT-PROSPECTI
    - **Rendez-vous** : une confirmation écrite (à valider dans Messages) et un rappel la veille (dans les relances du jour) sont préparés. Rendez-vous pris via votre lien de réservation : seul le rappel est préparé (l'outil de réservation envoie déjà la confirmation).
 7. **Rapports** : le bilan de chaque jour.
 
+## Ce qui compte dans le « chiffre signé »
+
+Chaque signature compte une seule fois : **devis accepté**, **contrat signé** (trame de contrat ou
+contrat importé — paiement unique : prix total ; récurrent : valeur de l'engagement, par exemple
+149 € × 12 mois), ou **affaire gagnée** sans devis ni contrat (ci-dessous).
+
 ## Client signé sans devis Signal Desk
 
 Choisissez le statut **« Gagné — client »** sur la fiche : Signal Desk demande le **montant signé (HT)**.

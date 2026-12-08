@@ -7,6 +7,7 @@ import type { Db } from '@/lib/db';
 import { addDays, today as todayIso } from '@/lib/format';
 import { getSetting, setSetting, type GoalSettings } from './settings';
 import { WON_WITHOUT_QUOTE } from './pipeline';
+import { signedTotal } from './signedRevenue';
 
 // ---------- Périodes ----------
 
@@ -51,9 +52,7 @@ export async function countQuotesSent(db: Db, from: string, to: string): Promise
 }
 
 export async function signedRevenue(db: Db, from: string, to: string): Promise<{ count: number; cents: number }> {
-  const r = await db.get<{ c: number; s: number }>("SELECT COUNT(*) AS c, COALESCE(SUM(total_ht_cents), 0) AS s FROM quotes WHERE accepted_at IS NOT NULL AND date(accepted_at, 'localtime') BETWEEN ? AND ?", [from, to]);
-  const w = await db.get<{ c: number; s: number }>(`SELECT COUNT(*) AS c, COALESCE(SUM(o.amount_cents), 0) AS s ${WON_WITHOUT_QUOTE} AND date(o.closed_at, 'localtime') BETWEEN ? AND ?`, [from, to]);
-  return { count: (r?.c ?? 0) + (w?.c ?? 0), cents: (r?.s ?? 0) + (w?.s ?? 0) };
+  return signedTotal(db, from, to);
 }
 
 // ---------- Objectifs ----------
@@ -236,6 +235,11 @@ export async function pendingCelebrations(db: Db, day = todayIso()): Promise<Cel
   for (const q of signed) {
     const key = `devis:${q.id}`;
     if (!seen.has(key)) out.push({ key, kind: 'signature', title: `Devis signé : ${q.name} !`, detail: `${q.number} — ${fmtEuro(q.total_ht_cents)} HT.` });
+  }
+  const contracts = await db.all<any>("SELECT g.id, g.title, c.name FROM agreements g JOIN companies c ON c.id = g.company_id WHERE g.status = 'signe' AND g.archived_at IS NULL AND g.signed_at > ? ORDER BY g.signed_at", [m.since]);
+  for (const g of contracts) {
+    const key = `contrat:${g.id}`;
+    if (!seen.has(key)) out.push({ key, kind: 'signature', title: `Contrat signé : ${g.name} !`, detail: g.title });
   }
   const wins = await db.all<any>(`SELECT o.id, o.amount_cents, c.name ${WON_WITHOUT_QUOTE} AND o.closed_at > ? ORDER BY o.closed_at`, [m.since]);
   for (const w of wins) {
