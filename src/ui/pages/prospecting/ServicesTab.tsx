@@ -70,9 +70,10 @@ export function ServicesTab() {
             <Field label="Adresse d'expédition"><input className="input" value={smtp.from} onChange={(x) => setSmtp({ ...smtp, from: x.target.value.trim() })} placeholder="votre.adresse@domaine.fr" /></Field>
           </div>
           <label className="check"><input type="checkbox" checked={smtp.bcc} onChange={(x) => setSmtp({ ...smtp, bcc: x.target.checked })} /> Recevoir une copie cachée de chaque email envoyé (attention si votre boîte a une redirection automatique)</label>
+          <Switch checked={e.save_sent_copy !== false} onChange={(v) => saveEmail({ save_sent_copy: v })} label={<span>Ranger une copie de chaque email envoyé dans le dossier <b>« Envoyés »</b> de ma boîte (via le serveur de réception <b>{e.imap_host || 'non renseigné'}</b>, carte « Lecture des réponses »)</span>} />
           <div><Button onClick={() => saveEmail({ smtp_host: smtp.host, smtp_port: smtp.port, smtp_security: smtp.security, smtp_user: smtp.user, smtp_from: smtp.from, smtp_bcc_self: smtp.bcc })}>Enregistrer le serveur</Button></div>
           <SecretField name="smtp_password" label="Mot de passe de la boîte mail" placeholder="Mot de passe de votre adresse IONOS" help="Le même que pour votre webmail IONOS." />
-          <div><Button icon={Send} disabled={!e.smtp_enabled} onClick={async () => { const to = await run(() => sendTestEmail(ctx)); if (to) toast(`Email d'essai envoyé à ${to} : vérifiez votre boîte de réception.`, 'success'); }}>Envoyer un email d'essai</Button></div>
+          <div><Button icon={Send} disabled={!e.smtp_enabled} onClick={async () => { const r = await run(() => sendTestEmail(ctx)); if (r) { toast(`Email d'essai envoyé à ${r.to} : vérifiez votre boîte de réception${r.sentCopy ? ` et le dossier « ${r.sentCopy} »` : ''}.`, 'success'); if (r.warning) toast(r.warning, 'error'); } }}>Envoyer un email d'essai</Button></div>
           <div className="small muted">Les emails envoyés ainsi n'apparaissent pas dans le dossier « Envoyés » de votre webmail : ils sont enregistrés dans la fiche du prospect (chronologie). Envoyez au plus 20 à 30 emails par jour pour préserver la réputation de votre adresse.</div>
         </div>
       </Card>

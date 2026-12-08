@@ -10,7 +10,7 @@ import { base64ToBytes, bytesToBase64 } from '@/lib/crypto';
 import type { FileStore } from '@/lib/files';
 import type { AppInfo, Platform } from './types';
 import type { NetRequest, NetResponse } from '@/lib/net';
-import type { ApiResponse, ConnectedServices, DnsAnswer, InboxMessage } from '@/lib/services';
+import type { ApiResponse, ConnectedServices, DnsAnswer, InboxMessage, SmtpSendReport } from '@/lib/services';
 
 const files: FileStore = {
   write: async (rel, data) => {
@@ -34,7 +34,7 @@ export async function createTauriPlatform(): Promise<Platform> {
       secretHas: (name) => invoke<boolean>('secret_has', { name }),
       secretDelete: (name) => invoke<void>('secret_delete', { name }),
       api: (req) => invoke<ApiResponse>('api_request', { req }),
-      smtpSend: (message) => invoke<void>('smtp_send', { message }),
+      smtpSend: (message) => invoke<SmtpSendReport>('smtp_send', { message }),
       dnsLookup: (name, rtype) => invoke<DnsAnswer>('dns_lookup', { name, rtype }),
       inboxFetch: (query) => invoke<InboxMessage[]>('inbox_fetch', { query }),
     } satisfies ConnectedServices,

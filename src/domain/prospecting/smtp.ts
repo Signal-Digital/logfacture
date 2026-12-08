@@ -45,25 +45,33 @@ async function message(ctx: Ctx, to: string, subject: string, body: string, atta
     body,
     bcc_self: e.smtp_bcc_self,
     attachments,
+    sent_copy: e.save_sent_copy !== false && e.imap_host.trim() ? { host: e.imap_host.trim(), port: Number(e.imap_port) || 993 } : null,
   };
 }
 
 /** Email d'essai envoyé à votre propre adresse. */
-export async function sendTestEmail(ctx: Ctx): Promise<string> {
+export async function sendTestEmail(ctx: Ctx): Promise<{ to: string; sentCopy: string | null; warning: string | null }> {
   const st = await smtpStatus(ctx);
   if (!st.ready) throw new BusinessError(st.reason!);
   const s = await getAllSettings(ctx.db);
   const to = (s.email.smtp_from || s.email.smtp_user).trim();
-  await ctx.services!.smtpSend(await message(ctx, to, 'Signal Desk — test d’envoi', "Ceci est un email d'essai envoyé par Signal Desk. L'envoi direct de vos emails de prospection fonctionne."));
-  return to;
+  const report = await ctx.services!.smtpSend(await message(ctx, to, 'Signal Desk — test d’envoi', "Ceci est un email d'essai envoyé par Signal Desk. L'envoi direct de vos emails de prospection fonctionne."));
+  return { to, sentCopy: report ? report.sent_copy : null, warning: report && report.sent_copy_error ? `Email d'essai envoyé, mais copie non rangée dans « Envoyés » : ${report.sent_copy_error}` : null };
+}
+
+export interface SendResult {
+  /** Dossier où la copie a été rangée (« Envoyés »…). */
+  sentCopy: string | null;
+  /** Email parti, mais copie non rangée : raison. */
+  warning: string | null;
 }
 
 /** Envoie un email préparé (après votre relecture), puis l'enregistre comme envoyé (relances planifiées). */
-export async function sendDraftBySmtp(ctx: Ctx, draftId: number, opts: { attachments?: SmtpAttachment[] } = {}): Promise<void> {
+export async function sendDraftBySmtp(ctx: Ctx, draftId: number, opts: { attachments?: SmtpAttachment[] } = {}): Promise<SendResult> {
   const d = await ctx.db.get<Draft>('SELECT * FROM outreach_drafts WHERE id = ?', [draftId]);
   assert(d && d.candidate_id, 'Message introuvable.');
   if (d.channel !== 'email') throw new BusinessError('Seuls les emails peuvent être envoyés directement.');
-  if (d.status === 'envoye') return;
+  if (d.status === 'envoye') return { sentCopy: null, warning: null };
   if (!['brouillon', 'approuve'].includes(d.status)) throw new BusinessError('Ce message a été annulé ou écarté.');
   const c = await getCandidate(ctx.db, d.candidate_id);
   assert(c, 'Prospect introuvable.');
@@ -73,8 +81,11 @@ export async function sendDraftBySmtp(ctx: Ctx, draftId: number, opts: { attachm
   const st = await smtpStatus(ctx);
   if (!st.ready) throw new BusinessError(st.reason!);
   await assertDeliverable(ctx, d.recipient);
-  await ctx.services!.smtpSend(await message(ctx, d.recipient, d.subject ?? '', d.body, opts.attachments));
-  await markDraftSent(ctx, draftId, { note: 'Envoyé directement par Signal Desk (SMTP).' });
+  const report = await ctx.services!.smtpSend(await message(ctx, d.recipient, d.subject ?? '', d.body, opts.attachments));
+  const sentCopy = report ? report.sent_copy : null;
+  const warning = report && report.sent_copy_error ? `Email bien envoyé, mais copie non rangée dans « Envoyés » : ${report.sent_copy_error}` : null;
+  await markDraftSent(ctx, draftId, { note: `Envoyé directement par Signal Desk (SMTP)${sentCopy ? ` — copie dans « ${sentCopy} »` : ''}.` });
+  return { sentCopy, warning };
 }
 
 /** Relances email arrivées à échéance (prospects validés), prêtes à être envoyées en lot. */
@@ -91,6 +102,8 @@ export async function dueFollowUps(ctx: Ctx): Promise<DraftRow[]> {
 export interface BatchResult {
   sent: number;
   failed: { id: number; name: string; error: string }[];
+  /** Emails partis dont la copie n'a pas pu être rangée dans « Envoyés ». */
+  copyWarning?: string;
 }
 
 /**
@@ -105,8 +118,9 @@ export async function sendFollowUpBatch(ctx: Ctx, ids: number[], opts: { onProgr
     opts.onProgress?.(i, ids.length);
     const d = await ctx.db.get<{ id: number; name: string }>('SELECT d.id, c.name FROM outreach_drafts d JOIN prospect_candidates c ON c.id = d.candidate_id WHERE d.id = ?', [ids[i]]);
     try {
-      await sendDraftBySmtp(ctx, ids[i]);
+      const r = await sendDraftBySmtp(ctx, ids[i]);
       res.sent += 1;
+      if (r.warning && !res.copyWarning) res.copyWarning = r.warning;
     } catch (e) {
       res.failed.push({ id: ids[i], name: d?.name ?? `#${ids[i]}`, error: e instanceof Error ? e.message : String(e) });
     }

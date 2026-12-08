@@ -29,6 +29,13 @@ export interface SmtpMessage {
   body: string;
   bcc_self?: boolean;
   attachments?: { filename: string; content_b64: string; mime: string }[];
+  /** Serveur IMAP où ranger une copie dans « Envoyés ». */
+  sent_copy?: { host: string; port: number } | null;
+}
+
+export interface SmtpSendReport {
+  sent_copy: string | null;
+  sent_copy_error: string | null;
 }
 
 export interface DnsAnswer {
@@ -62,7 +69,7 @@ export interface ConnectedServices {
   secretHas(name: SecretName): Promise<boolean>;
   secretDelete(name: SecretName): Promise<void>;
   api(req: ApiRequest): Promise<ApiResponse>;
-  smtpSend(message: SmtpMessage): Promise<void>;
+  smtpSend(message: SmtpMessage): Promise<SmtpSendReport | void>;
   dnsLookup(name: string, rtype: 'MX' | 'TXT' | 'A'): Promise<DnsAnswer>;
   inboxFetch(query: InboxQuery): Promise<InboxMessage[]>;
 }

@@ -117,17 +117,25 @@ describe('services connectés', () => {
     svc.secrets.set('smtp_password', 'secret');
     svc.dns.set('MX bm.fr', { records: ['10 mx.bm.fr.'], status: 'ok' });
     expect((await smtpStatus(ctx)).ready).toBe(true);
-    expect(await sendTestEmail(ctx)).toBe('contact@signal-digital.fr');
+    expect(await sendTestEmail(ctx)).toEqual({ to: 'contact@signal-digital.fr', sentCopy: 'Éléments envoyés', warning: null });
+    // Copie dans « Envoyés » via le serveur IMAP (par défaut imap.ionos.fr:993), désactivable.
+    expect(svc.mails.at(-1)!.sent_copy).toEqual({ host: 'imap.ionos.fr', port: 993 });
     const id = await seedCandidate(ctx.db);
     await generateDrafts(ctx.db, id);
     const email = (await listDrafts(ctx.db, { candidateId: id })).find((d) => d.channel === 'email')!;
     await expect(sendDraftBySmtp(ctx, email.id)).rejects.toThrow(/Ajoutez d'abord/);
     const companyId = await promoteCandidate(ctx, id);
-    await sendDraftBySmtp(ctx, email.id);
+    svc.sentCopyError = 'Dossier « Envoyés » introuvable dans la boîte mail.';
+    const sent = await sendDraftBySmtp(ctx, email.id);
+    expect(sent.warning).toMatch(/Email bien envoyé, mais copie non rangée/);
+    svc.sentCopyError = null;
     expect(svc.mails.at(-1)).toMatchObject({ host: 'smtp.ionos.fr', port: 465, security: 'tls', to: 'contact@bm.fr', subject: email.subject, from_email: 'contact@signal-digital.fr' });
     expect(svc.mails.at(-1)!.from_name).toContain('Signal Digital');
     expect((await getCompany(ctx.db, companyId))!.commercial_status).toBe('contacte');
     expect((await listDrafts(ctx.db, { status: 'planifie', candidateId: id })).length).toBe(2);
+    await patchSetting(ctx.db, 'email', { save_sent_copy: false });
+    await sendTestEmail(ctx);
+    expect(svc.mails.at(-1)!.sent_copy).toBeNull();
     // Opposition : envoi bloqué
     const id2 = await seedCandidate(ctx.db, { siren: '822345678', name: 'Garage', email: 'garage@g.fr' });
     await generateDrafts(ctx.db, id2);

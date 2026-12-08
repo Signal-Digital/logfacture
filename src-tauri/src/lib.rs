@@ -95,7 +95,7 @@ async fn api_request(req: services::ApiRequest) -> CmdResult<services::ApiRespon
 
 /// Envoi d'un email validé par l'utilisateur via son serveur SMTP.
 #[tauri::command]
-async fn smtp_send(message: services::SmtpMessage) -> CmdResult<()> {
+async fn smtp_send(message: services::SmtpMessage) -> CmdResult<services::SendReport> {
     tauri::async_runtime::spawn_blocking(move || services::smtp_send(message)).await.map_err(|e| e.to_string())?
 }
 

@@ -102,6 +102,8 @@ export interface EmailSettings {
   smtp_security: 'starttls' | 'tls';
   /** Copie cachée de chaque email envoyé à votre propre adresse. */
   smtp_bcc_self: boolean;
+  /** Ranger une copie des emails envoyés dans le dossier « Envoyés » (par IMAP). */
+  save_sent_copy: boolean;
   /** Lecture des réponses (IMAP, lecture seule, même mot de passe que l'envoi). */
   imap_enabled: boolean;
   imap_host: string;
@@ -340,6 +342,7 @@ export const DEFAULT_SETTINGS: AllSettings = {
     smtp_from: '',
     smtp_security: 'tls',
     smtp_bcc_self: false,
+    save_sent_copy: true,
     imap_enabled: false,
     imap_host: 'imap.ionos.fr',
     imap_port: 993,

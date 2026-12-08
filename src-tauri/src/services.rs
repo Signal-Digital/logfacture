@@ -191,6 +191,23 @@ pub struct SmtpMessage {
     pub bcc_self: bool,
     #[serde(default)]
     pub attachments: Vec<SmtpAttachment>,
+    /// Serveur IMAP où ranger une copie dans « Envoyés » (facultatif).
+    #[serde(default)]
+    pub sent_copy: Option<SentCopy>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct SentCopy {
+    pub host: String,
+    pub port: u16,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SendReport {
+    /// Dossier où la copie a été rangée.
+    pub sent_copy: Option<String>,
+    /// L'email est parti, mais la copie n'a pas pu être rangée.
+    pub sent_copy_error: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -246,7 +263,7 @@ pub fn build_email(m: &SmtpMessage) -> Result<lettre::Message, String> {
     b.multipart(mp).map_err(|e| format!("Message invalide : {e}"))
 }
 
-pub fn smtp_send(m: SmtpMessage) -> Result<(), String> {
+pub fn smtp_send(m: SmtpMessage) -> Result<SendReport, String> {
     use lettre::transport::smtp::authentication::Credentials;
     use lettre::{SmtpTransport, Transport};
     let email = build_email(&m)?;
@@ -262,14 +279,25 @@ pub fn smtp_send(m: SmtpMessage) -> Result<(), String> {
         .credentials(Credentials::new(m.username.clone(), password))
         .timeout(Some(Duration::from_secs(30)))
         .build();
-    transport.send(&email).map(|_| ()).map_err(|e| {
+    transport.send(&email).map_err(|e| {
         let s = e.to_string();
         if s.contains("535") || s.to_lowercase().contains("auth") {
             "Identifiants SMTP refusés : vérifiez l'adresse et le mot de passe de votre boîte mail.".to_string()
         } else {
             format!("Envoi impossible : {}", s.chars().take(300).collect::<String>())
         }
-    })
+    })?;
+    // L'envoi SMTP ne range pas de copie dans « Envoyés » (c'est le rôle du
+    // logiciel de messagerie) : on la dépose par IMAP, comme Mail ou Outlook.
+    let mut report = SendReport { sent_copy: None, sent_copy_error: None };
+    if let Some(sc) = m.sent_copy.as_ref() {
+        let password = secret_get("smtp_password")?;
+        match crate::mailbox::append_sent(&sc.host, sc.port, &m.username, &password, &email.formatted()) {
+            Ok(f) => report.sent_copy = Some(f),
+            Err(e) => report.sent_copy_error = Some(e),
+        }
+    }
+    Ok(report)
 }
 
 #[cfg(test)]
@@ -306,7 +334,7 @@ mod tests {
         let m = SmtpMessage {
             host: "smtp.ionos.fr".into(), port: 465, security: "tls".into(), username: "contact@signal-digital.fr".into(),
             from_name: "Giovani Zunino".into(), from_email: "contact@signal-digital.fr".into(), to: "client@exemple.fr".into(),
-            subject: "Votre site — quelques remarques".into(), body: "Bonjour,\nTest.".into(), bcc_self: false, attachments: vec![],
+            subject: "Votre site — quelques remarques".into(), body: "Bonjour,\nTest.".into(), bcc_self: false, attachments: vec![], sent_copy: None,
         };
         let e = build_email(&m).unwrap();
         let raw = String::from_utf8(e.formatted()).unwrap();
@@ -314,12 +342,12 @@ mod tests {
         assert!(raw.contains("Reply-To:"));
         assert!(!raw.contains("Bcc"));
         let pdf = SmtpAttachment { filename: "Audit.pdf".into(), content_b64: "JVBERi0xLjQK".into(), mime: "application/pdf".into() };
-        let with = build_email(&SmtpMessage { attachments: vec![pdf], ..SmtpMessage { attachments: vec![], subject: m.subject.clone(), body: m.body.clone(), to: m.to.clone(), from_email: m.from_email.clone(), from_name: m.from_name.clone(), username: m.username.clone(), security: m.security.clone(), host: m.host.clone(), port: m.port, bcc_self: false } }).unwrap();
+        let with = build_email(&SmtpMessage { attachments: vec![pdf], ..SmtpMessage { attachments: vec![], subject: m.subject.clone(), body: m.body.clone(), to: m.to.clone(), from_email: m.from_email.clone(), from_name: m.from_name.clone(), username: m.username.clone(), security: m.security.clone(), host: m.host.clone(), port: m.port, bcc_self: false, sent_copy: None } }).unwrap();
         let raw = String::from_utf8(with.formatted()).unwrap();
         assert!(raw.contains("multipart/mixed"));
         assert!(raw.contains("Audit.pdf"));
         let exe = SmtpAttachment { filename: "x.exe".into(), content_b64: "AA==".into(), mime: "application/octet-stream".into() };
-        assert!(build_email(&SmtpMessage { attachments: vec![exe], ..SmtpMessage { attachments: vec![], subject: m.subject.clone(), body: m.body.clone(), to: m.to.clone(), from_email: m.from_email.clone(), from_name: m.from_name.clone(), username: m.username.clone(), security: m.security.clone(), host: m.host.clone(), port: m.port, bcc_self: false } }).is_err());
+        assert!(build_email(&SmtpMessage { attachments: vec![exe], ..SmtpMessage { attachments: vec![], subject: m.subject.clone(), body: m.body.clone(), to: m.to.clone(), from_email: m.from_email.clone(), from_name: m.from_name.clone(), username: m.username.clone(), security: m.security.clone(), host: m.host.clone(), port: m.port, bcc_self: false, sent_copy: None } }).is_err());
         assert!(build_email(&SmtpMessage { subject: "a\r\nBcc: x@y.fr".into(), ..m }).is_err());
     }
 }

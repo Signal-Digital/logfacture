@@ -164,15 +164,16 @@ export async function hasAudit(ctx: Ctx, candidateId: number): Promise<boolean> 
 }
 
 /** Envoie le premier email avec l'audit PDF en pièce jointe et le range dans les documents du client. */
-export async function sendDraftWithAudit(ctx: Ctx, draftId: number): Promise<void> {
+export async function sendDraftWithAudit(ctx: Ctx, draftId: number): Promise<import('./smtp').SendResult> {
   const d = await ctx.db.get<{ candidate_id: number }>('SELECT candidate_id FROM outreach_drafts WHERE id = ?', [draftId]);
   assert(d, 'Message introuvable.');
   const { bytes, filename, model } = await renderAuditPdf(ctx, d.candidate_id);
   const { sendDraftBySmtp } = await import('./smtp');
-  await sendDraftBySmtp(ctx, draftId, { attachments: [{ filename, content_b64: bytesToBase64(bytes), mime: 'application/pdf' }] });
+  const res = await sendDraftBySmtp(ctx, draftId, { attachments: [{ filename, content_b64: bytesToBase64(bytes), mime: 'application/pdf' }] });
   const c = await getCandidate(ctx.db, d.candidate_id);
   if (c?.company_id) {
     const { storeDocument } = await import('../documents');
     await storeDocument(ctx, { title: `Audit offert — ${model.company}`, docType: 'piece_jointe', fileName: filename, bytes, companyId: c.company_id });
   }
+  return res;
 }

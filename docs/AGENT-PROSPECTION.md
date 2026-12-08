@@ -60,6 +60,20 @@ Les appels à Claude et à Google partent de la partie native de l'application, 
 - **Diagnostic d'envoi** : contrôle SPF, DKIM (sélecteurs courants, dont IONOS), DMARC et MX de votre domaine, avec la correction à faire chez l'hébergeur.
 - **Relances du jour en un clic** (Messages → À envoyer) : liste cochable avec aperçu, envoi groupé (une pause de 3 s entre deux emails), adresses invalides écartées, bilan affiché.
 
+### v0.11.1 — Copie des emails dans « Envoyés »
+
+Un email envoyé par SMTP part bien, mais aucun serveur n'en range de copie
+dans le dossier « Envoyés » : c'est normalement le logiciel de messagerie
+(Mail, Outlook, webmail) qui le fait. Signal Desk le fait désormais aussi.
+Après chaque envoi réussi, une copie (marquée comme lue) est déposée par IMAP
+dans le dossier des messages envoyés. Ce dossier est repéré par son attribut
+standard \Sent ou par son nom (Envoyés, Éléments envoyés, Sent…). Le serveur
+utilisé est celui de la carte « Lecture des réponses » (imap.ionos.fr par
+défaut), avec le même identifiant et le même mot de passe. C'est la seule
+écriture faite dans votre boîte : rien n'est lu, déplacé ni supprimé
+ailleurs. Si la copie échoue, l'email est quand même parti, et un message le
+précise. Interrupteur : Services connectés → Envoi direct des emails.
+
 ### v0.11.0 — Plus de rendez-vous : appels, séquence mixte, rappels
 
 - **Appels du jour** (nouvel onglet) : la liste des appels à passer. Les

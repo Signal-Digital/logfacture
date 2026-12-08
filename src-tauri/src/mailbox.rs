@@ -171,9 +171,87 @@ pub fn fetch_inbox(q: InboxQuery, password: &str) -> Result<Vec<InboxMessage>, S
     Ok(out)
 }
 
+// ---------- Copie des emails envoyés ----------
+
+/// Décode un nom de dossier IMAP (UTF-7 modifié, RFC 3501) pour l'affichage.
+pub fn decode_mailbox_name(raw: &str) -> String {
+    use base64::Engine;
+    let mut out = String::new();
+    let mut rest = raw;
+    while let Some(i) = rest.find('&') {
+        out.push_str(&rest[..i]);
+        let after = &rest[i + 1..];
+        let Some(j) = after.find('-') else { out.push_str(&rest[i..]); return out; };
+        let chunk = &after[..j];
+        if chunk.is_empty() {
+            out.push('&');
+        } else {
+            let b64 = chunk.replace(',', "/");
+            let bytes = base64::engine::general_purpose::STANDARD_NO_PAD.decode(b64.trim_end_matches('=')).unwrap_or_default();
+            let units: Vec<u16> = bytes.chunks(2).filter(|c| c.len() == 2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect();
+            out.push_str(&String::from_utf16_lossy(&units));
+        }
+        rest = &after[j + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Choisit le dossier des messages envoyés : attribut « \Sent » (RFC 6154),
+/// sinon un nom courant (Sent, Envoyés, Éléments envoyés, Gesendete…).
+pub fn pick_sent_folder(folders: &[(String, Vec<String>)]) -> Option<String> {
+    if let Some((n, _)) = folders.iter().find(|(_, a)| a.iter().any(|x| x.eq_ignore_ascii_case("\\Sent"))) {
+        return Some(n.clone());
+    }
+    let score = |raw: &str| -> Option<u8> {
+        let d = decode_mailbox_name(raw).to_lowercase();
+        let leaf = d.rsplit(|c| c == '/' || c == '.').next().unwrap_or(&d).trim().to_string();
+        match leaf.as_str() {
+            "sent" | "envoyés" | "envoyes" | "éléments envoyés" | "elements envoyes" | "sent items" | "sent messages" | "messages envoyés" | "gesendet" | "gesendete objekte" | "gesendete elemente" => Some(0),
+            _ if leaf.contains("envoy") || leaf.contains("sent") => Some(1),
+            _ => None,
+        }
+    };
+    folders.iter().filter_map(|(n, _)| score(n).map(|s| (s, n))).min_by_key(|(s, _)| *s).map(|(_, n)| n.clone())
+}
+
+/// Range une copie de l'email envoyé (déjà parti par SMTP) dans le dossier
+/// « Envoyés » de la boîte, marquée comme lue. Seule écriture faite dans la
+/// boîte mail. Renvoie le nom du dossier.
+pub fn append_sent(host: &str, port: u16, username: &str, password: &str, raw: &[u8]) -> Result<String, String> {
+    if !valid_name(host) {
+        return Err("Serveur IMAP invalide.".into());
+    }
+    let tls = native_tls::TlsConnector::builder().build().map_err(|e| e.to_string())?;
+    let client = imap::connect((host, port), host, &tls).map_err(|e| format!("Connexion IMAP impossible : {e}"))?;
+    let mut session = client.login(username, password).map_err(|e| format!("Connexion IMAP refusée : {}", e.0))?;
+    let names = session.list(Some(""), Some("*")).map_err(|e| format!("Liste des dossiers impossible : {e}"))?;
+    let folders: Vec<(String, Vec<String>)> = names
+        .iter()
+        .map(|n| {
+            let attrs = n.attributes().iter().filter_map(|a| match a { imap::types::NameAttribute::Custom(c) => Some(c.to_string()), _ => None }).collect();
+            (n.name().to_string(), attrs)
+        })
+        .collect();
+    let folder = pick_sent_folder(&folders).ok_or_else(|| "Dossier « Envoyés » introuvable dans la boîte mail.".to_string())?;
+    session.append_with_flags(&folder, raw, &[imap::types::Flag::Seen]).map_err(|e| format!("Copie dans « {} » impossible : {e}", decode_mailbox_name(&folder)))?;
+    let _ = session.logout();
+    Ok(decode_mailbox_name(&folder))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dossier_envoyes() {
+        assert_eq!(decode_mailbox_name("&AMk-l&AOk-ments envoy&AOk-s"), "Éléments envoyés");
+        assert_eq!(decode_mailbox_name("INBOX.Sent"), "INBOX.Sent");
+        let f = |v: &[(&str, &[&str])]| v.iter().map(|(n, a)| (n.to_string(), a.iter().map(|x| x.to_string()).collect())).collect::<Vec<_>>();
+        assert_eq!(pick_sent_folder(&f(&[("INBOX", &[]), ("Gesendete Objekte", &["\\Sent"]), ("Sent", &[])])).as_deref(), Some("Gesendete Objekte"));
+        assert_eq!(pick_sent_folder(&f(&[("INBOX", &[]), ("&AMk-l&AOk-ments envoy&AOk-s", &[]), ("Brouillons", &[])])).as_deref(), Some("&AMk-l&AOk-ments envoy&AOk-s"));
+        assert_eq!(pick_sent_folder(&f(&[("INBOX", &[]), ("Archives", &[])])), None);
+    }
 
     #[test]
     fn dates_imap() {
