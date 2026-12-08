@@ -1,7 +1,7 @@
 /** Changement du statut commercial en un clic : pastille, menu, frise d'étapes. */
 import { useState } from 'react';
 import { Check, ChevronDown } from 'lucide-react';
-import { useApp } from '../core/app';
+import { useApp, useData } from '../core/app';
 import { Button, Dropdown, Field, Modal } from './ui';
 import { DateInput } from './inputs';
 import {
@@ -24,7 +24,7 @@ export function useStatusChange() {
   const { ctx, run } = useApp();
   const [pending, setPending] = useState<{ companyId: number; name: string; status: CommercialStatus } | null>(null);
   const change = async (companyId: number, name: string, status: CommercialStatus) => {
-    if (status === 'perdu' || status === 'a_recontacter') setPending({ companyId, name, status });
+    if (status === 'perdu' || status === 'a_recontacter' || status === 'client') setPending({ companyId, name, status });
     else await run(() => setCommercialStatus(ctx.db, companyId, status), `${name} : ${statusDef(status).label}`);
   };
   const dialog = pending ? <StatusDetailsModal {...pending} onClose={() => setPending(null)} /> : null;
@@ -34,20 +34,34 @@ export function useStatusChange() {
 function StatusDetailsModal({ companyId, name, status, onClose }: { companyId: number; name: string; status: CommercialStatus; onClose: () => void }) {
   const { ctx, run } = useApp();
   const lost = status === 'perdu';
+  const won = status === 'client';
+  const { data: openAmount } = useData(async (c) => (won ? (await c.db.get<{ a: number }>("SELECT MAX(amount_cents) AS a FROM opportunities WHERE company_id = ? AND status IN ('open','won') AND archived_at IS NULL", [companyId]))?.a ?? 0 : 0), [companyId, won]);
+  const [amount, setAmount] = useState<string | null>(null);
+  const amountText = amount ?? (openAmount ? String(openAmount / 100).replace('.', ',') : '');
+  const amountCents = Math.round(Number(amountText.replace(/\s/g, '').replace(',', '.')) * 100);
+  const amountBad = amountText.trim() !== '' && (!Number.isFinite(amountCents) || amountCents < 0);
   const [reason, setReason] = useState(lost ? LOST_REASONS[0] : '');
   const [other, setOther] = useState('');
   const [date, setDate] = useState<string | null>(addDays(today(), 30));
   const save = async () => {
     const ok = await run(async () => {
-      await setCommercialStatus(ctx.db, companyId, status, { reason: lost ? (reason === 'Autre' ? other : reason) : other || null, followUpDate: lost ? null : date });
+      if (won) await setCommercialStatus(ctx.db, companyId, status, { signedCents: amountText.trim() ? amountCents : null });
+      else await setCommercialStatus(ctx.db, companyId, status, { reason: lost ? (reason === 'Autre' ? other : reason) : other || null, followUpDate: lost ? null : date });
       return true;
     }, `${name} : ${statusDef(status).label}`);
     if (ok) onClose();
   };
   return (
-    <Modal title={lost ? `Marquer « ${name} » comme perdu` : `« ${name} » à recontacter`} onClose={onClose} footer={<><Button onClick={onClose}>Annuler</Button><Button variant="primary" onClick={save}>Valider</Button></>}>
+    <Modal title={won ? `« ${name} » : client gagné` : lost ? `Marquer « ${name} » comme perdu` : `« ${name} » à recontacter`} onClose={onClose} footer={<><Button onClick={onClose}>Annuler</Button><Button variant="primary" disabled={amountBad} onClick={save}>Valider</Button></>}>
       <div className="col">
-        {lost ? (
+        {won ? (
+          <>
+            <Field label="Montant signé (HT, en €)" help="Compte dans le chiffre signé du mois, l'objectif et le tableau de bord. Laissez vide si un devis accepté dans Signal Desk existe déjà (il est compté automatiquement)." error={amountBad ? 'Montant invalide.' : null}>
+              <input className="input" inputMode="decimal" autoFocus value={amountText} onChange={(e) => setAmount(e.target.value)} placeholder="Ex. : 1 500" />
+            </Field>
+            <p className="small muted">La fiche devient client et l'affaire passe en « Client gagné » dans le pipeline. Aucun devis ni aucune facture n'est créé.</p>
+          </>
+        ) : lost ? (
           <>
             <Field label="Motif">
               <div className="row wrap" style={{ gap: 6 }}>
@@ -94,7 +108,7 @@ export function StatusPicker({ companyId, name, status }: { companyId: number; n
           <>
             <div className="menu-title">Statut commercial</div>
             {COMMERCIAL_STATUS_DEFS.map((d) => (
-              <button key={d.key} onClick={() => { close(); if (d.key !== status) change(companyId, name, d.key); }} title={d.hint}>
+              <button key={d.key} onClick={() => { close(); if (d.key !== status || d.key === 'client') change(companyId, name, d.key); }} title={d.hint}>
                 <span className="dot" style={{ background: d.color }} />
                 <span className="grow">{d.label}</span>
                 {d.key === status && <Check size={14} />}
@@ -119,7 +133,7 @@ export function StatusStepper({ companyId, name, status }: { companyId: number; 
           const done = cur.step != null && d.step! < cur.step;
           const active = d.key === cur.key;
           return (
-            <button key={d.key} className={`step ${done ? 'done' : ''} ${active ? 'active' : ''}`} style={{ ['--c' as any]: d.color }} onClick={() => !active && change(companyId, name, d.key)} title={d.hint}>
+            <button key={d.key} className={`step ${done ? 'done' : ''} ${active ? 'active' : ''}`} style={{ ['--c' as any]: d.color }} onClick={() => (!active || d.key === 'client') && change(companyId, name, d.key)} title={d.hint}>
               <span className="bullet">{done ? <Check size={11} /> : d.step! + 1}</span>
               <span className="lbl">{d.short}</span>
             </button>

@@ -305,3 +305,15 @@ export async function pipelineSummary(db: Db): Promise<PipelineSummary> {
     byStage,
   };
 }
+
+/**
+ * Affaires gagnées sans devis accepté dans Signal Desk (statut « Gagné » saisi
+ * à la main, glisser-déposer dans « Client gagné ») : comptées une fois, avec
+ * le montant de l'affaire. Une affaire liée à un devis accepté, ou dont le
+ * client a un devis accepté à 30 jours près, est déjà comptée par ce devis.
+ */
+export const WON_WITHOUT_QUOTE = `
+  FROM opportunities o JOIN companies c ON c.id = o.company_id
+  WHERE o.status = 'won' AND o.archived_at IS NULL AND o.closed_at IS NOT NULL
+    AND NOT EXISTS (SELECT 1 FROM quotes q WHERE q.accepted_at IS NOT NULL AND (q.opportunity_id = o.id
+      OR (q.company_id = o.company_id AND abs(julianday(q.accepted_at) - julianday(o.closed_at)) <= 30)))`;

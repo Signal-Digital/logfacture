@@ -60,6 +60,14 @@ Commercial → **Agent de prospection** (mode d'emploi complet : AGENT-PROSPECTI
    - **Rendez-vous** : une confirmation écrite (à valider dans Messages) et un rappel la veille (dans les relances du jour) sont préparés. Rendez-vous pris via votre lien de réservation : seul le rappel est préparé (l'outil de réservation envoie déjà la confirmation).
 7. **Rapports** : le bilan de chaque jour.
 
+## Client signé sans devis Signal Desk
+
+Choisissez le statut **« Gagné — client »** sur la fiche : Signal Desk demande le **montant signé (HT)**.
+La fiche devient client, l'affaire passe en « Client gagné » dans le pipeline, et le montant compte
+dans le **chiffre signé du mois** (Aujourd'hui → objectifs) et le **tableau de bord**. Pour corriger le
+montant, choisissez à nouveau « Gagné ». Un devis accepté dans Signal Desk est compté automatiquement
+(pas de double comptage). L'objectif de la semaine porte sur les **rendez-vous obtenus**.
+
 ## Ma micro-entreprise
 
 Gestion → **Ma micro-entreprise** : chiffre d'affaires encaissé (base de la déclaration URSSAF), déclaration à faire avec son échéance (bouton « J'ai déclaré »), cotisations estimées, plafonds micro et TVA. Dans **Réglages**, choisissez votre type d'activité (BNC ou BIC) et votre rythme de déclaration ; les taux sont des valeurs de référence 2026 à vérifier sur autoentrepreneur.urssaf.fr. Le calcul repose sur les paiements enregistrés dans Signal Desk.

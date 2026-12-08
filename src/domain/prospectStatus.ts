@@ -47,6 +47,8 @@ export interface StatusChangeOptions {
   followUpDate?: string | null;
   /** Origine du changement, pour le journal */
   source?: string;
+  /** Statut « Gagné » : montant signé HT, en centimes (compte dans le chiffre signé) */
+  signedCents?: number | null;
 }
 
 /** Changement manuel du statut commercial (un clic, glisser-déposer…). */
@@ -72,6 +74,7 @@ export async function setCommercialStatus(db: Db, companyId: number, status: Com
       await t.run('UPDATE companies SET next_action = ?, next_action_date = ? WHERE id = ?', [`Recontacter ${c.name}`, opts.followUpDate, companyId]);
     }
     if (c.commercial_status !== status) await syncOpportunity(t, companyId, status, opts.reason ?? null);
+    if (status === 'client' && opts.signedCents != null) await recordManualWin(t, companyId, c.name, opts.signedCents);
     if (c.commercial_status !== status) {
       await logEvent(t, {
         entity: 'entreprise', id: companyId, action: 'statut',
@@ -80,6 +83,39 @@ export async function setCommercialStatus(db: Db, companyId: number, status: Com
       });
     }
   });
+}
+
+/**
+ * « Gagné » saisi à la main (affaire signée hors devis Signal Desk) : l'affaire
+ * du pipeline passe en « gagnée » avec le montant signé, pour qu'elle compte
+ * dans le chiffre signé et les objectifs. Une affaire déjà gagnée récemment
+ * (ou à défaut l'affaire ouverte unique) est mise à jour ; sinon une affaire
+ * gagnée est créée. Aucun devis ni aucune facture n'est créé.
+ */
+export async function recordManualWin(db: Db, companyId: number, name: string, cents: number): Promise<number> {
+  if (!Number.isSafeInteger(cents) || cents < 0) throw new BusinessError('Montant signé invalide.');
+  const won = await db.get<{ id: number }>('SELECT id FROM pipeline_stages WHERE kind = \'won\' ORDER BY position LIMIT 1');
+  assert(won, 'Étape « gagnée » introuvable dans le pipeline.');
+  const recent = await db.get<{ id: number }>("SELECT id FROM opportunities WHERE company_id = ? AND status = 'won' AND archived_at IS NULL AND closed_at >= datetime('now', '-7 days') ORDER BY closed_at DESC LIMIT 1", [companyId]);
+  const open = await db.all<{ id: number }>("SELECT id FROM opportunities WHERE company_id = ? AND status = 'open' AND archived_at IS NULL", [companyId]);
+  const target = recent?.id ?? (open.length === 1 ? open[0].id : null);
+  let id: number;
+  if (target) {
+    await db.run(
+      `UPDATE opportunities SET stage_id = ?, status = 'won', probability = 100, amount_cents = ?, closed_at = COALESCE(closed_at, strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?`,
+      [won.id, cents, target],
+    );
+    id = target;
+  } else {
+    const max = await db.get<{ p: number }>('SELECT COALESCE(MAX(position), 0) AS p FROM opportunities WHERE stage_id = ?', [won.id]);
+    id = (await db.run(
+      "INSERT INTO opportunities (company_id, title, stage_id, amount_cents, probability, status, position, closed_at) VALUES (?, ?, ?, ?, 100, 'won', ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
+      [companyId, name, won.id, cents, (max?.p ?? 0) + 1],
+    )).lastInsertId;
+  }
+  await logEvent(db, { entity: 'opportunite', id, action: 'gain', summary: `Affaire gagnée : ${name} — ${(cents / 100).toLocaleString('fr-FR')} € HT signés`, companyId });
+  return id;
 }
 
 /**

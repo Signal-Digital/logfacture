@@ -6,6 +6,7 @@
 import type { Db } from '@/lib/db';
 import { addDays, today as todayIso } from '@/lib/format';
 import { getSetting, setSetting, type GoalSettings } from './settings';
+import { WON_WITHOUT_QUOTE } from './pipeline';
 
 // ---------- Périodes ----------
 
@@ -51,7 +52,8 @@ export async function countQuotesSent(db: Db, from: string, to: string): Promise
 
 export async function signedRevenue(db: Db, from: string, to: string): Promise<{ count: number; cents: number }> {
   const r = await db.get<{ c: number; s: number }>("SELECT COUNT(*) AS c, COALESCE(SUM(total_ht_cents), 0) AS s FROM quotes WHERE accepted_at IS NOT NULL AND date(accepted_at, 'localtime') BETWEEN ? AND ?", [from, to]);
-  return { count: r?.c ?? 0, cents: r?.s ?? 0 };
+  const w = await db.get<{ c: number; s: number }>(`SELECT COUNT(*) AS c, COALESCE(SUM(o.amount_cents), 0) AS s ${WON_WITHOUT_QUOTE} AND date(o.closed_at, 'localtime') BETWEEN ? AND ?`, [from, to]);
+  return { count: (r?.c ?? 0) + (w?.c ?? 0), cents: (r?.s ?? 0) + (w?.s ?? 0) };
 }
 
 // ---------- Objectifs ----------
@@ -234,6 +236,11 @@ export async function pendingCelebrations(db: Db, day = todayIso()): Promise<Cel
   for (const q of signed) {
     const key = `devis:${q.id}`;
     if (!seen.has(key)) out.push({ key, kind: 'signature', title: `Devis signé : ${q.name} !`, detail: `${q.number} — ${fmtEuro(q.total_ht_cents)} HT.` });
+  }
+  const wins = await db.all<any>(`SELECT o.id, o.amount_cents, c.name ${WON_WITHOUT_QUOTE} AND o.closed_at > ? ORDER BY o.closed_at`, [m.since]);
+  for (const w of wins) {
+    const key = `gain:${w.id}`;
+    if (!seen.has(key)) out.push({ key, kind: 'signature', title: `Client gagné : ${w.name} !`, detail: w.amount_cents ? `${fmtEuro(w.amount_cents)} HT signés.` : 'Bravo pour cette signature !' });
   }
   const rdv = await db.all<any>("SELECT a.id, c.name FROM activities a LEFT JOIN companies c ON c.id = a.company_id WHERE a.type = 'rdv' AND a.status <> 'annule' AND a.created_at > ? ORDER BY a.created_at", [m.since]);
   for (const r of rdv) {
