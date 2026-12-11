@@ -60,6 +60,12 @@ Les appels à Claude et à Google partent de la partie native de l'application, 
 - **Diagnostic d'envoi** : contrôle SPF, DKIM (sélecteurs courants, dont IONOS), DMARC et MX de votre domaine, avec la correction à faire chez l'hébergeur.
 - **Relances du jour en un clic** (Messages → À envoyer) : liste cochable avec aperçu, envoi groupé (une pause de 3 s entre deux emails), adresses invalides écartées, bilan affiché.
 
+### v0.11.4 — Délivrabilité : en-tête Message-ID et renvoi des emails refusés
+
+- Chaque email envoyé porte désormais un en-tête `Message-ID` unique (`<date.aléatoire@votre-domaine>`). Les versions précédentes n'en mettaient pas : Gmail refuse ces emails (« 550 5.7.1 Messages missing a valid Message-ID header ») et d'autres serveurs les classent en spam.
+- Les rebonds sont distingués : **adresse invalide** (boîte inexistante, à corriger) ou **refus technique** (l'adresse est bonne, l'email peut être renvoyé).
+- Agent → Messages → Réponses : bouton « Préparer le renvoi » sur un rebond technique, et « Préparer le renvoi des emails refusés » pour tous. L'email initial est recopié en brouillon dans « À envoyer » : rien ne part sans votre validation.
+
 ### v0.11.1 — Copie des emails dans « Envoyés »
 
 Un email envoyé par SMTP part bien, mais aucun serveur n'en range de copie

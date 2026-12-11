@@ -10,7 +10,7 @@ import { testConnection, type ConnectionTest } from '@/domain/prospecting/net';
 import { CANDIDATE_STATUS, WEBSITE_STATUS, executivesOf, listCandidates, listDrafts, type CandidateStatus } from '@/domain/prospecting/candidates';
 import { listReports, reportText, type DailyReport } from '@/domain/prospecting/report';
 import { displayName } from '@/domain/prospecting/sirene';
-import { INBOX_KIND, inboxCount, inboxStatus, listInbox, setInboxStatus, syncInbox } from '@/domain/prospecting/inbox';
+import { INBOX_KIND, bounceReason, inboxCount, inboxStatus, listInbox, prepareResend, setInboxStatus, syncInbox, technicalBounces } from '@/domain/prospecting/inbox';
 import { applyContactRequirement, recordReply } from '@/domain/prospecting/candidates';
 import { HEADCOUNT_RANGES } from '@/domain/settings';
 import { formatDate, formatDateTime } from '@/lib/format';
@@ -256,6 +256,15 @@ function RepliesView() {
             : <span className="small muted">Lecture des réponses inactive : {st?.reason} Activez-la dans Réglages → Services connectés.</span>}
           <span className="grow" />
           <label className="check small"><input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} /> Afficher aussi les messages traités</label>
+          {!!data?.some((m) => m.kind === 'rebond' && m.status === 'a_traiter' && m.candidate_id && bounceReason(m.snippet) === 'technique') && (
+            <Button size="sm" onClick={() => run(async () => {
+              const ids = await technicalBounces(ctx);
+              let n = 0;
+              for (const id of ids) if (await prepareResend(ctx, id)) n++;
+              toast(`${n} email(s) refusé(s) pour raison technique remis en « À envoyer » : relisez-les puis envoyez-les.`, 'success');
+              return true;
+            })}>Préparer le renvoi des emails refusés</Button>
+          )}
           <Button size="sm" icon={Inbox} disabled={!st?.ready} onClick={check}>Vérifier maintenant</Button>
         </div>
       </Card>
@@ -277,6 +286,11 @@ function RepliesView() {
               {m.status === 'a_traiter' && m.candidate_id && (
                 <div className="row wrap" style={{ gap: 6 }}>
                   <Button size="sm" onClick={() => nav(`/agent/prospects/${m.candidate_id}`)}>Ouvrir la fiche</Button>
+                  {m.kind === 'rebond' && bounceReason(m.snippet) !== 'adresse' && <Button size="sm" variant="accent" onClick={() => run(async () => {
+                    const id = await prepareResend(ctx, m.id);
+                    toast(id ? 'Nouvel envoi préparé : Messages → À envoyer' : 'Aucun email envoyé à renvoyer pour ce prospect', id ? 'success' : 'info');
+                    return true;
+                  })}>Préparer le renvoi</Button>}
                   {m.kind !== 'rebond' && !m.candidate_outcome && <Button size="sm" variant="accent" onClick={() => done(() => recordReply(ctx, m.candidate_id!, 'interesse', { note: m.snippet.slice(0, 300) }), 'Prospect intéressé')}>Intéressé</Button>}
                   {m.kind !== 'rebond' && !m.candidate_outcome && <Button size="sm" onClick={() => done(() => recordReply(ctx, m.candidate_id!, 'pas_interesse'), 'Classé : pas intéressé')}>Pas intéressé</Button>}
                   <Button size="sm" variant="ghost" onClick={() => run(async () => { await setInboxStatus(ctx, m.id, 'traite'); return true; })}>Marquer comme traité</Button>

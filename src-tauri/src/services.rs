@@ -221,6 +221,16 @@ fn valid_host(h: &str) -> bool {
     !h.is_empty() && h.len() < 254 && h.contains('.') && h.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
 }
 
+/// Identifiant unique du message (en-tête Message-ID, RFC 5322), au nom du
+/// domaine d'expédition. Sans lui, Gmail refuse l'email et d'autres
+/// messageries le classent en indésirables.
+pub fn message_id(from_email: &str) -> String {
+    use rand::{distributions::Alphanumeric, Rng};
+    let domain = from_email.rsplit_once('@').map(|(_, d)| d.trim().to_ascii_lowercase()).filter(|d| valid_host(d)).unwrap_or_else(|| "signal-desk.local".into());
+    let rnd: String = rand::thread_rng().sample_iter(&Alphanumeric).take(24).map(char::from).collect();
+    format!("<{}.{}@{}>", chrono::Utc::now().format("%Y%m%d%H%M%S"), rnd, domain)
+}
+
 pub fn build_email(m: &SmtpMessage) -> Result<lettre::Message, String> {
     use lettre::message::{header::ContentType, Mailbox};
     if !valid_host(&m.host) {
@@ -233,7 +243,12 @@ pub fn build_email(m: &SmtpMessage) -> Result<lettre::Message, String> {
         .parse()
         .map_err(|_| "Adresse d'expédition invalide.".to_string())?;
     let to: Mailbox = m.to.trim().parse().map_err(|_| "Adresse du destinataire invalide.".to_string())?;
-    let mut b = lettre::Message::builder().from(from.clone()).reply_to(from.clone()).to(to).subject(m.subject.trim());
+    let mut b = lettre::Message::builder()
+        .message_id(Some(message_id(m.from_email.trim())))
+        .from(from.clone())
+        .reply_to(from.clone())
+        .to(to)
+        .subject(m.subject.trim());
     if m.bcc_self {
         b = b.bcc(from);
     }
@@ -341,6 +356,10 @@ mod tests {
         assert!(raw.contains("To: client@exemple.fr"));
         assert!(raw.contains("Reply-To:"));
         assert!(!raw.contains("Bcc"));
+        // Message-ID présent, au nom du domaine d'expédition (exigé par Gmail).
+        let mid = raw.lines().find(|l| l.to_ascii_lowercase().starts_with("message-id:")).expect("Message-ID manquant");
+        assert!(mid.ends_with("@signal-digital.fr>"), "{mid}");
+        assert_ne!(message_id("a@signal-digital.fr"), message_id("a@signal-digital.fr"));
         let pdf = SmtpAttachment { filename: "Audit.pdf".into(), content_b64: "JVBERi0xLjQK".into(), mime: "application/pdf".into() };
         let with = build_email(&SmtpMessage { attachments: vec![pdf], ..SmtpMessage { attachments: vec![], subject: m.subject.clone(), body: m.body.clone(), to: m.to.clone(), from_email: m.from_email.clone(), from_name: m.from_name.clone(), username: m.username.clone(), security: m.security.clone(), host: m.host.clone(), port: m.port, bcc_self: false, sent_copy: None } }).unwrap();
         let raw = String::from_utf8(with.formatted()).unwrap();

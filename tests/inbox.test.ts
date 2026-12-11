@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { newCtx, completeSetup } from './helpers';
 import { patchSetting } from '@/domain/settings';
 import { fakeServices, mail } from './fakeServices';
-import { classify, freshText, inboxCount, listInbox, syncInbox } from '@/domain/prospecting/inbox';
+import { bounceReason, classify, freshText, inboxCount, listInbox, prepareResend, syncInbox, technicalBounces } from '@/domain/prospecting/inbox';
 import { generateDrafts, getCandidate, listDrafts, promoteCandidate } from '@/domain/prospecting/candidates';
 import { sendDraftBySmtp } from '@/domain/prospecting/smtp';
 import { findOptout } from '@/domain/prospecting/compliance';
@@ -71,6 +71,28 @@ describe('lecture des réponses', () => {
     // Nouvelle synchronisation : pas de doublon
     const r2 = await syncInbox(ctx);
     expect(r2.matched).toBe(0);
+  });
+
+  it('rebond technique (Message-ID manquant, filtrage) : renvoi préparé pour relecture, rien n’est envoyé', async () => {
+    expect(bounceReason('550 5.1.1 user unknown')).toBe('adresse');
+    expect(bounceReason("550-5.7.1 Messages missing a valid Message-ID header are not accepted.")).toBe('technique');
+    const { ctx, svc, ids } = await setup();
+    const sent = svc.mails.length;
+    svc.inbox.push(
+      mail({ uid: 7, message_id: '<7@x>', from: 'MAILER-DAEMON@ionos.fr', subject: 'Mail delivery failed', text: 'contact@bm.fr\n  host gmail-smtp-in.l.google.com: 550-5.7.1 Messages missing a valid Message-ID header are not accepted.' }),
+      mail({ uid: 8, message_id: '<8@x>', from: 'MAILER-DAEMON@ionos.fr', subject: 'Mail delivery failed', text: 'rose@fleur.fr\n  550 5.1.1 user unknown' }),
+    );
+    await syncInbox(ctx);
+    const tech = await technicalBounces(ctx);
+    expect(tech).toHaveLength(1);
+    const rows = await listInbox(ctx);
+    expect(rows.find((x) => x.id === tech[0])!.action).toMatch(/raison technique/);
+    const draftId = await prepareResend(ctx, tech[0]);
+    expect(draftId).toBeTruthy();
+    const d = (await listDrafts(ctx.db, { candidateId: ids['contact@bm.fr'] })).find((x) => x.id === draftId)!;
+    expect(d).toMatchObject({ status: 'brouillon', step: 0, recipient: 'contact@bm.fr' });
+    expect(svc.mails.length).toBe(sent);
+    expect(await technicalBounces(ctx)).toHaveLength(0);
   });
 
   it('désactivée par défaut', async () => {

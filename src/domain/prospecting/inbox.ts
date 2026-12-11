@@ -63,6 +63,18 @@ export function classify(m: InboxMessage): InboxKind {
   return 'reponse';
 }
 
+/**
+ * Cause d'un rebond : « adresse » (boîte inexistante : à corriger) ou
+ * « technique » (refus du serveur du destinataire : en-tête manquant,
+ * filtrage, authentification… — l'adresse est bonne, l'email peut être renvoyé).
+ */
+export function bounceReason(text: string): 'adresse' | 'technique' | 'inconnue' {
+  const t = text.toLowerCase();
+  if (/5\.1\.\d|user unknown|unknown user|no such user|does not exist|doesn't exist|introuvable|n'existe pas|mailbox (is )?(unavailable|not found)|invalid recipient|recipient address rejected|address not found|adresse introuvable/.test(t)) return 'adresse';
+  if (/message-?id|5\.7\.\d|not accepted|spam|policy|blocked|bloqu|unauthenticated|dmarc|spf|dkim|rejected|refus/.test(t)) return 'technique';
+  return 'inconnue';
+}
+
 interface SentTarget { candidate_id: number; recipient: string }
 
 async function sentTargets(ctx: Ctx): Promise<SentTarget[]> {
@@ -130,7 +142,7 @@ export async function syncInbox(ctx: Ctx, opts: { days?: number } = {}): Promise
     const key = m.message_id || `uid:${m.uid}:${m.date}`;
     if (await ctx.db.get('SELECT id FROM inbox_messages WHERE message_key = ?', [key])) continue;
     res.matched += 1;
-    const snippet = (kind === 'rebond' ? m.text : freshText(m.text)).replace(/\s+\n/g, '\n').slice(0, 600);
+    const snippet = (kind === 'rebond' ? m.text : freshText(m.text)).replace(/\s+\n/g, '\n').slice(0, kind === 'rebond' ? 1500 : 600);
     let status: 'a_traiter' | 'traite' | 'ignore' = 'a_traiter';
     let action: string | null = null;
     const c = await ctx.db.get<{ id: number; name: string; enseigne: string | null; company_id: number | null; outcome: string | null }>('SELECT id, name, enseigne, company_id, outcome FROM prospect_candidates WHERE id = ?', [candidateId]);
@@ -142,7 +154,9 @@ export async function syncInbox(ctx: Ctx, opts: { days?: number } = {}): Promise
       res.stops += 1;
     } else if (kind === 'rebond') {
       const n = await cancelPending(ctx.db, candidateId);
-      action = n ? `${n} relance(s) annulée(s) : corrigez l'adresse` : "Adresse à corriger";
+      action = bounceReason(snippet) === 'technique'
+        ? `Refusé par le serveur du destinataire (raison technique, l'adresse semble bonne)${n ? ` ; ${n} relance(s) annulée(s)` : ''} : utilisez « Préparer le renvoi »`
+        : n ? `${n} relance(s) annulée(s) : corrigez l'adresse` : 'Adresse à corriger';
       res.bounces += 1;
     } else if (kind === 'absence') {
       status = 'ignore';
@@ -191,6 +205,36 @@ export async function listInbox(ctx: Ctx, f: { status?: 'a_traiter' | 'tous' } =
 
 export async function setInboxStatus(ctx: Ctx, id: number, status: 'traite' | 'ignore'): Promise<void> {
   await ctx.db.run('UPDATE inbox_messages SET status = ? WHERE id = ?', [status, id]);
+}
+
+/**
+ * Rebond « technique » : prépare un nouvel email identique au dernier envoyé
+ * (même destinataire, objet et texte), à relire et envoyer depuis « Messages ».
+ * Rien n'est envoyé automatiquement.
+ */
+export async function prepareResend(ctx: Ctx, inboxId: number): Promise<number | null> {
+  const m = await ctx.db.get<{ id: number; candidate_id: number | null }>('SELECT id, candidate_id FROM inbox_messages WHERE id = ?', [inboxId]);
+  if (!m?.candidate_id) return null;
+  const c = await ctx.db.get<{ outcome: string | null; status: string }>('SELECT outcome, status FROM prospect_candidates WHERE id = ?', [m.candidate_id]);
+  if (!c || c.outcome === 'stop' || c.status === 'oppose') return null;
+  const last = await ctx.db.get<{ company_id: number | null; recipient: string; subject: string | null; body: string }>(
+    "SELECT company_id, recipient, subject, body FROM outreach_drafts WHERE candidate_id = ? AND channel = 'email' AND status = 'envoye' AND step = 0 AND recipient IS NOT NULL ORDER BY sent_at DESC LIMIT 1",
+    [m.candidate_id],
+  );
+  if (!last) return null;
+  const pending = await ctx.db.get<{ id: number }>("SELECT id FROM outreach_drafts WHERE candidate_id = ? AND channel = 'email' AND step = 0 AND status IN ('brouillon','approuve')", [m.candidate_id]);
+  const id = pending?.id ?? (await ctx.db.run(
+    "INSERT INTO outreach_drafts (candidate_id, company_id, channel, step, recipient, subject, body, status) VALUES (?, ?, 'email', 0, ?, ?, ?, 'brouillon')",
+    [m.candidate_id, last.company_id, last.recipient, last.subject, last.body],
+  )).lastInsertId;
+  await ctx.db.run("UPDATE inbox_messages SET status = 'traite', action = 'Nouvel envoi préparé (Messages → À envoyer)' WHERE id = ?", [inboxId]);
+  return id;
+}
+
+/** Rebonds techniques à traiter (l'adresse est bonne : l'email peut être renvoyé). */
+export async function technicalBounces(ctx: Ctx): Promise<number[]> {
+  const rows = await ctx.db.all<{ id: number; snippet: string }>("SELECT id, snippet FROM inbox_messages WHERE kind = 'rebond' AND status = 'a_traiter' AND candidate_id IS NOT NULL");
+  return rows.filter((r) => bounceReason(r.snippet) === 'technique').map((r) => r.id);
 }
 
 export async function inboxCount(ctx: Ctx): Promise<number> {
