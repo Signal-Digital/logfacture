@@ -11,7 +11,7 @@ import { CANDIDATE_STATUS, WEBSITE_STATUS, executivesOf, listCandidates, listDra
 import { listReports, reportText, type DailyReport } from '@/domain/prospecting/report';
 import { displayName } from '@/domain/prospecting/sirene';
 import { INBOX_KIND, bounceReason, inboxCount, inboxStatus, listInbox, prepareResend, setInboxStatus, syncInbox, technicalBounces } from '@/domain/prospecting/inbox';
-import { applyContactRequirement, recordReply } from '@/domain/prospecting/candidates';
+import { applyContactRequirement, pendingEmailRewrites, recordReply, rewritePendingEmails } from '@/domain/prospecting/candidates';
 import { HEADCOUNT_RANGES } from '@/domain/settings';
 import { formatDate, formatDateTime } from '@/lib/format';
 import { DraftCard, FollowUpBatch, ScoreBadge, linkedinSearchUrl, useRunner } from './agentUi';
@@ -214,6 +214,7 @@ export function MessagesTab() {
         ))}
         <button className={`chip ${view === 'reponses' ? 'on' : ''}`} onClick={() => setView('reponses')}>Réponses <span className={replies ? '' : 'muted'}>{replies ?? 0}</span></button>
       </div>
+      {(view === 'a_traiter' || view === 'planifie') && <ToneRewrite />}
       {view === 'reponses' && <RepliesView />}
       {view === 'a_traiter' && <FollowUpBatch />}
       {view === 'a_traiter' && <Alert tone="info">Relisez, modifiez si besoin, puis envoyez <b>vous-même</b> : « Ouvrir dans ma messagerie » prépare l'email dans votre logiciel habituel. Confirmez ensuite l'envoi : le prospect passe à « Contacté » et les relances sont planifiées.</Alert>}
@@ -225,6 +226,42 @@ export function MessagesTab() {
         </div>
       )}
     </div>
+  );
+}
+
+const TONE_KEY = 'signal-desk.ton-emails-v2';
+
+/** Proposition unique : réécrire avec le nouveau ton (v0.12) les emails pas encore envoyés. */
+function ToneRewrite() {
+  const { ctx, run, confirm, toast } = useApp();
+  const [hidden, setHidden] = useState(() => { try { return localStorage.getItem(TONE_KEY) === '1'; } catch { return false; } });
+  const { data } = useData((c) => pendingEmailRewrites(c.db), []);
+  const hide = () => { try { localStorage.setItem(TONE_KEY, '1'); } catch { /* préférence non mémorisée */ } setHidden(true); };
+  if (hidden || !data || data.first + data.followUps === 0) return null;
+  const go = async () => {
+    const ok = await confirm({
+      title: 'Réécrire les emails pas encore envoyés ?',
+      message: `${data.first} premier(s) email(s) et ${data.followUps} relance(s) seront réécrits avec le nouveau ton (plus court, une seule observation, une question simple). Les dates des relances ne changent pas et rien n'est envoyé : les premiers emails repassent en « À envoyer » pour relecture.\n\nSi vous avez modifié certains de ces emails à la main, ces modifications seront remplacées.`,
+      confirmLabel: 'Réécrire',
+    });
+    if (!ok) return;
+    await run(async () => {
+      const r = await rewritePendingEmails(ctx.db, { ctx, onAiSkip: (w) => toast(`IA non utilisée : ${w}`, 'info') });
+      hide();
+      toast(`${r.first} email(s) et ${r.followUps} relance(s) réécrits avec le nouveau ton.`, 'success');
+      return true;
+    });
+  };
+  return (
+    <Alert tone="info" title="Nouveau ton des emails de prospection">
+      <div className="col" style={{ gap: 8 }}>
+        <span>Les nouveaux emails sont plus courts et plus doux : une seule observation présentée comme une piste, et une simple question (« Voulez-vous que je vous envoie mes idées ? »). {data.first + data.followUps} email(s) pas encore envoyé(s) utilisent encore l'ancien ton.</span>
+        <div className="row" style={{ gap: 6 }}>
+          <Button size="sm" variant="accent" onClick={go}>Réécrire avec le nouveau ton</Button>
+          <Button size="sm" variant="ghost" onClick={hide}>Garder tels quels</Button>
+        </div>
+      </div>
+    </Alert>
   );
 }
 

@@ -60,6 +60,15 @@ Les appels à Claude et à Google partent de la partie native de l'application, 
 - **Diagnostic d'envoi** : contrôle SPF, DKIM (sélecteurs courants, dont IONOS), DMARC et MX de votre domaine, avec la correction à faire chez l'hébergeur.
 - **Relances du jour en un clic** (Messages → À envoyer) : liste cochable avec aperçu, envoi groupé (une pause de 3 s entre deux emails), adresses invalides écartées, bilan affiché.
 
+### v0.12.0 — Ton des emails de prospection
+
+- Premier email plus court (50 à 90 mots) et plus doux : un point positif s'il est vérifiable (avis Google), **une seule** observation présentée comme une piste, et une question simple (« Voulez-vous que je vous envoie mes idées ? »). Plus de lien d'agenda ni de créneaux dans le premier email, plus d'arguments anxiogènes (sécurité, obligations légales, CNIL, « vous perdez des clients ») : ils sont réservés à l'échange.
+- Objets neutres (« Question sur le site de … », « Entreprise à Ville »).
+- Relances courtes, **rattachées au premier email** (en-têtes In-Reply-To / References) : elles s'affichent dans la même conversation chez le destinataire. Sans premier email identifié (envois antérieurs à cette version), l'objet ne porte pas de « Re: ».
+- Mention d'information RGPD raccourcie (expéditeur, source des coordonnées, opposition par « STOP » ou par email).
+- Consignes de l'IA alignées sur ce ton.
+- Messages → À envoyer : bouton « Réécrire avec le nouveau ton » pour les emails pas encore envoyés (premiers emails repassés en brouillon pour relecture, relances aux mêmes dates ; rien n'est envoyé ; les modifications manuelles de ces emails sont remplacées, après confirmation).
+
 ### v0.11.4 — Délivrabilité : en-tête Message-ID et renvoi des emails refusés
 
 - Chaque email envoyé porte désormais un en-tête `Message-ID` unique (`<date.aléatoire@votre-domaine>`). Les versions précédentes n'en mettaient pas : Gmail refuse ces emails (« 550 5.7.1 Messages missing a valid Message-ID header ») et d'autres serveurs les classent en spam.

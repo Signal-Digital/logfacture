@@ -194,6 +194,22 @@ pub struct SmtpMessage {
     /// Serveur IMAP où ranger une copie dans « Envoyés » (facultatif).
     #[serde(default)]
     pub sent_copy: Option<SentCopy>,
+    /// Identifiant du message (« <…@domaine> ») choisi par l'application ; généré sinon.
+    #[serde(default)]
+    pub message_id: Option<String>,
+    /// Relance : identifiant du premier email, pour rester dans la même conversation.
+    #[serde(default)]
+    pub in_reply_to: Option<String>,
+}
+
+/// Identifiant d'email acceptable : « <partie@domaine> », sans espace ni caractère de contrôle.
+pub fn valid_message_id(id: &str) -> bool {
+    let id = id.trim();
+    id.len() <= 250
+        && id.starts_with('<')
+        && id.ends_with('>')
+        && id[1..id.len() - 1].split_once('@').map_or(false, |(a, b)| !a.is_empty() && !b.is_empty())
+        && !id[1..id.len() - 1].chars().any(|c| c.is_whitespace() || c.is_control() || c == '<' || c == '>')
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -243,12 +259,16 @@ pub fn build_email(m: &SmtpMessage) -> Result<lettre::Message, String> {
         .parse()
         .map_err(|_| "Adresse d'expédition invalide.".to_string())?;
     let to: Mailbox = m.to.trim().parse().map_err(|_| "Adresse du destinataire invalide.".to_string())?;
+    let id = m.message_id.as_deref().map(str::trim).filter(|x| valid_message_id(x)).map(str::to_string).unwrap_or_else(|| message_id(m.from_email.trim()));
     let mut b = lettre::Message::builder()
-        .message_id(Some(message_id(m.from_email.trim())))
+        .message_id(Some(id))
         .from(from.clone())
         .reply_to(from.clone())
         .to(to)
         .subject(m.subject.trim());
+    if let Some(parent) = m.in_reply_to.as_deref().map(str::trim).filter(|x| valid_message_id(x)) {
+        b = b.in_reply_to(parent.to_string()).references(parent.to_string());
+    }
     if m.bcc_self {
         b = b.bcc(from);
     }
@@ -350,6 +370,7 @@ mod tests {
             host: "smtp.ionos.fr".into(), port: 465, security: "tls".into(), username: "contact@signal-digital.fr".into(),
             from_name: "Giovani Zunino".into(), from_email: "contact@signal-digital.fr".into(), to: "client@exemple.fr".into(),
             subject: "Votre site — quelques remarques".into(), body: "Bonjour,\nTest.".into(), bcc_self: false, attachments: vec![], sent_copy: None,
+            message_id: None, in_reply_to: None,
         };
         let e = build_email(&m).unwrap();
         let raw = String::from_utf8(e.formatted()).unwrap();
@@ -361,12 +382,21 @@ mod tests {
         assert!(mid.ends_with("@signal-digital.fr>"), "{mid}");
         assert_ne!(message_id("a@signal-digital.fr"), message_id("a@signal-digital.fr"));
         let pdf = SmtpAttachment { filename: "Audit.pdf".into(), content_b64: "JVBERi0xLjQK".into(), mime: "application/pdf".into() };
-        let with = build_email(&SmtpMessage { attachments: vec![pdf], ..SmtpMessage { attachments: vec![], subject: m.subject.clone(), body: m.body.clone(), to: m.to.clone(), from_email: m.from_email.clone(), from_name: m.from_name.clone(), username: m.username.clone(), security: m.security.clone(), host: m.host.clone(), port: m.port, bcc_self: false, sent_copy: None } }).unwrap();
+        let with = build_email(&SmtpMessage { attachments: vec![pdf], ..SmtpMessage { attachments: vec![], subject: m.subject.clone(), body: m.body.clone(), to: m.to.clone(), from_email: m.from_email.clone(), from_name: m.from_name.clone(), username: m.username.clone(), security: m.security.clone(), host: m.host.clone(), port: m.port, bcc_self: false, sent_copy: None, message_id: None, in_reply_to: None } }).unwrap();
         let raw = String::from_utf8(with.formatted()).unwrap();
         assert!(raw.contains("multipart/mixed"));
         assert!(raw.contains("Audit.pdf"));
         let exe = SmtpAttachment { filename: "x.exe".into(), content_b64: "AA==".into(), mime: "application/octet-stream".into() };
-        assert!(build_email(&SmtpMessage { attachments: vec![exe], ..SmtpMessage { attachments: vec![], subject: m.subject.clone(), body: m.body.clone(), to: m.to.clone(), from_email: m.from_email.clone(), from_name: m.from_name.clone(), username: m.username.clone(), security: m.security.clone(), host: m.host.clone(), port: m.port, bcc_self: false, sent_copy: None } }).is_err());
+        assert!(build_email(&SmtpMessage { attachments: vec![exe], ..SmtpMessage { attachments: vec![], subject: m.subject.clone(), body: m.body.clone(), to: m.to.clone(), from_email: m.from_email.clone(), from_name: m.from_name.clone(), username: m.username.clone(), security: m.security.clone(), host: m.host.clone(), port: m.port, bcc_self: false, sent_copy: None, message_id: None, in_reply_to: None } }).is_err());
+        // Relance : même conversation (In-Reply-To / References) et identifiant choisi par l'application.
+        let r = build_email(&SmtpMessage { message_id: Some("<abc.1@signal-digital.fr>".into()), in_reply_to: Some("<first.2@signal-digital.fr>".into()), subject: "Re: x".into(), ..SmtpMessage { attachments: vec![], subject: m.subject.clone(), body: m.body.clone(), to: m.to.clone(), from_email: m.from_email.clone(), from_name: m.from_name.clone(), username: m.username.clone(), security: m.security.clone(), host: m.host.clone(), port: m.port, bcc_self: false, sent_copy: None, message_id: None, in_reply_to: None } }).unwrap();
+        let raw = String::from_utf8(r.formatted()).unwrap();
+        assert!(raw.contains("Message-ID: <abc.1@signal-digital.fr>"), "{raw}");
+        assert!(raw.contains("In-Reply-To: <first.2@signal-digital.fr>"));
+        assert!(raw.contains("References: <first.2@signal-digital.fr>"));
+        // Identifiant invalide (injection d'en-tête) : ignoré.
+        assert!(!valid_message_id("<a@b>\r\nBcc: x@y.fr"));
+        assert!(!valid_message_id("pas-un-id"));
         assert!(build_email(&SmtpMessage { subject: "a\r\nBcc: x@y.fr".into(), ..m }).is_err());
     }
 }

@@ -363,6 +363,8 @@ export interface Draft {
   sent_at: string | null;
   created_at: string;
   updated_at: string;
+  /** Identifiant de l'email envoyé (pour rattacher les relances à la même conversation). */
+  message_id?: string | null;
 }
 
 export interface DraftRow extends Draft {
@@ -381,6 +383,7 @@ async function messageContext(db: Db, c: Candidate): Promise<MessageContext> {
   const audit = await loadAudit(db, c.id);
   return {
     candidate: { ...c, executives: executivesOf(c) },
+    google: (() => { try { return JSON.parse(c.extra)?.google ?? null; } catch { return null; } })(),
     findings: audit?.findings ?? [],
     company: all.company,
     prospecting: all.prospecting,
@@ -742,4 +745,56 @@ export async function clearStaleGoogleData(db: Db, now = new Date()): Promise<nu
     );
   }
   return rows.length;
+}
+
+/** Emails pas encore envoyés qui peuvent être réécrits avec les modèles actuels. */
+export async function pendingEmailRewrites(db: Db): Promise<{ first: number; followUps: number }> {
+  const r = await db.get<{ first: number; follow: number }>(
+    `SELECT SUM(CASE WHEN d.step = 0 THEN 1 ELSE 0 END) AS first, SUM(CASE WHEN d.step IN (1, 2) THEN 1 ELSE 0 END) AS follow
+     FROM outreach_drafts d JOIN prospect_candidates c ON c.id = d.candidate_id
+     WHERE d.channel = 'email' AND c.status != 'oppose' AND ((d.step = 0 AND d.status IN ('brouillon','approuve')) OR (d.step IN (1, 2) AND d.status IN ('planifie','brouillon','approuve')))`,
+  );
+  return { first: r?.first ?? 0, followUps: r?.follow ?? 0 };
+}
+
+/**
+ * Réécrit, avec les modèles actuels, les emails pas encore envoyés : premiers
+ * emails (brouillons ou validés, repassés en brouillon pour relecture) et
+ * relances planifiées ou prêtes (dates inchangées). Rien n'est envoyé.
+ * Les modifications faites à la main dans ces emails sont remplacées.
+ */
+export async function rewritePendingEmails(db: Db, opts: { ctx?: Ctx; onAiSkip?: (why: string) => void } = {}): Promise<{ first: number; followUps: number }> {
+  const rows = await db.all<Draft>(
+    `SELECT d.* FROM outreach_drafts d JOIN prospect_candidates c ON c.id = d.candidate_id
+     WHERE d.channel = 'email' AND c.status != 'oppose' AND ((d.step = 0 AND d.status IN ('brouillon','approuve')) OR (d.step IN (1, 2) AND d.status IN ('planifie','brouillon','approuve')))
+     ORDER BY d.candidate_id, d.step`,
+  );
+  const out = { first: 0, followUps: 0 };
+  const ctxCache = new Map<number, MessageContext>();
+  for (const d of rows) {
+    const c = await getCandidate(db, d.candidate_id!);
+    if (!c) continue;
+    let m = ctxCache.get(c.id);
+    if (!m) { m = await messageContext(db, c); ctxCache.set(c.id, m); }
+    if (d.step === 0) {
+      let subject: string;
+      let body: string;
+      const ai = opts.ctx ? await aiDraftTexts(opts.ctx, m, m.google) : null;
+      if (ai?.texts) {
+        subject = ai.texts.email_subject;
+        body = `${ai.texts.email_body}\n\nBien cordialement,\n${m.signature}\n\n—\n${optoutMention(m.company.trade_name || m.company.manager, m.company.email)}`;
+      } else {
+        if (ai?.skipped && ai.skipped !== 'IA désactivée') opts.onAiSkip?.(ai.skipped);
+        ({ subject, body } = buildEmail(m) as { subject: string; body: string });
+      }
+      await db.run("UPDATE outreach_drafts SET subject = ?, body = ?, status = 'brouillon', approved_at = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?", [subject, body, d.id]);
+      out.first++;
+    } else {
+      const first = await db.get<{ subject: string | null }>("SELECT subject FROM outreach_drafts WHERE candidate_id = ? AND channel = 'email' AND step = 0 AND status = 'envoye' ORDER BY sent_at DESC LIMIT 1", [c.id]);
+      const f = buildFollowUp(m, d.step as 1 | 2, first?.subject ?? (d.subject ?? '').replace(/^re\s*:\s*/i, ''), today());
+      await db.run("UPDATE outreach_drafts SET subject = ?, body = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?", [f.subject, f.body, d.id]);
+      out.followUps++;
+    }
+  }
+  return out;
 }

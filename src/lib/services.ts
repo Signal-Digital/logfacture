@@ -31,6 +31,10 @@ export interface SmtpMessage {
   attachments?: { filename: string; content_b64: string; mime: string }[];
   /** Serveur IMAP où ranger une copie dans « Envoyés ». */
   sent_copy?: { host: string; port: number } | null;
+  /** Identifiant de l'email (« <…@domaine> »). */
+  message_id?: string | null;
+  /** Relance : identifiant du premier email (même conversation). */
+  in_reply_to?: string | null;
 }
 
 export interface SmtpSendReport {

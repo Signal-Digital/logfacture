@@ -190,9 +190,8 @@ export async function purgeExpiredCandidates(db: Db, ids: number[], todayIso: st
 /** Mention ajoutée à chaque email de prospection (information et droit d'opposition). */
 export function optoutMention(senderName: string, senderEmail: string): string {
   return (
-    `Vous recevez ce message car l'activité de votre entreprise correspond aux services de ${senderName}. ` +
-    `Vos coordonnées professionnelles proviennent de sources publiques (annuaire des entreprises, votre site). ` +
-    `Pour ne plus être contacté, répondez simplement « STOP » ou écrivez à ${senderEmail} : votre demande sera prise en compte immédiatement.`
+    `Message envoyé par ${senderName} à votre adresse professionnelle (sources publiques : annuaire des entreprises, votre site). ` +
+    `Pour ne plus être contacté, répondez « STOP » ou écrivez à ${senderEmail}.`
   );
 }
 

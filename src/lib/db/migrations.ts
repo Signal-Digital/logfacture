@@ -898,6 +898,13 @@ CREATE INDEX idx_inbox_status ON inbox_messages(status, received_at);
 CREATE INDEX idx_inbox_candidate ON inbox_messages(candidate_id);
 `,
   },
+  {
+    version: 11,
+    name: 'identifiant des emails de prospection (relances dans la même conversation)',
+    sql: `
+ALTER TABLE outreach_drafts ADD COLUMN message_id TEXT;
+`,
+  },
 ];
 
 export async function migrate(db: Db): Promise<number> {

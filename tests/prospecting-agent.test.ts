@@ -253,8 +253,13 @@ describe('agent de prospection — tournée complète', () => {
     const email = drafts.find((d) => d.channel === 'email')!;
     expect(email.recipient).toBe('contact@boulangeriemartin.fr');
     expect(email.body).toMatch(/^Bonjour Paul Martin,/);
-    expect(email.body).toContain("votre site n'est pas adapté aux téléphones");
-    expect(email.body).toContain('https://calendar.app.google/rdv-signal');
+    // Premier contact : une observation formulée comme une piste, une question simple, pas de lien ni d'alarme.
+    expect(email.body).toContain("Boulangerie Martin : il s'affiche mal sur téléphone");
+    expect(email.body).toContain('Voulez-vous que je vous les envoie ?');
+    expect(email.body).not.toContain('https://calendar.app.google/rdv-signal');
+    expect(email.body).not.toMatch(/perdre des clients|concurrents|non sécurisé|CNIL|obligatoires/i);
+    expect(email.subject).not.toMatch(/améliorer|remarques/i);
+    expect(email.body.split('\n—\n')[0].split(/\s+/).length).toBeLessThan(110);
     expect(email.body).toContain('STOP');
     if (process.env.APERCU) for (const d of drafts) console.log(`\n===== ${d.channel} =====\n${d.subject ?? ''}\n${d.body}`);
     const li = drafts.find((d) => d.channel === 'linkedin')!;

@@ -10,6 +10,8 @@ import { optoutMention } from './compliance';
 import { displayName } from './sirene';
 
 export interface MessageContext {
+  /** Note et nombre d'avis Google (s'ils sont connus). */
+  google?: { rating: number | null; reviews: number | null } | null;
   candidate: {
     id: number;
     name: string;
@@ -32,15 +34,6 @@ export interface DraftText {
   step: number;
   subject: string | null;
   body: string;
-}
-
-function domain(url: string | null): string {
-  if (!url) return '';
-  try {
-    return new URL(url).hostname.replace(/^www\./, '');
-  } catch {
-    return url;
-  }
 }
 
 function pick<T>(arr: T[], seed: number): T {
@@ -74,80 +67,114 @@ function senderLine(m: MessageContext): string {
   return `Je suis ${who}, ${m.prospecting.sender_title}${m.company.trade_name && m.company.trade_name !== who ? ` (${m.company.trade_name})` : ''}.`;
 }
 
-function rdvLines(m: MessageContext): string[] {
+/**
+ * Constats formulés pour un premier contact : une observation présentée comme
+ * une piste, jamais comme un reproche. Les sujets anxiogènes (sécurité,
+ * obligations légales, CNIL, note Google) sont réservés à l'échange ou à l'audit.
+ */
+const SOFT: Record<string, (city: string) => string> = {
+  site_down: () => "il ne s'ouvrait pas quand j'ai voulu le consulter",
+  noindex: () => "un réglage empêche sa page d'accueil d'apparaître dans Google",
+  no_viewport: () => "il s'affiche mal sur téléphone, alors que c'est souvent là que vos clients vous cherchent",
+  slow_server: () => 'il met un peu de temps à s’ouvrir sur téléphone',
+  psi_perf_low: () => 'il met un peu de temps à s’ouvrir sur téléphone',
+  heavy_page: () => 'il met un peu de temps à s’ouvrir sur téléphone',
+  no_contact: () => 'on ne trouve pas facilement comment vous contacter depuis ses pages',
+  old_copyright: () => 'il mériterait sans doute un petit coup de jeune',
+  outdated_cms: () => 'il mériterait sans doute un petit coup de jeune',
+  site_builder: (city) => `quelques réglages simples l'aideraient à mieux ressortir sur Google${city ? ` pour les recherches à ${city}` : ''}`,
+  thin_content: (city) => `quelques réglages simples l'aideraient à mieux ressortir sur Google${city ? ` pour les recherches à ${city}` : ''}`,
+  no_title: (city) => `quelques réglages simples l'aideraient à mieux ressortir sur Google${city ? ` pour les recherches à ${city}` : ''}`,
+  bad_title: (city) => `quelques réglages simples l'aideraient à mieux ressortir sur Google${city ? ` pour les recherches à ${city}` : ''}`,
+  no_local_signal: (city) => `quelques réglages simples l'aideraient à mieux ressortir sur Google${city ? ` pour les recherches à ${city}` : ''}`,
+  no_meta_description: (city) => `quelques réglages simples l'aideraient à mieux ressortir sur Google${city ? ` pour les recherches à ${city}` : ''}`,
+  no_h1: (city) => `quelques réglages simples l'aideraient à mieux ressortir sur Google${city ? ` pour les recherches à ${city}` : ''}`,
+  psi_seo_low: (city) => `quelques réglages simples l'aideraient à mieux ressortir sur Google${city ? ` pour les recherches à ${city}` : ''}`,
+}
+
+/** Observations « douces » sur le site (sujet sous-entendu : « il » = le site), la plus parlante d'abord, sans doublon. */
+export function softObservations(findings: Finding[], city: string | null, n = 1): string[] {
+  const sorted = [...findings].filter((f) => SOFT[f.code]).sort((a, b) => SEVERITY_ORDER[b.severity] - SEVERITY_ORDER[a.severity]);
   const out: string[] = [];
-  if (m.prospecting.booking_url) out.push(`Vous pouvez choisir directement le créneau qui vous arrange ici : ${m.prospecting.booking_url}`);
-  if (m.slots.length >= 2) out.push(`${m.prospecting.booking_url ? 'Ou, si vous préférez, je vous propose' : 'Je vous propose par exemple'} ${m.slots[0]} ou ${m.slots[1]}.`);
-  else if (!m.prospecting.booking_url) out.push('Dites-moi simplement le moment qui vous convient.');
+  for (const f of sorted) {
+    const t = SOFT[f.code](city ?? '');
+    if (!out.includes(t)) out.push(t);
+    if (out.length >= n) break;
+  }
   return out;
 }
 
-function list(items: string[]): string {
-  return items.map((x, i) => `– ${x}${i === items.length - 1 ? '.' : ' ;'}`).join('\n');
+/** Point positif vérifiable pour ouvrir le message (avis Google), sinon rien. */
+export function positiveOpener(google: MessageContext['google']): string | null {
+  if (!google || google.rating == null || (google.reviews ?? 0) < 10 || google.rating < 4.4) return null;
+  return `Vos avis Google sont excellents (${String(google.rating).replace('.', ',')}/5)`;
 }
 
+/**
+ * Premier email : court, une seule observation formulée comme une piste,
+ * et une question à laquelle on répond par « oui » (pas de lien ni de rendez-vous imposé).
+ */
 export function buildEmail(m: MessageContext): DraftText {
   const c = m.candidate;
   const name = displayName(c);
   const city = c.city ?? '';
-  const metier = c.naf_label || 'entreprise';
-  const pitches = topPitches(m.findings);
   const seed = c.id;
   const noSite = c.website_status === 'absent' || !c.website;
-  const unchecked = c.website_status === 'a_verifier';
+  const obs = noSite ? null : softObservations(m.findings, c.city)[0];
+  const good = positiveOpener(m.google);
   const subject = noSite
-    ? pick([`${name} : vos clients vous cherchent sur Google`, `Être trouvé sur Google${city ? ` à ${city}` : ''} — ${name}`, `Un site Internet pour ${name} ?`], seed)
-    : pick([`${name} : ${pitches.length > 1 ? 'deux points' : 'un point'} à améliorer sur votre site`, `Votre site ${domain(c.website)} — quelques remarques`, `${name} — votre visibilité sur Google${city ? ` à ${city}` : ''}`], seed);
-  const lines: string[] = [greeting(c), '', senderLine(m)];
+    ? pick([`Question au sujet de ${name}`, `${name}${city ? ` à ${city}` : ''}`, `${name} sur Google`], seed)
+    : pick([`Question sur le site de ${name}`, `${name}${city ? ` à ${city}` : ''}`, `Le site de ${name}`], seed);
+  const lines: string[] = [greeting(c), '', senderLine(m), ''];
   if (noSite) {
     lines.push(
-      `Je n'ai pas trouvé de site Internet pour ${name}. Aujourd'hui, la plupart des clients qui cherchent un professionnel${metier !== 'entreprise' ? ` (${metier})` : ''}${city ? ` à ${city}` : ''} commencent par Google : sans site, ces demandes partent chez vos concurrents.`,
+      `${good ? `${good}, mais je n'ai pas trouvé de site Internet pour ${name}.` : `Je n'ai pas trouvé de site Internet pour ${name}.`} Beaucoup de clients regardent sur Internet avant d'appeler : un site simple pourrait vous apporter quelques demandes de plus.`,
       '',
-      `Mon métier : ${m.prospecting.pitch}. Un site simple, rapide et bien référencé peut être en ligne en quelques semaines, pour un budget adapté à une TPE.`,
+      "Est-ce un sujet qui vous intéresse ? Si oui, je peux vous envoyer quelques idées concrètes, gratuitement et sans engagement.",
     );
-  } else if (unchecked || !pitches.length) {
+  } else if (obs) {
     lines.push(
-      `Je me suis intéressé à ${name}${city ? `, à ${city},` : ''} et à sa présence en ligne (${domain(c.website)}).`,
+      `${good ? `${good}. ` : ''}J'ai regardé le site de ${name} : ${obs}.`,
       '',
-      `Mon métier : ${m.prospecting.pitch}. Je réalise gratuitement un court audit de votre site (vitesse, affichage mobile, référencement local) avec des pistes concrètes.`,
-    );
-  } else {
-    lines.push(
-      `En visitant le site de ${name} (${domain(c.website)}), j'ai relevé ${pitches.length > 1 ? 'deux points qui vous font' : 'un point qui vous fait'} probablement perdre des clients :`,
-      '',
-      list(pitches.length ? pitches : ['quelques améliorations simples pour être mieux placé sur Google']),
-      '',
-      `Ce sont des corrections que je réalise régulièrement : ${m.prospecting.pitch}.`,
-    );
-  }
-  lines.push('', "Seriez-vous d'accord pour un échange de 20 minutes ? Je vous montrerai ce que j'ai observé et ce qu'il est possible d'améliorer, sans engagement.", ...rdvLines(m), '', 'Bien cordialement,', m.signature, '', '—', optoutMention(m.company.trade_name || m.company.manager, m.company.email));
-  return { channel: 'email', step: 0, subject, body: lines.join('\n') };
-}
-
-export function buildFollowUp(m: MessageContext, step: 1 | 2, firstSubject: string, firstSentOn: string): DraftText {
-  const c = m.candidate;
-  const name = displayName(c);
-  const date = firstSentOn.slice(0, 10).split('-').reverse().join('/');
-  const pitch = topPitches(m.findings, 1)[0];
-  const lines: string[] = [greeting(c), ''];
-  if (step === 1) {
-    lines.push(
-      `Je me permets de revenir vers vous au sujet de mon message du ${date}${c.website ? ` concernant le site de ${name}` : ` concernant la présence en ligne de ${name}`}.`,
-      pitch ? `Pour rappel, ${pitch}.` : '',
-      '',
-      "Un court échange de 20 minutes vous conviendrait-il ?",
-      ...rdvLines(m),
+      "J'ai noté deux ou trois pistes simples pour améliorer cela. Voulez-vous que je vous les envoie ? C'est gratuit et sans engagement.",
     );
   } else {
     lines.push(
-      `Dernier message de ma part au sujet de ${c.website ? 'votre site' : 'votre visibilité sur Google'}.`,
-      "Si le sujet n'est pas d'actualité, aucun souci : répondez simplement « plus tard » et je ne vous relancerai pas.",
+      `${good ? `${good}. ` : ''}J'ai regardé le site de ${name} et j'ai noté quelques idées simples pour vous apporter davantage de demandes via Google.`,
       '',
-      ...(m.prospecting.booking_url ? [`Si vous souhaitez en parler, voici mon agenda : ${m.prospecting.booking_url}`] : ['Si vous souhaitez en parler, répondez simplement à ce message.']),
+      "Voulez-vous que je vous les envoie ? C'est gratuit et sans engagement.",
     );
   }
   lines.push('', 'Bien cordialement,', m.signature, '', '—', optoutMention(m.company.trade_name || m.company.manager, m.company.email));
-  return { channel: 'email', step, subject: `Re: ${firstSubject}`, body: lines.filter((l, i, a) => !(l === '' && a[i - 1] === '')).join('\n') };
+  return { channel: 'email', step: 0, subject, body: lines.join('\n') };
+}
+
+/** Relances : courtes, dans la même conversation que le premier email. */
+export function buildFollowUp(m: MessageContext, step: 1 | 2, firstSubject: string, firstSentOn: string): DraftText {
+  void firstSentOn;
+  const c = m.candidate;
+  const name = displayName(c);
+  const noSite = c.website_status === 'absent' || !c.website;
+  const obs = noSite ? null : softObservations(m.findings, c.city)[0];
+  const lines: string[] = [greeting(c), ''];
+  if (step === 1) {
+    lines.push(
+      `Je me permets de revenir vers vous, au cas où mon message serait passé inaperçu.${obs ? ` Je vous écrivais au sujet du site de ${name} : ${obs}.` : noSite ? ` Il concernait la présence en ligne de ${name}.` : ''}`,
+      '',
+      m.prospecting.booking_url
+        ? `Si le sujet vous intéresse, je peux vous envoyer mes idées par email, ou nous pouvons en parler un quart d'heure au téléphone : ${m.prospecting.booking_url}`
+        : 'Si le sujet vous intéresse, je peux vous envoyer mes idées par email, ou vous appeler un quart d’heure au moment qui vous arrange.',
+    );
+  } else {
+    lines.push(
+      `Je ne veux pas vous encombrer : c'est mon dernier message à ce sujet.`,
+      `Si un jour vous souhaitez ${noSite ? 'être plus visible sur Google' : 'améliorer votre site'}, il vous suffit de répondre à cet email.`,
+      '',
+      'Bonne continuation,',
+    );
+  }
+  lines.push('', ...(step === 2 ? [] : ['Bien cordialement,']), m.signature, '', '—', optoutMention(m.company.trade_name || m.company.manager, m.company.email));
+  return { channel: 'email', step, subject: `Re: ${firstSubject.replace(/^(re|tr|fwd?)\s*:\s*/i, '')}`, body: lines.filter((l, i, a) => !(l === '' && a[i - 1] === '')).join('\n') };
 }
 
 /** Note d'invitation LinkedIn (300 caractères au maximum) + message après acceptation. */
@@ -158,14 +185,14 @@ export function buildLinkedIn(m: MessageContext): DraftText {
   const who = m.company.manager || m.company.trade_name;
   let note = `Bonjour${first ? ` ${first}` : ''}, je suis ${who}, ${m.prospecting.sender_title}. ${c.website && c.website_status !== 'absent' ? `J'ai regardé le site de ${name} et noté quelques pistes simples pour attirer plus de clients via Google.` : `Je m'intéresse aux entreprises de ${c.city ?? 'votre région'} et j'aurais une idée pour la visibilité en ligne de ${name}.`} Au plaisir d'échanger !`;
   if (note.length > 300) note = note.slice(0, 297).replace(/\s+\S*$/, '') + '…';
-  const pitches = topPitches(m.findings);
+  const obs = softObservations(m.findings, c.city)[0];
   const after = [
     `Merci pour la connexion${first ? ` ${first}` : ''} !`,
     '',
     c.website && c.website_status !== 'absent'
-      ? `En regardant le site de ${name}, j'ai remarqué que ${pitches.join(', et que ') || 'quelques réglages simples amélioreraient votre référencement'}.`
-      : `Je n'ai pas trouvé de site pour ${name} : c'est souvent là que des clients potentiels sont perdus.`,
-    `Je propose un échange de 20 minutes, sans engagement, pour vous montrer ce qui peut être amélioré.`,
+      ? `J'ai regardé le site de ${name} : ${obs ?? "quelques réglages simples l'aideraient à mieux ressortir sur Google"}.`
+      : `Je n'ai pas trouvé de site Internet pour ${name} ; beaucoup de clients regardent sur Internet avant d'appeler.`,
+    `J'ai quelques idées simples à ce sujet : voulez-vous que je vous les partage ? C'est sans engagement.`,
     ...(m.prospecting.booking_url ? [`Mon agenda : ${m.prospecting.booking_url}`] : []),
   ].join('\n');
   return { channel: 'linkedin', step: 0, subject: null, body: `INVITATION (à coller dans « Ajouter une note », 300 caractères max) :\n${note}\n\nMESSAGE APRÈS ACCEPTATION :\n${after}` };

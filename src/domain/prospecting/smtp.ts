@@ -30,6 +30,13 @@ export interface SmtpAttachment {
   mime: string;
 }
 
+/** Identifiant unique d'email au nom du domaine d'expédition. */
+export function newMessageId(fromEmail: string): string {
+  const domain = (fromEmail.split('@')[1] || 'signal-desk.local').trim().toLowerCase().replace(/[^a-z0-9.-]/g, '') || 'signal-desk.local';
+  const rnd = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('');
+  return `<${new Date().toISOString().replace(/\D/g, '').slice(0, 14)}.${rnd}@${domain}>`;
+}
+
 async function message(ctx: Ctx, to: string, subject: string, body: string, attachments: SmtpAttachment[] = []) {
   const s = await getAllSettings(ctx.db);
   const e = s.email;
@@ -81,7 +88,21 @@ export async function sendDraftBySmtp(ctx: Ctx, draftId: number, opts: { attachm
   const st = await smtpStatus(ctx);
   if (!st.ready) throw new BusinessError(st.reason!);
   await assertDeliverable(ctx, d.recipient);
-  const report = await ctx.services!.smtpSend(await message(ctx, d.recipient, d.subject ?? '', d.body, opts.attachments));
+  const msg = await message(ctx, d.recipient, d.subject ?? '', d.body, opts.attachments);
+  // Relance : rattachée au premier email (même conversation). Sans premier email identifié, pas de faux « Re: ».
+  let subject = msg.subject;
+  let inReplyTo: string | null = null;
+  if (d.step > 0) {
+    const first = await ctx.db.get<{ message_id: string | null }>(
+      "SELECT message_id FROM outreach_drafts WHERE candidate_id = ? AND channel = 'email' AND step = 0 AND status = 'envoye' AND message_id IS NOT NULL ORDER BY sent_at DESC LIMIT 1",
+      [d.candidate_id],
+    );
+    inReplyTo = first?.message_id ?? null;
+    if (!inReplyTo) subject = subject.replace(/^re\s*:\s*/i, '');
+  }
+  const messageId = newMessageId(msg.from_email);
+  const report = await ctx.services!.smtpSend({ ...msg, subject, message_id: messageId, in_reply_to: inReplyTo });
+  await ctx.db.run('UPDATE outreach_drafts SET message_id = ? WHERE id = ?', [messageId, draftId]);
   const sentCopy = report ? report.sent_copy : null;
   const warning = report && report.sent_copy_error ? `Email bien envoyé, mais copie non rangée dans « Envoyés » : ${report.sent_copy_error}` : null;
   await markDraftSent(ctx, draftId, { note: `Envoyé directement par Signal Desk (SMTP)${sentCopy ? ` — copie dans « ${sentCopy} »` : ''}.` });
