@@ -9,11 +9,43 @@ import { useApp, useData } from '../../core/app';
 import { Alert, Badge, Button, Card, Field, Progress, Switch } from '../../components/ui';
 import { patchSetting } from '@/domain/settings';
 import { CLAUDE_PRICES, monthUsage } from '@/domain/prospecting/usage';
-import { sendTestEmail } from '@/domain/prospecting/smtp';
+import { sendTestEmail, sendingStats } from '@/domain/prospecting/smtp';
 import { diagnoseDomain, type DiagItem } from '@/domain/prospecting/deliverability';
 import { inboxStatus, syncInbox } from '@/domain/prospecting/inbox';
 import { formatDateTime } from '@/lib/format';
 import type { SecretName } from '@/lib/services';
+
+/** Email d'essai vers l'adresse de son choix (adresse perso…), éventuellement sous forme d'exemple de prospection. */
+function TestEmail({ enabled, own }: { enabled: boolean; own: string }) {
+  const { ctx, run, toast } = useApp();
+  const [to, setTo] = useState('');
+  const [sample, setSample] = useState(true);
+  const { data: stats } = useData((c) => sendingStats(c), []);
+  const send = async () => {
+    const r = await run(() => sendTestEmail(ctx, { to, sample }));
+    if (r) {
+      toast(`Email d'essai envoyé à ${r.to} : vérifiez la boîte de réception, et les indésirables (spam) s'il n'y est pas d'ici quelques minutes${r.sentCopy ? ` ; copie rangée dans « ${r.sentCopy} »` : ''}.`, 'success');
+      if (r.warning) toast(r.warning, 'error');
+    }
+  };
+  return (
+    <div className="col" style={{ gap: 8, padding: 12, border: '1px solid var(--border, #e5e7eb)', borderRadius: 8 }}>
+      <b>Tester l'envoi</b>
+      <div className="row wrap" style={{ gap: 8, alignItems: 'center' }}>
+        <input className="input" type="email" value={to} onChange={(x) => setTo(x.target.value)} placeholder={own ? `Votre adresse perso (sinon : ${own})` : 'Votre adresse perso'} style={{ flex: 1, minWidth: 240 }} />
+        <Button icon={Send} disabled={!enabled} onClick={send}>Envoyer un email d'essai</Button>
+      </div>
+      <label className="check small"><input type="checkbox" checked={sample} onChange={(x) => setSample(x.target.checked)} /> Envoyer un exemple d'email de prospection (entreprise fictive), pour voir exactement ce que reçoivent vos prospects</label>
+      {!enabled && <span className="small muted">Activez d'abord l'envoi direct ci-dessus.</span>}
+      {stats && stats.smtp + stats.manual > 0 && (
+        <Alert tone={stats.manual > 0 ? 'warning' : 'info'}>
+          30 derniers jours : <b>{stats.smtp}</b> email(s) de prospection envoyé(s) directement par Signal Desk, <b>{stats.manual}</b> marqué(s) « envoyé » après « Ouvrir dans ma messagerie ».
+          {stats.manual > 0 && <> Ces derniers ne sont partis que si vous avez cliqué sur « Envoyer » dans votre logiciel de messagerie : vérifiez-les dans son dossier « Envoyés ».</>}
+        </Alert>
+      )}
+    </div>
+  );
+}
 
 function SecretField({ name, label, placeholder, help }: { name: SecretName; label: string; placeholder: string; help?: React.ReactNode }) {
   const { ctx, run, confirm } = useApp();
@@ -36,7 +68,7 @@ function SecretField({ name, label, placeholder, help }: { name: SecretName; lab
 }
 
 export function ServicesTab() {
-  const { settings, ctx, run, reloadSettings, platform, toast } = useApp();
+  const { settings, ctx, run, reloadSettings, platform } = useApp();
   const { data: usage } = useData((c) => monthUsage(c.db), []);
   const { data: lastPlaces } = useData((c) => c.db.get<{ at: string; ok: number; error: string | null }>("SELECT at, ok, error FROM api_usage WHERE service = 'places' ORDER BY id DESC LIMIT 1"), []);
   const e = settings.email;
@@ -73,8 +105,8 @@ export function ServicesTab() {
           <Switch checked={e.save_sent_copy !== false} onChange={(v) => saveEmail({ save_sent_copy: v })} label={<span>Ranger une copie de chaque email envoyé dans le dossier <b>« Envoyés »</b> de ma boîte (via le serveur de réception <b>{e.imap_host || 'non renseigné'}</b>, carte « Lecture des réponses »)</span>} />
           <div><Button onClick={() => saveEmail({ smtp_host: smtp.host, smtp_port: smtp.port, smtp_security: smtp.security, smtp_user: smtp.user, smtp_from: smtp.from, smtp_bcc_self: smtp.bcc })}>Enregistrer le serveur</Button></div>
           <SecretField name="smtp_password" label="Mot de passe de la boîte mail" placeholder="Mot de passe de votre adresse IONOS" help="Le même que pour votre webmail IONOS." />
-          <div><Button icon={Send} disabled={!e.smtp_enabled} onClick={async () => { const r = await run(() => sendTestEmail(ctx)); if (r) { toast(`Email d'essai envoyé à ${r.to} : vérifiez votre boîte de réception${r.sentCopy ? ` et le dossier « ${r.sentCopy} »` : ''}.`, 'success'); if (r.warning) toast(r.warning, 'error'); } }}>Envoyer un email d'essai</Button></div>
-          <div className="small muted">Les emails envoyés ainsi n'apparaissent pas dans le dossier « Envoyés » de votre webmail : ils sont enregistrés dans la fiche du prospect (chronologie). Envoyez au plus 20 à 30 emails par jour pour préserver la réputation de votre adresse.</div>
+          <TestEmail enabled={e.smtp_enabled} own={(e.smtp_from || e.smtp_user).trim()} />
+          <div className="small muted">Chaque email envoyé est enregistré dans la fiche du prospect (chronologie) et, si l'option ci-dessus est active, rangé dans le dossier « Envoyés » de votre boîte. Envoyez au plus 20 à 30 emails par jour pour préserver la réputation de votre adresse.</div>
         </div>
       </Card>
 

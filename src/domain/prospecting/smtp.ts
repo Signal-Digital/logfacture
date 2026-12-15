@@ -8,6 +8,19 @@ import { getAllSettings } from '../settings';
 import { findOptout } from './compliance';
 import { getCandidate, markDraftSent, type Draft, type DraftRow } from './candidates';
 import { assertDeliverable } from './deliverability';
+import { buildEmail, defaultSignature, type MessageContext } from './messages';
+
+/** Bilan des emails de prospection marqués envoyés : partis par Signal Desk (SMTP) ou via votre messagerie. */
+export async function sendingStats(ctx: Ctx, days = 30): Promise<{ smtp: number; manual: number }> {
+  const since = new Date(Date.now() - days * 86400000).toISOString();
+  const r = await ctx.db.get<{ smtp: number; manual: number }>(
+    `SELECT SUM(CASE WHEN notes LIKE '%Envoyé directement par Signal Desk (SMTP)%' THEN 1 ELSE 0 END) AS smtp,
+            SUM(CASE WHEN notes LIKE '%Envoyé directement par Signal Desk (SMTP)%' THEN 0 ELSE 1 END) AS manual
+     FROM activities WHERE type = 'email' AND (title = 'Email de prospection envoyé' OR title LIKE 'Relance n° %') AND created_at >= ?`,
+    [since],
+  );
+  return { smtp: r?.smtp ?? 0, manual: r?.manual ?? 0 };
+}
 
 export interface SmtpStatus {
   ready: boolean;
@@ -56,13 +69,33 @@ async function message(ctx: Ctx, to: string, subject: string, body: string, atta
   };
 }
 
-/** Email d'essai envoyé à votre propre adresse. */
-export async function sendTestEmail(ctx: Ctx): Promise<{ to: string; sentCopy: string | null; warning: string | null }> {
+/**
+ * Email d'essai, à votre adresse d'expédition ou à l'adresse de votre choix
+ * (adresse perso…). Avec `sample`, c'est un exemple d'email de prospection
+ * (entreprise fictive) : vous voyez exactement ce que reçoivent vos prospects.
+ */
+export async function sendTestEmail(ctx: Ctx, opts: { to?: string; sample?: boolean } = {}): Promise<{ to: string; sentCopy: string | null; warning: string | null }> {
   const st = await smtpStatus(ctx);
   if (!st.ready) throw new BusinessError(st.reason!);
   const s = await getAllSettings(ctx.db);
-  const to = (s.email.smtp_from || s.email.smtp_user).trim();
-  const report = await ctx.services!.smtpSend(await message(ctx, to, 'Signal Desk — test d’envoi', "Ceci est un email d'essai envoyé par Signal Desk. L'envoi direct de vos emails de prospection fonctionne."));
+  const to = (opts.to?.trim() || s.email.smtp_from || s.email.smtp_user).trim();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) throw new BusinessError("Adresse de test invalide.");
+  let subject = 'Signal Desk — test d’envoi';
+  let body = `Ceci est un email d'essai envoyé par Signal Desk depuis ${(s.email.smtp_from || s.email.smtp_user).trim()} (serveur ${s.email.smtp_host}).\n\nSi vous le lisez, l'envoi direct de vos emails de prospection fonctionne. Vérifiez aussi qu'il n'est pas arrivé dans les indésirables (spam).`;
+  if (opts.sample) {
+    const m: MessageContext = {
+      candidate: { id: 1, name: 'BOULANGERIE EXEMPLE', enseigne: 'Boulangerie Exemple', city: 'Lyon', naf_label: null, website: null, website_status: 'absent', executives: [{ first_name: 'Paul', last_name: 'Exemple', role: 'Gérant' }] },
+      findings: [],
+      company: s.company,
+      prospecting: s.prospecting,
+      signature: defaultSignature(s.company, s.email.signature, s.prospecting),
+      slots: [],
+    };
+    const e = buildEmail(m);
+    subject = `[EXEMPLE] ${e.subject}`;
+    body = e.body;
+  }
+  const report = await ctx.services!.smtpSend({ ...(await message(ctx, to, subject, body)), message_id: newMessageId((s.email.smtp_from || s.email.smtp_user).trim()) });
   return { to, sentCopy: report ? report.sent_copy : null, warning: report && report.sent_copy_error ? `Email d'essai envoyé, mais copie non rangée dans « Envoyés » : ${report.sent_copy_error}` : null };
 }
 

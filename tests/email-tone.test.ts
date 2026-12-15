@@ -73,3 +73,27 @@ describe('ton des emails et relances dans la même conversation', () => {
     expect(f2.body).toContain('dernier message');
   });
 });
+
+describe("email d'essai", () => {
+  it("vers une adresse perso, sous forme d'exemple de prospection ; bilan des envois", async () => {
+    const { ctx, svc, id } = await setup();
+    const { sendTestEmail, sendingStats } = await import('@/domain/prospecting/smtp');
+    const r = await sendTestEmail(ctx, { to: 'giovani.perso@gmail.com', sample: true });
+    expect(r.to).toBe('giovani.perso@gmail.com');
+    expect(svc.mails[0].to).toBe('giovani.perso@gmail.com');
+    expect(svc.mails[0].subject).toMatch(/^\[EXEMPLE\] /);
+    expect(svc.mails[0].body).toContain('Boulangerie Exemple');
+    expect(svc.mails[0].message_id).toMatch(/@signal-digital\.fr>$/);
+    await sendTestEmail(ctx);
+    expect(svc.mails[1].to).toBe('contact@signal-digital.fr');
+    await expect(sendTestEmail(ctx, { to: 'pas une adresse' })).rejects.toThrow(/invalide/);
+    // Un email envoyé par SMTP, un marqué « envoyé » à la main.
+    const first = (await listDrafts(ctx.db, { candidateId: id })).find((d) => d.channel === 'email' && d.step === 0)!;
+    await sendDraftBySmtp(ctx, first.id);
+    const { markDraftSent } = await import('@/domain/prospecting/candidates');
+    const f = (await listDrafts(ctx.db, { candidateId: id, status: 'planifie' })).find((d) => d.step === 1)!;
+    await ctx.db.run("UPDATE outreach_drafts SET status = 'brouillon' WHERE id = ?", [f.id]);
+    await markDraftSent(ctx, f.id);
+    expect(await sendingStats(ctx)).toEqual({ smtp: 1, manual: 1 });
+  });
+});

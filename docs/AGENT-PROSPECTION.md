@@ -60,6 +60,11 @@ Les appels à Claude et à Google partent de la partie native de l'application, 
 - **Diagnostic d'envoi** : contrôle SPF, DKIM (sélecteurs courants, dont IONOS), DMARC et MX de votre domaine, avec la correction à faire chez l'hébergeur.
 - **Relances du jour en un clic** (Messages → À envoyer) : liste cochable avec aperçu, envoi groupé (une pause de 3 s entre deux emails), adresses invalides écartées, bilan affiché.
 
+### v0.12.1 — Tester l'envoi
+
+- Paramètres de l'agent → Services connectés → « Tester l'envoi » : email d'essai vers l'adresse de votre choix (adresse perso…), éventuellement sous la forme d'un exemple d'email de prospection (entreprise fictive, objet préfixé « [EXEMPLE] »).
+- Bilan des 30 derniers jours : emails de prospection envoyés directement par Signal Desk (SMTP) et emails seulement marqués « envoyé » après « Ouvrir dans ma messagerie » (ceux-ci ne sont partis que si vous avez cliqué sur « Envoyer » dans votre logiciel de messagerie).
+
 ### v0.12.0 — Ton des emails de prospection
 
 - Premier email plus court (50 à 90 mots) et plus doux : un point positif s'il est vérifiable (avis Google), **une seule** observation présentée comme une piste, et une question simple (« Voulez-vous que je vous envoie mes idées ? »). Plus de lien d'agenda ni de créneaux dans le premier email, plus d'arguments anxiogènes (sécurité, obligations légales, CNIL, « vous perdez des clients ») : ils sont réservés à l'échange.
