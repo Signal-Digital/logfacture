@@ -32,7 +32,7 @@ Numéro unique et chronologique ; date d'émission ; date de prestation si rense
 
 ## Encaissements, déclarations
 
-- Les micro-entrepreneurs déclarent en principe le chiffre d'affaires **encaissé** : utilisez la page Paiements (export CSV) comme base du livre des recettes. Le registre des achats n'est pas géré par Signal Desk.
+- Les micro-entrepreneurs déclarent en principe le chiffre d'affaires **encaissé** : le **livre des recettes** est édité depuis Ma micro-entreprise (PDF ou CSV), à partir des paiements enregistrés : ordre chronologique, date, client, nature, montant, mode de règlement et facture justificative, totaux mensuels et annuel. Le registre des achats n'est pas géré par Signal Desk.
 - Espèces : plafonds légaux (à vérifier selon le client) — rappel affiché lors de la saisie.
 
 ## Conservation et archivage

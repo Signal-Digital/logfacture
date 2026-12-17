@@ -63,8 +63,10 @@ Commercial → **Agent de prospection** (mode d'emploi complet : AGENT-PROSPECTI
 ## Ce qui compte dans le « chiffre signé »
 
 Chaque signature compte une seule fois : **devis accepté**, **contrat signé** (trame de contrat ou
-contrat importé — paiement unique : prix total ; récurrent : valeur de l'engagement, par exemple
-149 € × 12 mois), ou **affaire gagnée** sans devis ni contrat (ci-dessous).
+contrat importé — paiement unique : prix total, le jour de la signature ; récurrent : **chaque échéance
+à sa date**, pendant la durée d'engagement, à partir de la date de début du contrat — un contrat à
+149 €/mois compte 149 € dans le chiffre signé de chaque mois, pas 149 € × 12 d'un coup), ou **affaire
+gagnée** sans devis ni contrat (ci-dessous). Le nombre de signatures, lui, ne compte le contrat qu'une fois.
 
 ## Client signé sans devis Signal Desk
 
@@ -77,6 +79,13 @@ montant, choisissez à nouveau « Gagné ». Un devis accepté dans Signal Desk 
 ## Ma micro-entreprise
 
 Gestion → **Ma micro-entreprise** : chiffre d'affaires encaissé (base de la déclaration URSSAF), déclaration à faire avec son échéance (bouton « J'ai déclaré »), cotisations estimées, plafonds micro et TVA. Dans **Réglages**, choisissez votre type d'activité (BNC ou BIC) et votre rythme de déclaration ; les taux sont des valeurs de référence 2026 à vérifier sur autoentrepreneur.urssaf.fr. Le calcul repose sur les paiements enregistrés dans Signal Desk.
+
+**Livre des recettes** (obligatoire en micro-entreprise), en bas de la même page : choisissez l'année ; les
+encaissements enregistrés dans la page Paiements apparaissent dans l'ordre chronologique, numérotés, avec
+la date, le client, la nature de l'opération, la facture correspondante, le mode et la référence du
+règlement et le montant, puis les totaux par mois et le total de l'année. Boutons **PDF** (A4 paysage, à
+conserver ou imprimer) et **CSV** (Excel). Le livre est construit à partir de vos paiements : pensez à
+enregistrer chaque encaissement (Paiements → Enregistrer un paiement).
 
 ## Points clés
 

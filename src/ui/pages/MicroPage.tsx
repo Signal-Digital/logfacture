@@ -3,12 +3,13 @@
  * faire, cotisations estimées, plafonds. Calcul local, valeurs indicatives.
  */
 import { useState } from 'react';
-import { CalendarClock, Landmark, PiggyBank, Settings2, TrendingUp, Wallet } from 'lucide-react';
+import { BookOpen, CalendarClock, Download, FileText, Landmark, PiggyBank, Settings2, TrendingUp, Wallet } from 'lucide-react';
 import { useApp, useData } from '../core/app';
 import { Alert, Badge, Button, Card, Field, Kpi, Loading, Modal, PageHead, Progress } from '../components/ui';
 import { MICRO_PRESETS, contributionRate, microBoard, setDeclared, type MicroActivity, type MicroSettings } from '@/domain/micro';
 import { patchSetting } from '@/domain/settings';
 import { formatDate, formatEuro } from '@/lib/format';
+import { ledgerCsv, ledgerYears, receiptsLedger } from '@/domain/receiptsLedger';
 
 const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 
@@ -87,6 +88,8 @@ export function MicroPage() {
         </div>
       </Card>
 
+      <LedgerCard />
+
       <Alert tone="info">
         Calculs indicatifs à partir des paiements enregistrés dans Signal Desk (date d'encaissement, montants hors TVA). Taux {s.rates_year} : cotisations {String(s.contribution_rate).replace('.', ',')} %, formation {String(s.cfp_rate).replace('.', ',')} %{s.versement_liberatoire ? `, versement libératoire ${String(s.vl_rate).replace('.', ',')} %` : ''}{s.acre_until ? `, ACRE jusqu'au ${formatDate(s.acre_until)}` : ''}. Vérifiez-les chaque année sur autoentrepreneur.urssaf.fr : seule votre déclaration fait foi.
       </Alert>
@@ -142,5 +145,60 @@ function MicroSettingsModal({ value, onClose }: { value: MicroSettings; onClose:
         <div className="small muted">Valeurs de référence 2026, à confirmer sur autoentrepreneur.urssaf.fr et impots.gouv.fr.</div>
       </div>
     </Modal>
+  );
+}
+
+/** Livre des recettes (obligatoire en micro-entreprise), construit à partir des paiements enregistrés. */
+function LedgerCard() {
+  const { platform, run, toast } = useApp();
+  const [year, setYear] = useState(new Date().getFullYear());
+  const { data: years } = useData((c) => ledgerYears(c.db), []);
+  const { data: l } = useData((c) => receiptsLedger(c.db, year), [year]);
+  const save = (kind: 'pdf' | 'csv') => run(async () => {
+    if (!l) return false;
+    const base = `livre-des-recettes-${l.year}`;
+    let p;
+    if (kind === 'pdf') {
+      const { renderReceiptsLedgerPdf } = await import('@/pdf/receiptsLedger');
+      p = await platform.saveFile(`${base}.pdf`, await renderReceiptsLedgerPdf(l), { label: 'PDF', extensions: ['pdf'] });
+    } else {
+      p = await platform.saveFile(`${base}.csv`, new TextEncoder().encode(ledgerCsv(l)), { label: 'CSV', extensions: ['csv'] });
+    }
+    if (p) toast('Livre des recettes enregistré', 'success');
+    return true;
+  });
+  return (
+    <Card
+      title={<span className="row"><BookOpen size={17} /> Livre des recettes</span>}
+      actions={<div className="row" style={{ gap: 6 }}>
+        <select className="input" value={year} onChange={(e) => setYear(Number(e.target.value))} style={{ width: 'auto' }}>
+          {(years ?? [year]).map((y) => <option key={y} value={y}>{y}</option>)}
+        </select>
+        <Button size="sm" icon={FileText} onClick={() => save('pdf')}>PDF</Button>
+        <Button size="sm" icon={Download} onClick={() => save('csv')}>CSV</Button>
+      </div>}
+    >
+      {!l ? <Loading /> : (
+        <div className="col" style={{ gap: 10 }}>
+          <div className="small muted">Encaissements enregistrés dans la page Paiements, dans l'ordre chronologique : date, client, nature, montant, mode de règlement et facture correspondante. Total {l.year} : <b>{formatEuro(l.totalCents)}</b> ({l.count} encaissement{l.count > 1 ? 's' : ''}).</div>
+          {!l.months.length ? <div className="small muted">Aucun encaissement enregistré en {l.year}.</div> : (
+            <div style={{ maxHeight: 420, overflow: 'auto' }}>
+              <table className="table">
+                <thead><tr><th>N°</th><th>Date</th><th>Client</th><th>Nature</th><th>Pièce</th><th>Mode</th><th style={{ textAlign: 'right' }}>Montant</th></tr></thead>
+                <tbody>
+                  {l.months.map((m) => [
+                    ...m.lines.map((x) => (
+                      <tr key={x.n}><td>{x.n}</td><td>{formatDate(x.date)}</td><td>{x.client}</td><td>{x.nature}</td><td>{x.invoice}</td><td>{x.method}{x.reference ? ` (${x.reference})` : ''}</td><td style={{ textAlign: 'right' }}>{formatEuro(x.cents)}</td></tr>
+                    )),
+                    <tr key={m.month} style={{ fontWeight: 600, background: 'var(--surface-2, #f6f6f6)' }}><td colSpan={6}>Total {m.label}</td><td style={{ textAlign: 'right' }}>{formatEuro(m.totalCents)}</td></tr>,
+                  ])}
+                  <tr style={{ fontWeight: 700 }}><td colSpan={6}>Total {l.year}</td><td style={{ textAlign: 'right' }}>{formatEuro(l.totalCents)}</td></tr>
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+    </Card>
   );
 }

@@ -5,7 +5,7 @@ import { setCommercialStatus } from '@/domain/prospectStatus';
 import { goalsProgress, pendingCelebrations, signedRevenue } from '@/domain/performance';
 import { dashboard, periodFor } from '@/domain/reports';
 import { today } from '@/lib/format';
-import { agreementValue } from '@/domain/signedRevenue';
+import { agreementInstallments, agreementValue } from '@/domain/signedRevenue';
 
 describe('client gagné saisi à la main', () => {
   it("compte dans le chiffre signé, l'objectif et le tableau de bord, une seule fois", async () => {
@@ -39,17 +39,27 @@ describe('client gagné saisi à la main', () => {
     const doc = (await ctx.db.run("INSERT INTO documents (title, file_path, file_name) VALUES ('Contrat', 'x.pdf', 'x.pdf')")).lastInsertId;
     const data = JSON.stringify({ kind: 'recurrent', periodicity: 'mensuel', engagementMonths: 12, priceCents: 14900 });
     await ctx.db.run("INSERT INTO agreements (title, company_id, document_id, status, signed_at, data) VALUES ('Contrat d''accompagnement', ?, ?, 'signe', strftime('%Y-%m-%dT%H:%M:%fZ','now'), ?)", [id, doc, data]);
-    expect(await signedRevenue(ctx.db, today(), today())).toEqual({ count: 1, cents: 178800 });
-    expect((await goalsProgress(ctx.db)).find((g) => g.key === 'ca')!.done).toBe(178800);
+    // Contrat mensuel : seule l'échéance du mois compte (149 €), pas les 12 mois d'engagement.
+    expect(await signedRevenue(ctx.db, today(), today())).toEqual({ count: 1, cents: 14900 });
+    expect((await goalsProgress(ctx.db)).find((g) => g.key === 'ca')!.done).toBe(14900);
     // Le client passe aussi en « Gagné » : la signature n'est comptée qu'une fois (par le contrat).
     await setCommercialStatus(ctx.db, id, 'client');
     expect((await signedRevenue(ctx.db, today(), today())).count).toBe(1);
-    expect((await dashboard(ctx.db, periodFor('mois'))).quotes_accepted_cents).toBe(178800);
+    expect((await dashboard(ctx.db, periodFor('mois'))).quotes_accepted_cents).toBe(14900);
+    // Sur l'année : les échéances qui tombent dans l'année, une seule signature.
+    const year = await signedRevenue(ctx.db, today().slice(0, 4) + '-01-01', today().slice(0, 4) + '-12-31');
+    expect(year.count).toBe(1);
+    expect(year.cents).toBe(14900 * (12 - Number(today().slice(5, 7)) + 1));
   });
 
   it('valeur des contrats', () => {
     expect(agreementValue(JSON.stringify({ kind: 'unique', priceCents: 90000 }), null)).toBe(90000);
     expect(agreementValue(JSON.stringify({ kind: 'recurrent', periodicity: 'trimestriel', engagementMonths: 12, priceCents: 30000 }), null)).toBe(120000);
     expect(agreementValue(null, 14900)).toBe(14900);
+    const inst = agreementInstallments(JSON.stringify({ kind: 'recurrent', periodicity: 'mensuel', engagementMonths: 12, priceCents: 14900, startDate: '2027-01-31' }), null, '2026-12-17T10:00:00Z');
+    expect(inst).toHaveLength(12);
+    expect(inst.slice(0, 3).map((x) => x.day)).toEqual(['2027-01-31', '2027-02-28', '2027-03-31']);
+    expect(inst.every((x) => x.cents === 14900)).toBe(true);
+    expect(agreementInstallments(JSON.stringify({ kind: 'unique', priceCents: 90000 }), null, '2026-12-17T10:00:00Z')).toEqual([{ day: '2026-12-17', cents: 90000, index: 1, count: 1 }]);
   });
 });
