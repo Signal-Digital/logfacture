@@ -52,3 +52,28 @@ describe('livre des recettes', () => {
     expect(empty.length).toBeGreaterThan(500);
   });
 });
+
+describe('paiement d\'une échéance de contrat récurrent pas encore facturée', () => {
+  it('facture la période, l’émet, puis le paiement entre dans le livre des recettes', async () => {
+    const { createContract, nextBillablePeriods, invoiceNextPeriodNow } = await import('@/domain/contracts');
+    const { today, addDays } = await import('@/lib/format');
+    const ctx = await newCtx();
+    await completeSetup(ctx.db, 'franchise');
+    const companyId = await createCompany(ctx.db, clientInput);
+    const start = addDays(today(), 10); // début du contrat dans 10 jours : rien n'est encore « à facturer »
+    const cid = await createContract(ctx.db, { company_id: companyId, title: 'Maintenance site', amount_cents: 14900, start_date: start, periodicity: 'mensuel', vat_rate_bp: 0, payment_terms_days: 30 });
+    const up = await nextBillablePeriods(ctx.db);
+    expect(up.map((u) => [u.contract.id, u.period_start])).toEqual([[cid, start]]);
+    const invId = await invoiceNextPeriodNow(ctx.db, cid, start);
+    const inv = await ctx.db.get<any>('SELECT status, number, total_ttc_cents FROM invoices WHERE id = ?', [invId]);
+    expect(inv.status).toBe('emise');
+    expect(inv.number).toBeTruthy();
+    // Sans doublon : la même période renvoie la même facture ; la suivante est proposée.
+    expect(await invoiceNextPeriodNow(ctx.db, cid, start)).toBe(invId);
+    expect((await nextBillablePeriods(ctx.db))[0].period_start).not.toBe(start);
+    await addPayment(ctx.db, invId, { amount_cents: inv.total_ttc_cents, paid_at: today(), method: 'virement' });
+    const l = await receiptsLedger(ctx.db, Number(today().slice(0, 4)));
+    expect(l.totalCents).toBe(14900);
+    expect(l.months[0].lines[0].nature).toMatch(/^Maintenance site — période du/);
+  });
+});

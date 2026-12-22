@@ -234,3 +234,31 @@ export async function archiveContract(db: Db, id: number): Promise<void> {
   await db.run("UPDATE contracts SET archived_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?", [id]);
   await logEvent(db, { entity: 'contrat', id, action: 'archivage', summary: `Contrat archivé : ${c.title}`, companyId: c.company_id });
 }
+
+/** Prochaine échéance facturable de chaque contrat actif (même si sa date n'est pas encore arrivée). */
+export async function nextBillablePeriods(db: Db): Promise<{ contract: ContractRow; period_start: string }[]> {
+  const rows = await listContracts(db, { status: 'actif' });
+  const out: { contract: ContractRow; period_start: string }[] = [];
+  for (const c of rows) {
+    if (!c.next_invoice_date || (c.end_date && c.next_invoice_date > c.end_date)) continue;
+    if (await db.get('SELECT 1 FROM contract_invoice_runs WHERE contract_id = ? AND period_start = ? AND invoice_id IS NOT NULL', [c.id, c.next_invoice_date])) continue;
+    out.push({ contract: c, period_start: c.next_invoice_date });
+  }
+  return out;
+}
+
+/**
+ * Paiement reçu pour une échéance pas encore facturée : prépare la facture de
+ * la période (sans doublon), l'émet (numéro définitif) et renvoie son id, prêt
+ * pour l'enregistrement du paiement.
+ */
+export async function invoiceNextPeriodNow(db: Db, contractId: number, periodStart: string): Promise<number> {
+  const r = await prepareRecurringInvoice(db, contractId, periodStart);
+  const inv = await db.get<{ status: string }>('SELECT status FROM invoices WHERE id = ?', [r.invoiceId]);
+  if (inv?.status === 'brouillon') {
+    const c = await getContract(db, contractId);
+    const day = today();
+    await issueInvoice(db, r.invoiceId, { issueDate: day, dueDate: addDays(day, c?.payment_terms_days ?? 30) });
+  }
+  return r.invoiceId;
+}

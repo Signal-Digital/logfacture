@@ -87,6 +87,12 @@ règlement et le montant, puis les totaux par mois et le total de l'année. Bout
 conserver ou imprimer) et **CSV** (Excel). Le livre est construit à partir de vos paiements : pensez à
 enregistrer chaque encaissement (Paiements → Enregistrer un paiement).
 
+**Enregistrer un paiement** (page Paiements) : un paiement est toujours rattaché à une facture émise.
+La liste propose les factures émises en attente, les factures en **brouillon** (Signal Desk les émet
+d'abord, après confirmation) et la **prochaine échéance de chaque contrat récurrent** pas encore
+facturée (par exemple un client mensuel qui paie sa première échéance avant la date de facturation
+prévue) : Signal Desk crée la facture de la période, l'émet, puis vous enregistrez le paiement.
+
 ## Points clés
 
 - **Une facture émise ne se modifie pas et ne se supprime pas** : utilisez Actions → **Créer un avoir** (total ou partiel). Un avoir total passe la facture en « Annulée (avoir) ».
