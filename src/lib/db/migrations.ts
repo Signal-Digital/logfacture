@@ -951,6 +951,40 @@ CREATE INDEX IF NOT EXISTS idx_outreach_drafts_recipient ON outreach_drafts(reci
 UPDATE settings SET value = json_set(value, '$.sending_paused', json('true')) WHERE key = 'prospecting' AND json_valid(value);
 `,
   },
+  {
+    version: 13,
+    name: 'acquisition : campagnes, segments commerciaux et score V2',
+    // Ajouts uniquement : nouvelle table des campagnes et nouvelles colonnes (NULL = inconnu).
+    // Le score actuel (V1) est conservé tel quel ; le score V2 est calculé à côté.
+    sql: `
+CREATE TABLE IF NOT EXISTS campaigns (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  family TEXT NOT NULL CHECK (family IN ('direct','partenaire')),
+  segments TEXT NOT NULL DEFAULT '[]',
+  objective TEXT,
+  zone TEXT NOT NULL DEFAULT '{}',
+  daily_new_cap INTEGER NOT NULL DEFAULT 10,
+  offer_key TEXT,
+  template_key TEXT,
+  status TEXT NOT NULL DEFAULT 'brouillon' CHECK (status IN ('brouillon','active','suspendue','archivee')),
+  cursor TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+
+ALTER TABLE prospect_candidates ADD COLUMN campaign_id INTEGER REFERENCES campaigns(id) ON DELETE SET NULL;
+ALTER TABLE prospect_candidates ADD COLUMN family TEXT;
+ALTER TABLE prospect_candidates ADD COLUMN score_v2 INTEGER;
+ALTER TABLE prospect_candidates ADD COLUMN score_v2_detail TEXT;
+ALTER TABLE prospect_candidates ADD COLUMN score_v2_tier TEXT;
+ALTER TABLE prospect_candidates ADD COLUMN score_v2_at TEXT;
+CREATE INDEX IF NOT EXISTS idx_prospect_candidates_campaign ON prospect_candidates(campaign_id);
+
+ALTER TABLE outreach_drafts ADD COLUMN campaign_id INTEGER REFERENCES campaigns(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS idx_outreach_drafts_campaign ON outreach_drafts(campaign_id, status, sent_at);
+`,
+  },
 ];
 
 /** Migrations en attente (pour sauvegarder la base avant de les appliquer). */

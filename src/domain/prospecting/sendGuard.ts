@@ -44,6 +44,8 @@ export interface SendingBudget {
   totalCap: number;
   /** Secondes à attendre avant le prochain envoi (intervalle minimal). */
   waitSeconds: number;
+  /** Relances dues (prêtes, pas encore envoyées) : prioritaires sur les nouveaux contacts. */
+  dueFollowUps: number;
 }
 
 /** Envois de prospection du jour et limites. */
@@ -56,6 +58,10 @@ export async function sendingBudget(ctx: Ctx, now = new Date()): Promise<Sending
     [since],
   );
   const last = r?.last ? new Date(r.last).getTime() : 0;
+  const due = await ctx.db.get<{ n: number }>(
+    `SELECT COUNT(*) AS n FROM outreach_drafts d JOIN prospect_candidates c ON c.id = d.candidate_id
+     WHERE d.channel = 'email' AND d.step BETWEEN 1 AND ${CALL_STEP_BASE - 1} AND d.status IN ('brouillon','approuve') AND c.outcome IS NULL AND c.status <> 'oppose'`,
+  );
   const wait = last ? Math.max(0, Math.ceil((last + s.send_spacing_seconds * 1000 - now.getTime()) / 1000)) : 0;
   return {
     paused: s.sending_paused,
@@ -65,7 +71,16 @@ export async function sendingBudget(ctx: Ctx, now = new Date()): Promise<Sending
     totalToday: r?.total ?? 0,
     totalCap: s.daily_send_cap,
     waitSeconds: wait,
+    dueFollowUps: due?.n ?? 0,
   };
+}
+
+/** Premiers emails envoyés aujourd'hui pour une campagne. */
+export async function campaignNewToday(ctx: Ctx, campaignId: number, now = new Date()): Promise<number> {
+  return (await ctx.db.get<{ n: number }>(
+    "SELECT COUNT(*) AS n FROM outreach_drafts WHERE campaign_id = ? AND channel = 'email' AND status = 'envoye' AND step = 0 AND sent_at >= ?",
+    [campaignId, localDayStart(now)],
+  ))?.n ?? 0;
 }
 
 /** Dernière lecture réussie de la boîte de réception, réutilisée pendant quelques minutes (envoi en lot). */
@@ -118,6 +133,17 @@ export async function assertCanSend(ctx: Ctx, draftId: number, opts: SendCheckOp
   if (b.weekend) throw new BusinessError('Pas d’envoi de prospection le week-end : le message pourra partir lundi.');
   if (b.totalToday >= b.totalCap) throw new BusinessError(`Plafond quotidien atteint : ${b.totalToday} email(s) de prospection envoyé(s) aujourd'hui (limite ${b.totalCap}, relances comprises).`);
   if (d.step === 0 && b.newToday >= b.newCap) throw new BusinessError(`Plafond de nouveaux contacts atteint : ${b.newToday} premier(s) email(s) aujourd'hui (limite ${b.newCap}).`);
+  // Relances dues prioritaires : la capacité restante du jour leur est réservée avant tout nouveau contact.
+  if (d.step === 0 && b.dueFollowUps > 0 && b.totalCap - b.totalToday <= b.dueFollowUps) {
+    throw new BusinessError(`Capacité du jour réservée aux relances dues : ${b.dueFollowUps} relance(s) prête(s) pour ${b.totalCap - b.totalToday} envoi(s) restant(s). Envoyez d'abord les relances.`);
+  }
+  // Plafond propre à la campagne (en plus du plafond global commun à toutes les campagnes).
+  if (d.step === 0 && d.campaign_id) {
+    const camp = await ctx.db.get<{ name: string; daily_new_cap: number; status: string }>('SELECT name, daily_new_cap, status FROM campaigns WHERE id = ?', [d.campaign_id]);
+    if (camp && camp.status !== 'active') throw new BusinessError(`Campagne « ${camp.name} » non active : aucun premier email ne part tant qu'elle n'est pas activée.`);
+    const n = await campaignNewToday(ctx, d.campaign_id, now);
+    if (camp && n >= camp.daily_new_cap) throw new BusinessError(`Volume quotidien de la campagne « ${camp.name} » atteint : ${n} premier(s) email(s) aujourd'hui (limite ${camp.daily_new_cap}).`);
+  }
   if (!opts.skipSpacing && b.waitSeconds > 0) throw new BusinessError(`Envois espacés : patientez encore ${b.waitSeconds} s avant le prochain email.`);
 
   if (d.step === 0) {
@@ -128,6 +154,8 @@ export async function assertCanSend(ctx: Ctx, draftId: number, opts: SendCheckOp
     if (proposed && !emailUsable(c.email_status)) {
       throw new BusinessError("Adresse à vérifier : elle n'est pas sur le domaine du site confirmé du prospect. Vérifiez-la puis cliquez « Confirmer l'adresse » dans la fiche.");
     }
+    // Identité contradictoire (homonyme, site sans rapport) : bloquant tant que vous n'avez pas confirmé le site.
+    if (c.site_state === 'contradictoire' && !c.site_confirmed_at) throw new BusinessError("Identité contradictoire : le site trouvé ne correspond pas clairement à l'entreprise. Vérifiez-le (« Confirmer le site ») ou corrigez la fiche avant tout envoi.");
     const conflict = await recentContactConflict(ctx.db, recipient, c.id, 90, now);
     if (conflict) {
       throw new BusinessError(conflict.kind === 'adresse'
@@ -148,8 +176,9 @@ export async function assertCanSend(ctx: Ctx, draftId: number, opts: SendCheckOp
 }
 
 /** Raisons de blocage connues sans contacter la boîte mail (affichage dans la file). */
-export function draftBlockers(d: Pick<Draft, 'guard_errors'>, c: { email: string | null; email_status?: string | null }, recipient: string | null, step: number): string[] {
+export function draftBlockers(d: Pick<Draft, 'guard_errors'>, c: { email: string | null; email_status?: string | null; site_state?: string | null; site_confirmed_at?: string | null }, recipient: string | null, step: number): string[] {
   const out = [...guardInfo(d).errors];
+  if (step === 0 && c.site_state === 'contradictoire' && !c.site_confirmed_at) out.push('Identité contradictoire : vérifiez le site avant envoi.');
   if (step === 0 && c.email && recipient && c.email.trim().toLowerCase() === recipient.trim().toLowerCase() && !emailUsable(c.email_status)) out.push('Adresse à vérifier avant envoi.');
   return out;
 }

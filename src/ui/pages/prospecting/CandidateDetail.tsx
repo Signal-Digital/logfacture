@@ -15,6 +15,9 @@ import { addOptout } from '@/domain/prospecting/compliance';
 import { displayName } from '@/domain/prospecting/sirene';
 import { HEADCOUNT_RANGES } from '@/domain/settings';
 import { formatDate } from '@/lib/format';
+import { scoreV2Of } from '@/domain/prospecting/scoringV2';
+import { segmentLabel } from '@/domain/prospecting/segments';
+import { ScoreV2Detail } from './CampaignsTab';
 import { DraftCard, EmailStatusBadge, ScoreBadge, SiteBadge, linkedinSearchUrl, useRunner } from './agentUi';
 
 const CONF_TONE: Record<FindingConfidence, string> = { confirme: 'success', probable: 'info', non_confirme: 'neutral' };
@@ -150,7 +153,7 @@ export function CandidateDetailPage() {
             </div>
           </Card>
           {data.score && (
-            <Card title="Détail du score">
+            <Card title="Détail du score (V1)">
               <div className="col" style={{ gap: 10 }}>
                 {data.score.parts.map((p) => (
                   <div key={p.key}>
@@ -165,6 +168,12 @@ export function CandidateDetailPage() {
           )}
         </div>
         <div className="col span-2" style={{ gap: 16 }}>
+          {scoreV2Of(c) && (
+            <Card title={`Score commercial V2${c.segment ? ` — ${segmentLabel(c.segment)}` : ''}${c.family === 'partenaire' ? ' (partenaire)' : ''}`}>
+              <ScoreV2Detail v2={scoreV2Of(c)!} />
+              {c.family === 'partenaire' && <div className="small muted" style={{ marginTop: 8 }}>Partenaire : son site n'est pas audité pour lui vendre une refonte ; seuls des indices de collaboration sont relevés.</div>}
+            </Card>
+          )}
           <Card title={`Audit du site${data.audit?.data?.cms ? ` — ${data.audit.data.cms}` : ''}`} actions={data.audit && <Button size="sm" icon={FileDown} onClick={() => run(async () => { const r = await renderAuditPdf(ctx, id); const path = await platform.saveFile(r.filename, r.bytes, { label: 'PDF', extensions: ['pdf'] }); return path ? true : undefined; }, 'Audit enregistré')}>Audit offert (PDF)</Button>}>
             {!data.audit ? <div className="muted">Pas encore analysé.</div> : (
               <div className="col" style={{ gap: 8 }}>

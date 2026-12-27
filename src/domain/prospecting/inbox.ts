@@ -47,6 +47,9 @@ export function freshText(text: string): string {
   const out: string[] = [];
   for (const l of lines) {
     if (/^\s*>/.test(l)) break;
+    // Notre propre message recopié sans marque de citation (certaines messageries) : sa mention
+    // d'information contient « STOP » et ne doit jamais être prise pour une demande d'opposition.
+    if (/Message envoyé par .{1,120} à votre adresse professionnelle|Pour ne plus être contacté, répondez/i.test(l)) break;
     if (/^\s*(le .{3,80} a écrit ?:|on .{3,80} wrote:|-{2,} ?(original message|message d'origine|message original)|de ?: .+@|from: .+@|envoyé depuis|sent from my)/i.test(l)) break;
     out.push(l);
   }

@@ -44,11 +44,25 @@ export interface CandidateDraft {
   longitude: number | null;
   executives: { first_name: string; last_name: string; role: string }[];
   is_individual: boolean;
+  /** Derniers comptes publiés (annuaire), s'ils existent : jamais estimés. */
+  finances?: { year: string; ca: number | null; resultat_net: number | null } | null;
+  /** Qualification RGE (Reconnu garant de l'environnement). */
+  rge?: boolean;
+  /** Date de création de l'établissement le plus récent (siège compris). */
+  etab_created_on?: string | null;
 }
 
-export type SkipReason = 'inactive' | 'diffusion' | 'naf_exclu' | 'concurrent' | 'trop_recent' | 'association' | 'reseau' | 'hors_zone' | 'mot_exclu' | 'hors_secteur' | 'deja_detecte' | 'deja_crm' | 'opposition';
+export interface MapOptions {
+  /** Partenariats : agences web, logiciel et publicité ne sont pas écartées. */
+  allowCompetitors?: boolean;
+  /** Ancienneté minimale ignorée (le segment fixe sa propre période). */
+  ignoreMinAge?: boolean;
+}
+
+export type SkipReason = 'hors_periode' | 'inactive' | 'diffusion' | 'naf_exclu' | 'concurrent' | 'trop_recent' | 'association' | 'reseau' | 'hors_zone' | 'mot_exclu' | 'hors_secteur' | 'deja_detecte' | 'deja_crm' | 'opposition';
 
 export const SKIP_LABELS: Record<SkipReason, string> = {
+  hors_periode: 'Hors de la période de création ciblée',
   inactive: 'Entreprise fermée',
   diffusion: 'Opposée à la prospection ou diffusion restreinte',
   naf_exclu: 'Activité exclue',
@@ -98,6 +112,7 @@ export function buildSearchUrl(s: ProspectingSettings, zoneArg: string | Zone, s
   if (zone.codesPostaux?.length) p.set('code_postal', zone.codesPostaux.join(','));
   else if (zone.departement) p.set('departement', zone.departement);
   if (spec.codes?.length) p.set('activite_principale', spec.codes.join(','));
+  if (spec.q) p.set('q', spec.q);
   // Réponse complète (pas de mode « minimal ») : les indicateurs d'opposition à la prospection doivent toujours être présents.
   if (tranche) p.set('tranche_effectif_salarie', tranche);
   else if (s.headcount_ranges.length) p.set('tranche_effectif_salarie', s.headcount_ranges.join(','));
@@ -116,7 +131,7 @@ function monthsBetween(fromIso: string, toIso: string): number {
 }
 
 /** Convertit un résultat de l'API ; renvoie le motif si l'entreprise doit être écartée. */
-export function mapSireneResult(r: any, s: ProspectingSettings, todayIso: string): CandidateDraft | SkipReason {
+export function mapSireneResult(r: any, s: ProspectingSettings, todayIso: string, opts: MapOptions = {}): CandidateDraft | SkipReason {
   if (r.etat_administratif && r.etat_administratif !== 'A') return 'inactive';
   // Prudence : sans indicateur de diffusion explicite, l'entreprise est écartée.
   if (r.opposition_diffusion_commerciale === true || r.statut_diffusion !== 'O') return 'diffusion';
@@ -134,10 +149,10 @@ export function mapSireneResult(r: any, s: ProspectingSettings, todayIso: string
   const nameForKw = `${r.nom_complet ?? r.nom_raison_sociale ?? ''} ${siege.nom_commercial ?? ''} ${(siege.liste_enseignes ?? []).join(' ')}`;
   if (s.excluded_keywords?.length && hasExcludedKeyword(nameForKw, s.excluded_keywords)) return 'mot_exclu';
   const naf: string | null = r.activite_principale ?? siege.activite_principale ?? null;
-  if (naf && COMPETITOR_NAF.includes(naf)) return 'concurrent';
+  if (naf && COMPETITOR_NAF.includes(naf) && !opts.allowCompetitors) return 'concurrent';
   if (nafExcluded(naf, s.excluded_naf)) return 'naf_exclu';
   const created: string | null = r.date_creation ?? siege.date_creation ?? null;
-  if (created && s.min_company_age_months > 0 && monthsBetween(created, todayIso) < s.min_company_age_months) return 'trop_recent';
+  if (created && !opts.ignoreMinAge && s.min_company_age_months > 0 && monthsBetween(created, todayIso) < s.min_company_age_months) return 'trop_recent';
   const enseigne: string | null = (siege.liste_enseignes?.[0] ?? siege.nom_commercial ?? null) || null;
   const legal = nj;
   const executives = (Array.isArray(r.dirigeants) ? r.dirigeants : [])
@@ -164,7 +179,30 @@ export function mapSireneResult(r: any, s: ProspectingSettings, todayIso: string
     longitude: Number.isFinite(lon) && siege.longitude ? lon : null,
     executives,
     is_individual: legal === '1000' || c.est_entrepreneur_individuel === true,
+    finances: latestFinances(r.finances),
+    rge: c.est_rge === true,
+    etab_created_on: latestEstablishment(r),
   };
+}
+
+/** Derniers comptes publiés (chiffre d'affaires, résultat net). */
+export function latestFinances(f: any): CandidateDraft['finances'] {
+  if (!f || typeof f !== 'object') return null;
+  const years = Object.keys(f).filter((y) => /^\d{4}$/.test(y)).sort();
+  const y = years[years.length - 1];
+  if (!y) return null;
+  const ca = Number(f[y]?.ca);
+  const rn = Number(f[y]?.resultat_net);
+  return { year: y, ca: Number.isFinite(ca) && f[y]?.ca != null ? ca : null, resultat_net: Number.isFinite(rn) && f[y]?.resultat_net != null ? rn : null };
+}
+
+/** Date de création la plus récente parmi les établissements ouverts connus (siège et établissements trouvés). */
+function latestEstablishment(r: any): string | null {
+  const dates: string[] = [];
+  const push = (e: any) => { if (e?.date_creation && (!e.etat_administratif || e.etat_administratif === 'A')) dates.push(String(e.date_creation)); };
+  push(r.siege);
+  for (const e of Array.isArray(r.matching_etablissements) ? r.matching_etablissements : []) push(e);
+  return dates.sort().pop() ?? null;
 }
 
 /** Nom affiché (enseigne si elle existe). */
@@ -196,7 +234,7 @@ async function getCursor(ctx: Ctx): Promise<{ id: number; cursor: SearchCursor }
 }
 
 /** Insère une entreprise dans la zone d'attente si elle n'y est pas déjà, ni dans le CRM, ni en opposition. */
-export async function addCandidate(ctx: Ctx, d: CandidateDraft, source: string, s: ProspectingSettings, searchId: number | null = null): Promise<number | SkipReason> {
+export async function addCandidate(ctx: Ctx, d: CandidateDraft, source: string, s: ProspectingSettings, searchId: number | null = null, camp?: { id: number; family: string; segment: string }): Promise<number | SkipReason> {
   const db = ctx.db;
   if (await db.get('SELECT id FROM prospect_candidates WHERE siren = ?', [d.siren])) return 'deja_detecte';
   if (await findOptout(db, { siren: d.siren })) return 'opposition';
@@ -208,14 +246,18 @@ export async function addCandidate(ctx: Ctx, d: CandidateDraft, source: string, 
     if (byLegal.some((m) => m.reasons.includes('Même nom') && sameCity(m.company))) return 'deja_crm';
   }
   if (dup) return 'deja_crm';
+  const extra: Record<string, unknown> = { is_individual: d.is_individual };
+  if (d.finances) extra.finances = d.finances;
+  if (d.rge) extra.rge = true;
+  if (d.etab_created_on) extra.etab_created_on = d.etab_created_on;
   const r = await db.run(
     `INSERT INTO prospect_candidates (siren, siret, name, enseigne, legal_form, naf_code, naf_label, headcount_range, created_on, address, postal_code, city, department,
-       latitude, longitude, executives, source, source_ref, search_id, purge_after, extra)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       latitude, longitude, executives, source, source_ref, search_id, purge_after, extra, campaign_id, family, segment)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       d.siren, d.siret, d.name, d.enseigne, d.legal_form, d.naf_code, d.naf_label, d.headcount_range, d.created_on, d.address, d.postal_code, d.city, d.department,
       d.latitude, d.longitude, JSON.stringify(d.executives), source, `https://annuaire-entreprises.data.gouv.fr/entreprise/${d.siren}`, searchId,
-      purgeDateFrom(today(), s.retention_months), JSON.stringify({ is_individual: d.is_individual }),
+      purgeDateFrom(today(), s.retention_months), JSON.stringify(extra), camp?.id ?? null, camp?.family ?? null, camp?.segment ?? null,
     ],
   );
   return r.lastInsertId;
@@ -235,15 +277,51 @@ export async function discoverCompanies(
   target: number,
   opts: { maxRequests?: number; onProgress?: (msg: string) => void; shouldStop?: () => boolean } = {},
 ): Promise<DiscoveryStats> {
+  if (target <= 0) return { requests: 0, seen: 0, added: 0, skipped: {}, exhausted: false };
+  const { id: searchId, cursor } = await getCursor(ctx);
+  const stats = await runDiscovery(ctx, {
+    zones: zonesFor(s, ALL_DEPARTMENTS),
+    specs: querySpecs(s.sectors ?? [], SECTION_ROTATION),
+    tranches: s.headcount_ranges.length ? s.headcount_ranges : [''],
+    cursor,
+    key: targetingKey(s),
+    s,
+    handle: async (r, spec) => {
+      const naf = r.activite_principale ?? r.siege?.activite_principale ?? null;
+      const mapped = specMatches(spec, naf) ? mapSireneResult(r, s, today()) : 'hors_secteur';
+      return typeof mapped === 'string' ? mapped : addCandidate(ctx, mapped, 'Annuaire des entreprises', s, searchId);
+    },
+  }, target, opts);
+  await ctx.db.run("UPDATE prospect_searches SET cursor = ?, last_run_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?", [JSON.stringify(cursor), searchId]);
+  return stats;
+}
+
+export interface DiscoveryPlan {
+  zones: Zone[];
+  specs: QuerySpec[];
+  /** Tranches d'effectif interrogées une à une ('' : sans filtre). */
+  tranches: string[];
+  /** Curseur (modifié sur place, à enregistrer par l'appelant). */
+  cursor: SearchCursor;
+  /** Empreinte du ciblage : si elle change, la rotation repart du début. */
+  key: string;
+  s: ProspectingSettings;
+  /** Traite une entreprise renvoyée par l'annuaire : identifiant ajouté, ou motif d'exclusion. */
+  handle: (r: any, spec: QuerySpec) => Promise<number | SkipReason>;
+}
+
+/** Parcours de l'annuaire (zones × secteurs × tranches × pages) jusqu'à `target` entreprises ajoutées. */
+export async function runDiscovery(
+  ctx: Ctx,
+  plan: DiscoveryPlan,
+  target: number,
+  opts: { maxRequests?: number; onProgress?: (msg: string) => void; shouldStop?: () => boolean } = {},
+): Promise<DiscoveryStats> {
   const stats: DiscoveryStats = { requests: 0, seen: 0, added: 0, skipped: {}, exhausted: false };
   if (target <= 0) return stats;
-  const depts = zonesFor(s, ALL_DEPARTMENTS);
-  const sections = querySpecs(s.sectors ?? [], SECTION_ROTATION);
-  const tranches = s.headcount_ranges.length ? s.headcount_ranges : [''];
-  const { id: searchId, cursor } = await getCursor(ctx);
-  // Ciblage modifié : on repart du début de la nouvelle zone.
-  const key = targetingKey(s);
-  if (cursor.key !== key) Object.assign(cursor, { d: 0, s: 0, t: 0, page: 1, key });
+  const { zones: depts, specs: sections, tranches, cursor, s } = plan;
+  if (!depts.length || !sections.length) { stats.exhausted = true; return stats; }
+  if (cursor.key !== plan.key) Object.assign(cursor, { d: 0, s: 0, t: 0, page: 1, key: plan.key });
   const maxRequests = opts.maxRequests ?? 40;
   const MAX_PAGE = 20; // 500 entreprises par département et secteur, puis on passe au suivant
   const totalCombos = depts.length * sections.length * tranches.length;
@@ -272,7 +350,7 @@ export async function discoverCompanies(
     const zone = depts[cursor.d];
     const spec = sections[cursor.s];
     const tranche = tranches[cursor.t] || undefined;
-    opts.onProgress?.(`Annuaire : ${zone.label}, secteur ${spec.section}${spec.codes ? ` (${spec.codes.length} activités)` : ''}${tranche ? `, effectif ${tranche}` : ''}, page ${cursor.page}`);
+    opts.onProgress?.(`Annuaire : ${zone.label}, secteur ${spec.section}${spec.codes ? ` (${spec.codes.length} activités)` : ''}${spec.q ? ` « ${spec.q} »` : ''}${tranche ? `, effectif ${tranche}` : ''}, page ${cursor.page}`);
     const url = buildSearchUrl(s, zone, spec, cursor.page, tranche);
     let res = await agentFetch(ctx, { url, headers: { accept: 'application/json' }, min_interval_ms: 400, timeout_ms: 20000 }, 'Recherche d\'entreprises');
     stats.requests += 1;
@@ -305,9 +383,7 @@ export async function discoverCompanies(
       if (stats.added >= target) break;
       consumed += 1;
       stats.seen += 1;
-      const naf = r.activite_principale ?? r.siege?.activite_principale ?? null;
-      const mapped = specMatches(spec, naf) ? mapSireneResult(r, s, today()) : 'hors_secteur';
-      const out = typeof mapped === 'string' ? mapped : await addCandidate(ctx, mapped, 'Annuaire des entreprises', s, searchId);
+      const out = await plan.handle(r, spec);
       if (typeof out === 'string') stats.skipped[out] = (stats.skipped[out] ?? 0) + 1;
       else stats.added += 1;
     }
@@ -316,6 +392,5 @@ export async function discoverCompanies(
     if (!results.length || cursor.page >= totalPages || cursor.page >= MAX_PAGE) advance();
     else cursor.page += 1;
   }
-  await ctx.db.run("UPDATE prospect_searches SET cursor = ?, last_run_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?", [JSON.stringify(cursor), searchId]);
   return stats;
 }

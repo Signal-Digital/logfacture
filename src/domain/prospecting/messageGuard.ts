@@ -27,6 +27,10 @@ export interface GuardFacts {
   allowedNumbers: string[];
   /** Adresse d'opposition attendue dans la mention (votre email). */
   optoutEmail: string;
+  /** Famille commerciale : un partenaire ne reçoit aucun commentaire sur son site. */
+  family?: 'direct' | 'partenaire';
+  /** Références réelles validées (seules références citables). */
+  referenceLabels?: string[];
 }
 
 export interface GuardResult {
@@ -62,6 +66,9 @@ const SLOW = /\blent(e|s|ement)?\b|lenteur|met\s+(un\s+peu\s+)?(du|de)\s+temps|t
 const ABANDONED = /abandonn|plus\s+(été\s+)?mis\s+à\s+jour|pas\s+(été\s+)?mis\s+à\s+jour|obsol[èe]te|vieillot|dat[ée]\s+de\s+(19|20)\d{2}/i;
 const MOBILE_BAD = /(ne\s+s'affiche\s+pas\s+(bien|correctement)|s'affiche\s+mal|mal\s+affich\w*|pas\s+adapt\w*|illisible)[^.!?\n]{0,40}(t[ée]l[ée]phone|mobile|smartphone)/i;
 const LINK = /https?:\/\/|\bwww\./i;
+const PARTNER_SITE = /votre\s+site|refonte\s+de\s+votre|site\s+de\s+votre\s+agence/i;
+// Pas de \b après une lettre accentuée (non reconnue comme lettre par \b) : limite explicite.
+const REFERENCE_CLAIM = /(j['’]ai|nous avons)\s+(d[ée]j[àa]\s+)?(r[ée]alis[ée]|accompagn[ée]|travaill[ée]\s+(pour|avec)|aid[ée])(?![a-zà-ÿ])|(^|[^a-zà-ÿ])(mes|nos)\s+(clients|r[ée]f[ée]rences|r[ée]alisations)(?![a-zà-ÿ])|(^|[^a-zà-ÿ])(plusieurs|de\s+nombreux|nombreux)\s+clients(?![a-zà-ÿ])|clients?\s+satisfaits/i;
 const FAKE_REPLY = /^\s*(re|tr|fwd?|fw)\s*:/i;
 
 /** Partie rédigée du message (sans la politesse finale, la signature ni la mention d'opposition). */
@@ -135,6 +142,16 @@ export function checkMessage(text: { subject: string | null; body: string }, f: 
   if (SLOW.test(lower) && !f.confirmedCodes.includes('psi_perf_low')) errors.push('Affirme une lenteur sans mesure mobile (PageSpeed) confirmée.');
   if (MOBILE_BAD.test(lower) && !f.confirmedCodes.includes('no_viewport')) errors.push('Affirme un défaut d’affichage mobile non confirmé.');
   if (ABANDONED.test(lower)) errors.push('Affirme que le site est abandonné ou obsolète (non démontrable).');
+
+  // Partenaires : aucun commentaire ni jugement sur leur propre site.
+  if (f.family === 'partenaire' && (PARTNER_SITE.test(lower) || ABOUT_SITE.test(lower) || NO_SITE_CLAIM.test(lower))) errors.push("Message à un partenaire : aucun commentaire ni jugement sur son site.");
+
+  // Références et réalisations : seulement celles que vous avez validées.
+  for (const sentence of lower.split(/(?<=[.!?])\s+|\n+/)) {
+    if (REFERENCE_CLAIM.test(sentence) && !(f.referenceLabels ?? []).some((r) => r && sentence.toLowerCase().includes(r.toLowerCase()))) {
+      errors.push(`Référence ou réalisation citée sans référence validée (Réglages → Offres et références) : « ${sentence.trim().slice(0, 80)} ».`);
+    }
+  }
 
   // Promesses de résultat
   const g = lower.match(GUARANTEES);

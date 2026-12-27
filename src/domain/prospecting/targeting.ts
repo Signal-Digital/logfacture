@@ -15,6 +15,8 @@ export interface QuerySpec {
   codes?: string[];
   /** Préfixes NAF vérifiés après réception (ex. « 47 » = commerce de détail). */
   prefixes?: string[];
+  /** Mot recherché dans le nom des entreprises (recherche textuelle de l'annuaire). */
+  q?: string;
 }
 
 export interface SectorPreset {

@@ -243,7 +243,47 @@ export interface GoalSettings {
   celebrations: boolean;
 }
 
+/**
+ * Offres et références commerciales (phase 2). Les messages ne citent QUE les
+ * entrées marquées « validée » : aucune référence, aucun prix ni résultat inventé.
+ */
+export interface CommercialOffer {
+  key: string;
+  label: string;
+  family: 'direct' | 'partenaire';
+  /** Description en une phrase, reprise telle quelle dans les messages (« un site vitrine… »). */
+  summary: string;
+  /** Prix « à partir de », en euros (facultatif). */
+  price_from_eur: number | null;
+  validated: boolean;
+}
+
+export interface CommercialReference {
+  key: string;
+  /** Nom du projet ou du client (avec son accord). */
+  label: string;
+  /** Ce qui a été réalisé, en une phrase. */
+  summary: string;
+  url: string;
+  family: 'direct' | 'partenaire' | 'tous';
+  validated: boolean;
+}
+
+export interface CommercialSettings {
+  offers: CommercialOffer[];
+  references: CommercialReference[];
+  /** Votre expérience, reprise dans les messages aux entreprises du bâtiment (vide : non citée). */
+  sender_background: string;
+  /** Score V2 : seuil « prioritaire ». */
+  v2_priority_min: number;
+  /** Score V2 : seuil « à approfondir » (en dessous : non retenu pour la prospection). */
+  v2_explore_min: number;
+  /** Score qui qualifie les prospects de la tournée générale : v1 (actuel) ou v2. Les campagnes utilisent toujours le V2. */
+  round_scoring: 'v1' | 'v2';
+}
+
 export interface AllSettings {
+  commercial: CommercialSettings;
   /** Offres préenregistrées pour la trame de contrat (voir contractTemplate.ts). */
   contract_offers: import('./contractTemplate').ContractOffer[];
   company: CompanySettings;
@@ -396,6 +436,20 @@ export const DEFAULT_SETTINGS: AllSettings = {
     campaign: '',
   },
   contract_offers: [DEFAULT_OFFER],
+  commercial: {
+    // Offres proposées à titre d'exemple : NON validées, donc jamais citées tant que vous ne les avez pas relues.
+    offers: [
+      { key: 'site_artisan', label: 'Site vitrine artisan', family: 'direct', summary: 'un site vitrine simple, avec vos réalisations, un formulaire de demande de devis et le référencement local', price_from_eur: null, validated: false },
+      { key: 'refonte', label: 'Refonte de site', family: 'direct', summary: 'la refonte de votre site, plus clair sur téléphone et mieux référencé localement', price_from_eur: null, validated: false },
+      { key: 'seo_local', label: 'SEO local', family: 'direct', summary: "l'optimisation de votre fiche Google et de votre référencement local", price_from_eur: null, validated: false },
+      { key: 'marque_blanche', label: 'Développement en marque blanche', family: 'partenaire', summary: "l'intégration et le développement de sites (WordPress ou sur mesure), le SEO technique et la maintenance, en marque blanche", price_from_eur: null, validated: false },
+    ],
+    references: [],
+    sender_background: "j'ai une expérience professionnelle dans les métiers du bâtiment",
+    v2_priority_min: 75,
+    v2_explore_min: 60,
+    round_scoring: 'v1',
+  },
   ai: { enabled: false, model: 'claude-opus-5-5', monthly_budget_usd: 20 },
   places: { enabled: false, monthly_requests: 600 },
   goals: { daily_contacts: 15, weekly_rdv: 3, monthly_quotes: 4, monthly_signed_cents: 300000, celebrations: true },

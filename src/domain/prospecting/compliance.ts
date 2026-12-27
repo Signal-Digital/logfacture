@@ -188,9 +188,18 @@ export async function purgeExpiredCandidates(db: Db, ids: number[], todayIso: st
 }
 
 /** Mention ajoutée à chaque email de prospection (information et droit d'opposition). */
-export function optoutMention(senderName: string, senderEmail: string): string {
+/** Source réelle de l'adresse email, citée dans la mention d'information. */
+const EMAIL_SOURCE_TEXT: Record<string, string> = {
+  site: 'annuaire des entreprises, votre site',
+  openstreetmap: 'annuaire des entreprises, OpenStreetMap',
+  google: 'annuaire des entreprises, votre fiche Google',
+  manuel: 'annuaire des entreprises ; adresse relevée par mes soins sur une source publique',
+};
+
+export function optoutMention(senderName: string, senderEmail: string, emailSource?: string | null): string {
+  const src = EMAIL_SOURCE_TEXT[emailSource ?? ''] ?? 'annuaire des entreprises, coordonnées professionnelles publiées';
   return (
-    `Message envoyé par ${senderName} à votre adresse professionnelle (sources publiques : annuaire des entreprises, votre site). ` +
+    `Message envoyé par ${senderName} à votre adresse professionnelle (sources publiques : ${src}). ` +
     `Pour ne plus être contacté, répondez « STOP » ou écrivez à ${senderEmail}.`
   );
 }

@@ -19,12 +19,14 @@ import { MessagesTab, OverviewTab, ProspectsTab, ReportsTab } from './AgentTabs'
 import { useRunner } from './agentUi';
 import { ServicesTab } from './ServicesTab';
 import { CallsTab } from './CallsTab';
+import { CampaignsTab } from './CampaignsTab';
+import { CommercialSettingsCard } from './CommercialSettings';
 import { callCount } from '@/domain/prospecting/calls';
 import { SECTOR_PRESETS, postalCodesWithin, searchCities, type CityRef } from '@/domain/prospecting/targeting';
 import { applyContactRequirement } from '@/domain/prospecting/candidates';
 import { sendingBudget } from '@/domain/prospecting/sendGuard';
 
-type TabKey = 'apercu' | 'prospects' | 'appels' | 'messages' | 'rapports' | 'reglages' | 'services' | 'rgpd' | 'journal';
+type TabKey = 'apercu' | 'campagnes' | 'prospects' | 'appels' | 'messages' | 'rapports' | 'reglages' | 'services' | 'rgpd' | 'journal';
 
 export function AgentPage() {
   const [params, setParams] = useSearchParams();
@@ -53,6 +55,7 @@ export function AgentPage() {
           onChange={setTab}
           tabs={[
             { key: 'apercu', label: "Vue d'ensemble" },
+            { key: 'campagnes', label: 'Campagnes' },
             { key: 'prospects', label: 'Prospects détectés', count: counts?.q || undefined },
             { key: 'appels', label: 'Appels du jour', count: counts?.a || undefined },
             { key: 'messages', label: 'Messages', count: counts?.m || undefined },
@@ -69,11 +72,13 @@ export function AgentPage() {
         </div>
       )}
       {tab === 'apercu' && <OverviewTab goSettings={() => setTab('reglages')} />}
+      {tab === 'campagnes' && <CampaignsTab />}
       {tab === 'prospects' && <ProspectsTab />}
       {tab === 'appels' && <CallsTab />}
       {tab === 'messages' && <MessagesTab />}
       {tab === 'rapports' && <ReportsTab />}
       {tab === 'reglages' && <SettingsTab />}
+      {tab === 'reglages' && <CommercialSettingsCard />}
       {tab === 'reglages' && <ResetAgentCard />}
       {tab === 'services' && <ServicesTab />}
       {tab === 'rgpd' && <RgpdTab />}

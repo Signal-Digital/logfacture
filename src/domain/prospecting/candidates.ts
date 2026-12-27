@@ -21,7 +21,12 @@ import { placesLookup } from './places';
 import { AI_PROMPT_VERSION, aiDraftTexts, factNumbers, factsFor } from './ai';
 import { checkMessage, type GuardChannel, type GuardFacts, type GuardResult } from './messageGuard';
 import { findWebsite, legacyWebsiteStatus, type SiteSource } from './website';
-import { classifyEmail, pickEmail, type EmailStatus } from './contacts';
+import { classifyEmail, pickEmail, recentContactConflict, type EmailStatus } from './contacts';
+import { computeScoreV2, type V2Result } from './scoringV2';
+import { partnerSignals, readPartnerPages, type PartnerSignals } from './partners';
+import { cleanPersonName } from './messages';
+import type { Family } from './segments';
+import { SEGMENT_TEMPLATE_VERSION, buildPartnerCallScript, buildPartnerLinkedIn, buildSegmentEmail, buildSegmentFollowUp } from './segmentMessages';
 import { segmentFor } from './targeting';
 import { computeScore, type ScoreResult } from './scoring';
 import {
@@ -102,6 +107,14 @@ export interface Candidate {
   email_status?: string | null;
   email_source?: string | null;
   segment?: string | null;
+  /** Campagne d'origine (phase 2) et famille commerciale (direct / partenaire). */
+  campaign_id?: number | null;
+  family?: string | null;
+  /** Score V2 (sur 100), son détail et son palier. */
+  score_v2?: number | null;
+  score_v2_detail?: string | null;
+  score_v2_tier?: string | null;
+  score_v2_at?: string | null;
 }
 
 export interface Executive {
@@ -197,7 +210,29 @@ export async function analyseCandidate(ctx: Ctx, id: number, opts: { pagespeed?:
   let rejectedEmails: string[] = [];
   let phone = c.phone;
   let linkedin = c.linkedin_url;
-  if ((state === 'confirme' || state === 'probable') && site.home) {
+  const family: Family = c.family === 'partenaire' ? 'partenaire' : 'direct';
+  let partner: PartnerSignals | null = null;
+  if (family === 'partenaire') {
+    // Partenaire (agence, studio, consultant) : son site n'est jamais audité pour lui vendre une refonte.
+    // On y lit seulement des indices de collaboration (recrutement, partenaires, prestations).
+    findings = [];
+    if ((state === 'confirme' || state === 'probable') && site.home) {
+      opts.onProgress?.(`${displayName(c)} : lecture des pages (recrutement, services, partenaires)`);
+      const pages = await readPartnerPages(ctx, site.home);
+      partner = partnerSignals(pages, now);
+      const allEmails = [...new Set([...pages.flatMap((p) => p.emails), ...(site.legal?.page.emails ?? [])])];
+      const picked = pickEmail(allEmails, { url: site.url, state });
+      rejectedEmails = picked.rejected;
+      if (emailStatus !== 'manuelle') {
+        if (!email) { email = picked.email; emailStatus = picked.status; if (email) emailSource = 'site'; }
+        else {
+          emailStatus = emailStatus ?? classifyEmail(email, { url: site.url, state }, 'site');
+          if (emailStatus === 'tiers') { email = picked.email; emailStatus = picked.status; }
+        }
+      }
+      phone = phone ?? formatPhoneFr(pages.flatMap((p) => p.phones)[0] ?? null);
+    }
+  } else if ((state === 'confirme' || state === 'probable') && site.home) {
     opts.onProgress?.(`${displayName(c)} : audit de ${site.url}`);
     const audit = await auditSite(ctx, site.home, site.legal, s, c.city, { pagespeed: opts.pagespeed, onProgress: opts.onProgress });
     await saveAudit(ctx.db, id, audit);
@@ -266,16 +301,17 @@ export async function analyseCandidate(ctx: Ctx, id: number, opts: { pagespeed?:
     hasExecutive: executivesOf(c).length > 0,
     today: today(),
   });
-  const status: CandidateStatus = score.total >= s.min_score && hasRequiredContacts(s, { email, phone }) ? 'qualifie' : 'analyse';
+  let status: CandidateStatus = score.total >= s.min_score && hasRequiredContacts(s, { email, phone }) ? 'qualifie' : 'analyse';
   await ctx.db.run(
     `UPDATE prospect_candidates SET website = ?, website_status = ?, email = ?, phone = ?, linkedin_url = ?, score = ?, score_detail = ?, status = ?,
        site_state = ?, site_source = ?, site_confidence = ?, site_checked_at = ?, no_site_confirmed_at = ?, email_status = ?, email_source = ?, segment = ?,
        analysed_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
        extra = json_set(json_set(extra, '$.website_how', ?), '$.rejected_emails', json(?)) WHERE id = ?`,
     [site.url, legacyWebsiteStatus(state), email, phone, linkedin, score.total, JSON.stringify(score), status,
-      state, source, confidence, now, keepNoSite ? c.no_site_confirmed_at : null, email ? emailStatus : null, email ? emailSource : null, segmentFor(c.naf_code),
+      state, source, confidence, now, keepNoSite ? c.no_site_confirmed_at : null, email ? emailStatus : null, email ? emailSource : null, c.campaign_id && c.segment ? c.segment : segmentFor(c.naf_code),
       humanSite ? `${site.how} — confirmé par vous` : site.how, JSON.stringify(rejectedEmails), id],
   );
+  if (family === 'partenaire') await ctx.db.run("UPDATE prospect_candidates SET extra = json_set(extra, '$.partner', json(?)) WHERE id = ?", [JSON.stringify(partner), id]);
   if (g) {
     const google = {
       place_id: g.place_id, fetched_at: now, rating: gSure ? g.rating : null, reviews: gSure ? g.reviews : null, maps_uri: g.maps_uri, matched_by: g.matched_by,
@@ -284,7 +320,81 @@ export async function analyseCandidate(ctx: Ctx, id: number, opts: { pagespeed?:
     };
     await ctx.db.run("UPDATE prospect_candidates SET extra = json_set(extra, '$.google', json(?)) WHERE id = ?", [JSON.stringify(google), id]);
   }
+  // Score V2 (toujours calculé) ; il qualifie les prospects des campagnes, et ceux de la tournée si vous l'avez choisi.
+  await refreshScoreV2(ctx.db, id);
+  status = (await syncV2Status(ctx.db, id)) ?? status;
   return { score: score.total, status, google: googleNote };
+}
+
+function parseExtra(raw: string | null | undefined): any {
+  try {
+    return JSON.parse(raw || '{}') ?? {};
+  } catch {
+    return {};
+  }
+}
+
+/** Calcule (sans réseau) et enregistre le score V2 d'un prospect, à partir des données déjà connues. */
+export async function refreshScoreV2(db: Db, id: number): Promise<V2Result | null> {
+  const c = await getCandidate(db, id);
+  if (!c) return null;
+  const extra = parseExtra(c.extra);
+  const audit = await loadAudit(db, id);
+  const com = await getSetting(db, 'commercial');
+  const opted = c.status === 'oppose' || !!(await findOptout(db, { siren: c.siren, email: c.email, website: c.website }));
+  let recent: string | null = null;
+  const sent = await db.get<{ sent_at: string }>("SELECT sent_at FROM outreach_drafts WHERE candidate_id = ? AND channel = 'email' AND status = 'envoye' AND step = 0 ORDER BY sent_at DESC LIMIT 1", [id]);
+  if (sent) recent = `Déjà contacté : premier email envoyé le ${sent.sent_at.slice(0, 10).split('-').reverse().join('/')}.`;
+  else if (c.email) {
+    const k = await recentContactConflict(db, c.email, id);
+    if (k) recent = `${k.kind === 'adresse' ? 'Même adresse' : 'Même domaine'} déjà contacté(e) le ${k.sent_at.slice(0, 10).split('-').reverse().join('/')} (${k.name}) : délai de 90 jours.`;
+  }
+  const g = extra.google && extra.google.matched_by === 'nom' ? { rating: extra.google.rating ?? null, reviews: extra.google.reviews ?? null } : null;
+  const ex = executivesOf(c)[0];
+  const r = computeScoreV2({
+    family: c.family === 'partenaire' ? 'partenaire' : 'direct',
+    segment: c.segment ?? null,
+    today: today(),
+    nafCode: c.naf_code,
+    createdOn: c.created_on,
+    etabCreatedOn: extra.etab_created_on ?? null,
+    siteState: c.site_state ?? null,
+    siteConfirmedByHuman: !!c.site_confirmed_at,
+    noSiteConfirmed: !!c.no_site_confirmed_at,
+    findings: audit?.findings ?? [],
+    auditPartial: !!audit?.audit?.partial,
+    headcount: c.headcount_range,
+    isIndividual: !!extra.is_individual,
+    finances: extra.finances ?? null,
+    rge: !!extra.rge,
+    google: g,
+    emailStatus: c.email_status ?? null,
+    hasEmail: !!c.email,
+    hasPhone: !!c.phone,
+    hasExecutive: !!ex && !!cleanPersonName(ex.first_name, ex.last_name),
+    partner: (extra.partner as PartnerSignals | undefined) ?? null,
+    optedOut: opted,
+    recentContact: recent,
+    thresholds: { priority: com.v2_priority_min, explore: com.v2_explore_min },
+  });
+  await db.run('UPDATE prospect_candidates SET score_v2 = ?, score_v2_detail = ?, score_v2_tier = ?, score_v2_at = ? WHERE id = ?', [r.total, JSON.stringify(r), r.tier, r.computed_at, id]);
+  return r;
+}
+
+/**
+ * Statut « Qualifié » / « Analysé » d'après le score V2 : prospects des campagnes,
+ * ou tous les prospects si la tournée utilise le score V2. Les autres statuts ne changent pas.
+ */
+export async function syncV2Status(db: Db, id: number): Promise<CandidateStatus | null> {
+  const c = await getCandidate(db, id);
+  if (!c || (c.status !== 'analyse' && c.status !== 'qualifie')) return null;
+  const com = await getSetting(db, 'commercial');
+  if (!c.campaign_id && com.round_scoring !== 'v2') return null;
+  const s = await getSetting(db, 'prospecting');
+  const contactsOk = c.campaign_id ? !!(c.email || c.phone) : hasRequiredContacts(s, c);
+  const next: CandidateStatus = c.score_v2_tier && c.score_v2_tier !== 'non_retenu' && contactsOk ? 'qualifie' : 'analyse';
+  if (next !== c.status) await db.run("UPDATE prospect_candidates SET status = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?", [next, id]);
+  return next;
 }
 
 /** Vous confirmez que le site trouvé est bien celui du prospect (site probable ou contradictoire). */
@@ -302,6 +412,13 @@ export async function confirmCandidateSite(db: Db, id: number): Promise<void> {
     );
     await logEvent(t, { entity: 'prospection', id, action: 'site_confirme', summary: `Site confirmé à la main : ${c.website}` });
   });
+  await rescore(db, id);
+}
+
+/** Score V2 recalculé (sans réseau) et statut mis à jour si le V2 s'applique. */
+export async function rescore(db: Db, id: number): Promise<void> {
+  await refreshScoreV2(db, id);
+  await syncV2Status(db, id);
 }
 
 /** Vous confirmez, après vérification, que l'entreprise n'a pas de site (seule condition pour l'écrire au prospect). */
@@ -314,6 +431,7 @@ export async function confirmNoSite(db: Db, id: number): Promise<void> {
     await t.run("UPDATE audit_findings SET confidence = 'confirme' WHERE code = 'no_website' AND audit_id = (SELECT id FROM site_audits WHERE candidate_id = ? ORDER BY id DESC LIMIT 1)", [id]);
     await logEvent(t, { entity: 'prospection', id, action: 'absence_site_confirmee', summary: 'Absence de site confirmée à la main' });
   });
+  await rescore(db, id);
 }
 
 /** Vous confirmez que l'adresse email appartient bien au prospect. */
@@ -325,6 +443,7 @@ export async function confirmCandidateEmail(db: Db, id: number): Promise<void> {
     await t.run("UPDATE prospect_candidates SET email_status = 'manuelle', email_source = COALESCE(email_source, 'manuel'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?", [id]);
     await logEvent(t, { entity: 'prospection', id, action: 'email_confirme', summary: `Adresse confirmée à la main : ${c.email}` });
   });
+  await rescore(db, id);
 }
 
 /** Saisie manuelle du site (ou correction) ; relancer ensuite l'analyse. */
@@ -348,10 +467,13 @@ export async function updateCandidateContact(db: Db, id: number, p: { email?: st
   await db.run(`UPDATE prospect_candidates SET ${sets.join(', ')}, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?`, [...vals, id]);
   // Fiche complétée à la main : elle rejoint « À valider » si son score le permet.
   const s = await getSetting(db, 'prospecting');
-  await db.run(
-    `UPDATE prospect_candidates SET status = 'qualifie' WHERE id = ? AND status = 'analyse' AND score IS NOT NULL AND score >= ? AND ${contactsSql(s)}`,
-    [id, s.min_score],
-  );
+  if ((await getSetting(db, 'commercial')).round_scoring === 'v1') {
+    await db.run(
+      `UPDATE prospect_candidates SET status = 'qualifie' WHERE id = ? AND campaign_id IS NULL AND status = 'analyse' AND score IS NOT NULL AND score >= ? AND ${contactsSql(s)}`,
+      [id, s.min_score],
+    );
+  }
+  await rescore(db, id);
 }
 
 export async function rejectCandidate(db: Db, id: number, reason: string): Promise<void> {
@@ -368,6 +490,7 @@ export async function restoreCandidate(db: Db, id: number): Promise<void> {
     `UPDATE prospect_candidates SET status = CASE WHEN score IS NULL THEN 'nouveau' WHEN score >= ? AND ${contactsSql(s)} THEN 'qualifie' ELSE 'analyse' END, reject_reason = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND status = 'ecarte'`,
     [s.min_score, id],
   );
+  await rescore(db, id);
 }
 
 // ---------- Coordonnées exigées ----------
@@ -413,13 +536,15 @@ function contactsSql(s: Pick<ProspectingSettings, 'required_contacts'>): string 
 export async function applyContactRequirement(db: Db): Promise<{ demoted: number; promoted: number }> {
   const s = await getSetting(db, 'prospecting');
   const contacted = "EXISTS (SELECT 1 FROM outreach_drafts d WHERE d.candidate_id = prospect_candidates.id AND d.status = 'envoye')";
-  const out = await db.all<{ id: number }>(`SELECT id FROM prospect_candidates WHERE status = 'qualifie' AND NOT ${contactsSql(s)} AND NOT ${contacted}`);
+  // Prospects des campagnes : coordonnées et palier gérés par le score V2 (syncV2Status).
+  const out = await db.all<{ id: number }>(`SELECT id FROM prospect_candidates WHERE status = 'qualifie' AND campaign_id IS NULL AND NOT ${contactsSql(s)} AND NOT ${contacted}`);
   for (const r of out) {
     await db.run("UPDATE prospect_candidates SET status = 'analyse', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?", [r.id]);
     await cancelPending(db, r.id);
   }
+  if ((await getSetting(db, 'commercial')).round_scoring === 'v2') return { demoted: out.length, promoted: 0 };
   const p = await db.run(
-    `UPDATE prospect_candidates SET status = 'qualifie', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE status = 'analyse' AND score IS NOT NULL AND score >= ? AND ${contactsSql(s)}`,
+    `UPDATE prospect_candidates SET status = 'qualifie', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE status = 'analyse' AND campaign_id IS NULL AND score IS NOT NULL AND score >= ? AND ${contactsSql(s)}`,
     [s.min_score],
   );
   return { demoted: out.length, promoted: p.changes };
@@ -456,6 +581,8 @@ export interface Draft {
   // Suivi commercial (NULL pour les messages antérieurs : inconnu).
   segment?: string | null;
   campaign?: string | null;
+  /** Campagne (phase 2). */
+  campaign_id?: number | null;
   variant?: string | null;
   /** ia, modele, ou modele_secours (texte de l'IA refusé par le validateur). */
   generator?: string | null;
@@ -502,8 +629,16 @@ export function guardFactsFor(m: MessageContext, c: Pick<Candidate, 'address' | 
     expectedSalutation: salutationFor(m.candidate.executives),
     site: siteSituation(m.candidate),
     confirmedCodes: usableFindings(m).map((f) => f.code),
-    allowedNumbers: factNumbers({ facts: factsFor(m, m.google), address: c.address, postal: c.postal_code, sender: [m.company.manager, m.company.trade_name, m.prospecting.sender_title, m.prospecting.pitch] }),
+    allowedNumbers: factNumbers({
+      facts: factsFor(m, m.google), address: c.address, postal: c.postal_code, sender: [m.company.manager, m.company.trade_name, m.prospecting.sender_title, m.prospecting.pitch],
+      // Phase 2 : date de création (annuaire), domaine, offres et références validées.
+      created: m.candidate.created_on ?? null, website: m.candidate.website,
+      offers: (m.commercial?.offers ?? []).filter((o) => o.validated).map((o) => [o.summary, o.price_from_eur]),
+      references: (m.commercial?.references ?? []).filter((r) => r.validated).map((r) => [r.label, r.summary]),
+    }),
     optoutEmail: m.company.email,
+    family: m.candidate.family === 'partenaire' ? 'partenaire' : 'direct',
+    referenceLabels: (m.commercial?.references ?? []).filter((r) => r.validated && r.label.trim()).map((r) => r.label.trim()),
   };
 }
 
@@ -555,7 +690,22 @@ export interface DraftRow extends Draft {
   candidate_score: number | null;
 }
 
-async function messageContext(db: Db, c: Candidate): Promise<MessageContext> {
+/** Campagne d'un prospect (nom et offre), s'il en a une. */
+async function campaignInfo(db: Db, c: Pick<Candidate, 'campaign_id'>): Promise<{ id: number; name: string; offer_key: string | null } | null> {
+  if (!c.campaign_id) return null;
+  return (await db.get<{ id: number; name: string; offer_key: string | null }>('SELECT id, name, offer_key FROM campaigns WHERE id = ?', [c.campaign_id])) ?? null;
+}
+
+/** Premier email : modèle du segment pour les prospects de campagne, modèle général sinon. */
+function firstEmailText(m: MessageContext, c: Candidate, camp: { offer_key: string | null } | null): DraftText {
+  return c.campaign_id ? buildSegmentEmail(m, today(), { offerKey: camp?.offer_key }) : buildEmail(m);
+}
+
+function followUpText(m: MessageContext, c: Candidate, step: 1 | 2, firstSubject: string): DraftText {
+  return c.campaign_id ? buildSegmentFollowUp(m, step, firstSubject) : buildFollowUp(m, step, firstSubject, today());
+}
+
+export async function messageContext(db: Db, c: Candidate): Promise<MessageContext> {
   const all = await getAllSettings(db);
   const busy = (await db.all<{ due_at: string }>("SELECT due_at FROM activities WHERE status IN ('a_faire','en_cours') AND due_at >= ? AND type IN ('rdv','reunion','appel','audit')", [today()])).map((x) => x.due_at);
   const audit = await loadAudit(db, c.id);
@@ -565,6 +715,7 @@ async function messageContext(db: Db, c: Candidate): Promise<MessageContext> {
     findings: audit?.findings ?? [],
     company: all.company,
     prospecting: all.prospecting,
+    commercial: all.commercial,
     signature: defaultSignature(all.company, all.email.signature, all.prospecting),
     slots: proposeSlots(today(), busy),
   };
@@ -583,7 +734,10 @@ export async function generateDrafts(db: Db, candidateId: number, opts: { replac
   const s = await getSetting(db, 'prospecting');
   // Rédaction par l'IA si elle est activée ; sinon (ou en cas d'échec) modèles intégrés.
   let ai: AiTexts | null = null;
-  if (opts.ctx) {
+  const camp = await campaignInfo(db, c);
+  const partner = c.family === 'partenaire';
+  // Prospects de campagne : modèles par segment (relus et validés), sans rédaction par l'IA.
+  if (opts.ctx && !c.campaign_id) {
     const google = (() => { try { return JSON.parse(c.extra)?.google ?? null; } catch { return null; } })();
     const r = await aiDraftTexts(opts.ctx, m, google);
     ai = r.texts;
@@ -602,17 +756,17 @@ export async function generateDrafts(db: Db, candidateId: number, opts: { replac
       opts.onAiSkip?.(`texte de l'IA refusé par le validateur (${channel}) : ${r.errors.join(' ')}`);
     }
     const r = checkMessage(fallback, facts(channel));
-    return { ...fallback, recipient, generator: aiText ? 'modele_secours' : 'modele', promptVersion: TEMPLATE_VERSION, guard: { errors: r.errors, fallback: rejected } };
+    return { ...fallback, recipient, generator: aiText ? 'modele_secours' : 'modele', promptVersion: c.campaign_id ? SEGMENT_TEMPLATE_VERSION : TEMPLATE_VERSION, guard: { errors: r.errors, fallback: rejected } };
   };
-  const optout = optoutMention(m.company.trade_name || m.company.manager, m.company.email);
+  const optout = optoutMention(m.company.trade_name || m.company.manager, m.company.email, c.email_source);
   if (c.email && !(await findOptout(db, { email: c.email }))) {
     const aiEmail: DraftText | null = ai ? { channel: 'email', step: 0, subject: ai.email_subject, body: `${ai.email_body}\n\nBien cordialement,\n${m.signature}\n\n—\n${optout}`, variant: 'ia' } : null;
-    drafts.push(pick('email', aiEmail, buildEmail(m), c.email));
+    drafts.push(pick('email', aiEmail, firstEmailText(m, c, camp), c.email));
   }
   const aiLinkedIn: DraftText | null = ai ? { channel: 'linkedin', step: 0, subject: null, body: `INVITATION (à coller dans « Ajouter une note », 300 caractères max) :\n${ai.linkedin_note}\n\nMESSAGE APRÈS ACCEPTATION :\n${ai.linkedin_message}`, variant: 'ia' } : null;
-  drafts.push(pick('linkedin', aiLinkedIn, { ...buildLinkedIn(m), variant: 'modele' }, c.linkedin_url));
+  drafts.push(pick('linkedin', aiLinkedIn, partner ? buildPartnerLinkedIn(m) : { ...buildLinkedIn(m), variant: 'modele' }, c.linkedin_url));
   if (c.phone) {
-    const script = buildCallScript(m);
+    const script = partner ? buildPartnerCallScript(m) : buildCallScript(m);
     const aiCall: DraftText | null = ai ? { ...script, body: `ACCROCHE PERSONNALISÉE\n« ${ai.call_opening} »\n\n${script.body}`, variant: 'ia' } : null;
     drafts.push(pick('appel', aiCall, { ...script, variant: 'modele' }, c.phone));
   }
@@ -625,9 +779,9 @@ export async function generateDrafts(db: Db, candidateId: number, opts: { replac
   if (!c.segment) await db.run('UPDATE prospect_candidates SET segment = ? WHERE id = ?', [segment, candidateId]);
   for (const d of todo) {
     await db.run(
-      `INSERT INTO outreach_drafts (candidate_id, company_id, channel, step, recipient, subject, body, segment, campaign, variant, generator, prompt_version, guard_errors, guard_checked_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))`,
-      [candidateId, c.company_id, d.channel, d.step, d.recipient, d.subject, d.body, segment, s.campaign.trim() || null, d.variant ?? null, d.generator, d.promptVersion, guardJson(d.guard)],
+      `INSERT INTO outreach_drafts (candidate_id, company_id, channel, step, recipient, subject, body, segment, campaign, campaign_id, variant, generator, prompt_version, guard_errors, guard_checked_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))`,
+      [candidateId, c.company_id, d.channel, d.step, d.recipient, d.subject, d.body, segment, camp?.name ?? (s.campaign.trim() || null), camp?.id ?? null, d.variant ?? null, d.generator, d.promptVersion, guardJson(d.guard)],
     );
   }
   return todo.length;
@@ -763,6 +917,7 @@ export async function markDraftSent(ctx: Ctx, draftId: number, opts: { note?: st
   if (await findOptout(db, { siren: c.siren, email: d.channel === 'email' ? d.recipient : null })) throw new BusinessError("Ce destinataire est sur la liste d'opposition : envoi impossible.");
   if (d.channel === 'email' && !d.recipient) throw new BusinessError("Indiquez l'adresse email du destinataire.");
   const s = await getSetting(db, 'prospecting');
+  const camp = await campaignInfo(db, c);
   const companyId = c.company_id;
   await db.tx(async (t) => {
     const via = opts.via ?? 'manuel';
@@ -770,7 +925,7 @@ export async function markDraftSent(ctx: Ctx, draftId: number, opts: { note?: st
       `UPDATE outreach_drafts SET status = 'envoye', approved_at = COALESCE(approved_at, strftime('%Y-%m-%dT%H:%M:%fZ','now')), sent_at = ?,
          sent_via = ?, smtp_status = ?, smtp_error = NULL, segment = COALESCE(segment, ?), campaign = COALESCE(campaign, ?), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?`,
       // Heure d'envoi prise sur l'horloge de l'application (plafonds du jour et espacement).
-      [new Date().toISOString(), via, via === 'smtp' ? 'accepte' : null, c.segment ?? segmentFor(c.naf_code), s.campaign.trim() || null, draftId],
+      [new Date().toISOString(), via, via === 'smtp' ? 'accepte' : null, c.segment ?? segmentFor(c.naf_code), camp?.name ?? (s.campaign.trim() || null), draftId],
     );
     const label = d.channel === 'email'
       ? (d.step === 0 ? 'Email de prospection envoyé' : d.step === RDV_CONFIRM_STEP ? 'Confirmation de rendez-vous envoyée' : d.step === RDV_REMINDER_STEP ? 'Rappel de rendez-vous envoyé' : `Relance n° ${d.step} envoyée`)
@@ -794,12 +949,12 @@ export async function markDraftSent(ctx: Ctx, draftId: number, opts: { note?: st
       for (let i = 0; i < steps.length; i++) {
         // Relances les jours ouvrés seulement.
         const due = workday(addDays(today(), steps[i]));
-        const f = buildFollowUp(m, (i + 1) as 1 | 2, d.subject ?? '', today());
+        const f = followUpText(m, c, (i + 1) as 1 | 2, d.subject ?? '');
         const g = checkMessage(f, guardFactsFor(m, c, 'email', i + 1));
         await t.run(
-          `INSERT INTO outreach_drafts (candidate_id, company_id, channel, step, recipient, subject, body, status, scheduled_for, segment, campaign, variant, generator, prompt_version, guard_errors, guard_checked_at)
-           VALUES (?, ?, 'email', ?, ?, ?, ?, 'planifie', ?, ?, ?, ?, 'modele', ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))`,
-          [c.id, companyId, i + 1, d.recipient, f.subject, f.body, due, c.segment ?? segmentFor(c.naf_code), s.campaign.trim() || null, `relance-${i + 1}`, TEMPLATE_VERSION, guardJson({ errors: g.errors, fallback: [] })],
+          `INSERT INTO outreach_drafts (candidate_id, company_id, channel, step, recipient, subject, body, status, scheduled_for, segment, campaign, campaign_id, variant, generator, prompt_version, guard_errors, guard_checked_at)
+           VALUES (?, ?, 'email', ?, ?, ?, ?, 'planifie', ?, ?, ?, ?, ?, 'modele', ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))`,
+          [c.id, companyId, i + 1, d.recipient, f.subject, f.body, due, c.segment ?? segmentFor(c.naf_code), camp?.name ?? (s.campaign.trim() || null), camp?.id ?? null, f.variant ?? `relance-${i + 1}`, c.campaign_id ? SEGMENT_TEMPLATE_VERSION : TEMPLATE_VERSION, guardJson({ errors: g.errors, fallback: [] })],
         );
         await createActivity(t, { type: 'relance', title: `Relance prospection n° ${i + 1} : ${displayName(c)}`, company_id: companyId, due_at: `${due}T09:00:00`, notes: "Le message de relance est prêt dans l'agent de prospection (onglet Messages)." });
       }
@@ -1006,15 +1161,16 @@ export async function rewritePendingEmails(db: Db, opts: { ctx?: Ctx; onAiSkip?:
     if (d.step === 0) {
       let subject: string;
       let body: string;
-      const ai = opts.ctx ? await aiDraftTexts(opts.ctx, m, m.google) : null;
+      const ai = opts.ctx && !c.campaign_id ? await aiDraftTexts(opts.ctx, m, m.google) : null;
+      const camp = await campaignInfo(db, c);
       if (ai?.texts) {
         subject = ai.texts.email_subject;
-        body = `${ai.texts.email_body}\n\nBien cordialement,\n${m.signature}\n\n—\n${optoutMention(m.company.trade_name || m.company.manager, m.company.email)}`;
+        body = `${ai.texts.email_body}\n\nBien cordialement,\n${m.signature}\n\n—\n${optoutMention(m.company.trade_name || m.company.manager, m.company.email, c.email_source)}`;
       } else {
         if (ai?.skipped && ai.skipped !== 'IA désactivée') opts.onAiSkip?.(ai.skipped);
-        ({ subject, body } = buildEmail(m) as { subject: string; body: string });
+        ({ subject, body } = firstEmailText(m, c, camp) as { subject: string; body: string });
       }
-      await db.run("UPDATE outreach_drafts SET subject = ?, body = ?, status = 'brouillon', approved_at = NULL, generator = ?, prompt_version = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?", [subject, body, ai?.texts ? 'ia' : 'modele', ai?.texts ? AI_PROMPT_VERSION : TEMPLATE_VERSION, d.id]);
+      await db.run("UPDATE outreach_drafts SET subject = ?, body = ?, status = 'brouillon', approved_at = NULL, generator = ?, prompt_version = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?", [subject, body, ai?.texts ? 'ia' : 'modele', ai?.texts ? AI_PROMPT_VERSION : c.campaign_id ? SEGMENT_TEMPLATE_VERSION : TEMPLATE_VERSION, d.id]);
       const g = await checkDraft(db, d.id);
       if (!g.ok && ai?.texts) {
         // Texte de l'IA refusé : modèle intégré à la place.
@@ -1026,7 +1182,7 @@ export async function rewritePendingEmails(db: Db, opts: { ctx?: Ctx; onAiSkip?:
       out.first++;
     } else {
       const first = await db.get<{ subject: string | null }>("SELECT subject FROM outreach_drafts WHERE candidate_id = ? AND channel = 'email' AND step = 0 AND status = 'envoye' ORDER BY sent_at DESC LIMIT 1", [c.id]);
-      const f = buildFollowUp(m, d.step as 1 | 2, first?.subject ?? (d.subject ?? '').replace(/^re\s*:\s*/i, ''), today());
+      const f = followUpText(m, c, d.step as 1 | 2, first?.subject ?? (d.subject ?? '').replace(/^re\s*:\s*/i, ''));
       await db.run("UPDATE outreach_drafts SET subject = ?, body = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?", [f.subject, f.body, d.id]);
       await checkDraft(db, d.id);
       out.followUps++;

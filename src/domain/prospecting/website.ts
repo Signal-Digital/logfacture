@@ -128,7 +128,7 @@ function isDnsError(msg: string): boolean {
   return /dns|lookup|resolve|aucune adresse|name or service|no such host|nodename/i.test(msg);
 }
 
-async function getPage(ctx: Ctx, url: string, purpose: string, timeout = 12000): Promise<FetchedPage | { error: string }> {
+export async function getPage(ctx: Ctx, url: string, purpose: string, timeout = 12000): Promise<FetchedPage | { error: string }> {
   try {
     const res = await agentFetch(ctx, { url, headers: { accept: 'text/html,application/xhtml+xml', 'accept-language': 'fr-FR,fr;q=0.9' }, timeout_ms: timeout, max_bytes: 2_000_000, min_interval_ms: 1000 }, purpose);
     return { url: res.url, res, page: parseHtml(res.body) };

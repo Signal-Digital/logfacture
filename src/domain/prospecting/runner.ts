@@ -12,6 +12,7 @@ import { analyseCandidate, generateDrafts, releaseDueFollowUps, type Candidate }
 import { syncCalendar } from './calendar';
 import { applyContactRequirement, clearStaleGoogleData } from './candidates';
 import { buildDailyReport, saveDailyReport, type DailyReport, type RunSummary } from './report';
+import { discoverForCampaign, listCampaigns } from './campaigns';
 
 export interface RunProgress {
   running: boolean;
@@ -122,8 +123,22 @@ export async function runDailyRound(ctx: Ctx, opts: RoundOptions = {}): Promise<
       }
     }
 
+    // 3 bis. Campagnes actives (phase 2) : recherche de prospects dans leurs segments et zones.
+    for (const camp of (await listCampaigns(db)).filter((x) => x.status === 'active')) {
+      if (stop()) break;
+      try {
+        const backlog = (await db.get<{ n: number }>("SELECT COUNT(*) AS n FROM prospect_candidates WHERE campaign_id = ? AND status = 'nouveau'", [camp.id]))?.n ?? 0;
+        if (backlog < camp.daily_new_cap * 2) {
+          progress('Recherche', `Campagne « ${camp.name} »`);
+          sum.discovered += (await discoverForCampaign(ctx, camp.id, camp.daily_new_cap * 2 - backlog, { onProgress: (m) => progress('Recherche', m), shouldStop: stop })).added;
+        }
+      } catch (e) {
+        sum.errors.push(`Campagne « ${camp.name} » : ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
+
     // 4. Analyse : site, audit, score
-    const todo = await db.all<Candidate>("SELECT * FROM prospect_candidates WHERE status = 'nouveau' ORDER BY found_at, id LIMIT ?", [quota]);
+    const todo = await db.all<Candidate>("SELECT * FROM prospect_candidates WHERE status = 'nouveau' ORDER BY found_at, id LIMIT ?", [quota + (await listCampaigns(db)).filter((x) => x.status === 'active').reduce((a, x) => a + x.daily_new_cap * 2, 0)]);
     let pagespeedLeft = s.daily_drafts;
     for (let i = 0; i < todo.length; i++) {
       if (stop()) { status = 'interrompu'; break; }
@@ -154,7 +169,7 @@ export async function runDailyRound(ctx: Ctx, opts: RoundOptions = {}): Promise<
       const preparedToday = (await db.get<{ n: number }>("SELECT COUNT(DISTINCT candidate_id) AS n FROM outreach_drafts WHERE step = 0 AND substr(created_at, 1, 10) = ?", [day]))?.n ?? 0;
       const room = Math.max(0, s.daily_drafts - preparedToday);
       const best = await db.all<{ id: number }>(
-        "SELECT id FROM prospect_candidates c WHERE status = 'qualifie' AND NOT EXISTS (SELECT 1 FROM outreach_drafts d WHERE d.candidate_id = c.id) ORDER BY CASE WHEN email IS NOT NULL AND phone IS NOT NULL THEN 0 WHEN email IS NOT NULL OR phone IS NOT NULL THEN 1 ELSE 2 END, score DESC, found_at LIMIT ?",
+        "SELECT id FROM prospect_candidates c WHERE status = 'qualifie' AND NOT EXISTS (SELECT 1 FROM outreach_drafts d WHERE d.candidate_id = c.id) ORDER BY CASE WHEN email IS NOT NULL AND phone IS NOT NULL THEN 0 WHEN email IS NOT NULL OR phone IS NOT NULL THEN 1 ELSE 2 END, COALESCE(score_v2, score) DESC, found_at LIMIT ?",
         [room],
       );
       for (const b of best) {

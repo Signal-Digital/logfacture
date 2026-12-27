@@ -4,7 +4,7 @@
  * d'appel. Chaque message contient le lien de rendez-vous et, pour l'email,
  * la mention d'information et d'opposition (RGPD).
  */
-import type { CompanySettings, ProspectingSettings } from '../settings';
+import type { CommercialSettings, CompanySettings, ProspectingSettings } from '../settings';
 import { SEVERITY_ORDER, FINDINGS, exploitableFindings, type Finding } from './audit';
 import { optoutMention } from './compliance';
 import { displayName } from './sirene';
@@ -25,7 +25,16 @@ export interface MessageContext {
     site_state?: string | null;
     /** Absence de site confirmée par vous : seule condition pour l'écrire au prospect. */
     no_site_confirmed_at?: string | null;
+    /** Source réelle de l'adresse email (mention d'information). */
+    email_source?: string | null;
+    /** Phase 2 : segment, famille, campagne et date de création (annuaire). */
+    segment?: string | null;
+    family?: string | null;
+    campaign_id?: number | null;
+    created_on?: string | null;
   };
+  /** Offres et références validées (phase 2). */
+  commercial?: CommercialSettings;
   findings: Finding[];
   company: CompanySettings;
   prospecting: ProspectingSettings;
@@ -194,7 +203,7 @@ export function buildEmail(m: MessageContext): DraftText {
       `Seriez-vous d'accord pour que je vous envoie deux ou trois idées simples pour ${name} ? C'est gratuit et sans engagement.`,
     );
   }
-  lines.push('', 'Bien cordialement,', m.signature, '', '—', optoutMention(m.company.trade_name || m.company.manager, m.company.email));
+  lines.push('', 'Bien cordialement,', m.signature, '', '—', optoutMention(m.company.trade_name || m.company.manager, m.company.email, c.email_source));
   return { channel: 'email', step: 0, subject, body: lines.join('\n'), variant: `${angle}-objet${vi + 1}` };
 }
 
@@ -223,7 +232,7 @@ export function buildFollowUp(m: MessageContext, step: 1 | 2, firstSubject: stri
       'Bonne continuation,',
     );
   }
-  lines.push('', ...(step === 2 ? [] : ['Bien cordialement,']), m.signature, '', '—', optoutMention(m.company.trade_name || m.company.manager, m.company.email));
+  lines.push('', ...(step === 2 ? [] : ['Bien cordialement,']), m.signature, '', '—', optoutMention(m.company.trade_name || m.company.manager, m.company.email, c.email_source));
   return { channel: 'email', step, subject: `Re: ${firstSubject.replace(/^(re|tr|fwd?)\s*:\s*/i, '')}`, body: lines.filter((l, i, a) => !(l === '' && a[i - 1] === '')).join('\n') };
 }
 
