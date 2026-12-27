@@ -20,6 +20,7 @@ import { checkDraft, getCandidate, guardInfo, type Draft } from './candidates';
 import { CALL_STEP_BASE } from './messages';
 import { emailUsable, recentContactConflict } from './contacts';
 import { inboxStatus, syncInbox } from './inbox';
+import { pilotReviewBlock } from './conversion';
 
 /** Étapes de la séquence de prospection (premier email et relances). */
 export function isProspectingStep(step: number): boolean {
@@ -143,6 +144,9 @@ export async function assertCanSend(ctx: Ctx, draftId: number, opts: SendCheckOp
     if (camp && camp.status !== 'active') throw new BusinessError(`Campagne « ${camp.name} » non active : aucun premier email ne part tant qu'elle n'est pas activée.`);
     const n = await campaignNewToday(ctx, d.campaign_id, now);
     if (camp && n >= camp.daily_new_cap) throw new BusinessError(`Volume quotidien de la campagne « ${camp.name} » atteint : ${n} premier(s) email(s) aujourd'hui (limite ${camp.daily_new_cap}).`);
+    // Pilote : validation manuelle du prospect et du premier email.
+    const review = await pilotReviewBlock(ctx.db, d);
+    if (review) throw new BusinessError(review);
   }
   if (!opts.skipSpacing && b.waitSeconds > 0) throw new BusinessError(`Envois espacés : patientez encore ${b.waitSeconds} s avant le prochain email.`);
 

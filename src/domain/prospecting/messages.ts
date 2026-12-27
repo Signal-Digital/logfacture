@@ -118,23 +118,21 @@ function senderLine(m: MessageContext): string {
  * obligations légales, CNIL, note Google) sont réservés à l'échange ou à l'audit.
  */
 const SOFT: Record<string, (city: string) => string> = {
+  // Phase 3 : uniquement des faits constatés, sans conséquence supposée (affichage réel, classement Google).
   site_down: () => "il ne s'ouvrait pas quand j'ai voulu le consulter",
-  noindex: () => "un réglage empêche sa page d'accueil d'apparaître dans Google",
-  no_viewport: () => "il s'affiche mal sur téléphone, alors que c'est souvent là que vos clients vous cherchent",
+  noindex: () => "sa page d'accueil demande aux moteurs de recherche de ne pas l'indexer",
+  // Absence de balise viewport : l'affichage réel sur téléphone n'a pas été vérifié.
+  no_viewport: () => "sa page d'accueil ne déclare pas d'adaptation aux écrans de téléphone",
   // Lenteur : seulement la mesure mobile de PageSpeed (jamais le temps de réponse mesuré depuis votre connexion).
-  psi_perf_low: () => 'la mesure de Google indique qu’il s’affiche lentement sur téléphone',
-  no_contact: () => 'on ne trouve pas facilement comment vous contacter depuis ses pages',
-  // Jamais l'année du copyright : ce n'est pas la preuve d'un site abandonné.
+  psi_perf_low: () => "l'outil PageSpeed de Google le mesure comme lent sur téléphone",
+  no_contact: () => 'je n’ai pas trouvé de page ou de formulaire de contact',
   outdated_cms: () => 'il repose sur une version ancienne de son logiciel',
-  site_builder: (city) => `quelques réglages simples l'aideraient à mieux ressortir sur Google${city ? ` pour les recherches à ${city}` : ''}`,
-  thin_content: (city) => `quelques réglages simples l'aideraient à mieux ressortir sur Google${city ? ` pour les recherches à ${city}` : ''}`,
-  no_title: (city) => `quelques réglages simples l'aideraient à mieux ressortir sur Google${city ? ` pour les recherches à ${city}` : ''}`,
-  bad_title: (city) => `quelques réglages simples l'aideraient à mieux ressortir sur Google${city ? ` pour les recherches à ${city}` : ''}`,
-  no_local_signal: (city) => `quelques réglages simples l'aideraient à mieux ressortir sur Google${city ? ` pour les recherches à ${city}` : ''}`,
-  no_meta_description: (city) => `quelques réglages simples l'aideraient à mieux ressortir sur Google${city ? ` pour les recherches à ${city}` : ''}`,
-  no_h1: (city) => `quelques réglages simples l'aideraient à mieux ressortir sur Google${city ? ` pour les recherches à ${city}` : ''}`,
-  psi_seo_low: (city) => `quelques réglages simples l'aideraient à mieux ressortir sur Google${city ? ` pour les recherches à ${city}` : ''}`,
-}
+  no_title: () => "sa page d'accueil n'a pas de titre pour les résultats de recherche",
+  no_meta_description: () => "sa page d'accueil n'a pas de description pour les résultats de recherche",
+  no_h1: () => "sa page d'accueil n'a pas de titre principal",
+  thin_content: () => "sa page d'accueil contient très peu de texte",
+  no_local_signal: (city) => `sa page d'accueil ne mentionne pas ${city || 'votre ville'}`,
+};
 
 /** Observations « douces » sur le site (sujet sous-entendu : « il » = le site), la plus parlante d'abord, sans doublon. */
 export function softObservations(findings: Finding[], city: string | null, n = 1): string[] {
@@ -251,7 +249,7 @@ export function buildLinkedIn(m: MessageContext): DraftText {
     `Merci pour la connexion${first ? ` ${first}` : ''} !`,
     '',
     sit === 'confirme'
-      ? `J'ai regardé le site de ${name} : ${obs ?? "quelques réglages simples l'aideraient à mieux ressortir sur Google"}.`
+      ? `J'ai regardé le site de ${name} : ${obs ?? "j'ai noté quelques points à vous partager"}.`
       : sit === 'absence_confirmee'
         ? `Je n'ai pas trouvé de site Internet pour ${name} ; beaucoup de clients regardent sur Internet avant d'appeler.`
         : `J'accompagne des entreprises${c.city ? ` de la région de ${c.city}` : ''} dans leur visibilité sur Internet (site, référencement local, fiche Google).`,
@@ -288,7 +286,7 @@ export function buildCallScript(m: MessageContext): DraftText {
     `4. OBJECTIONS FRÉQUENTES`,
     `– « Pas le temps » → « Justement, 20 minutes suffisent, et je vous envoie un résumé écrit. »`,
     `– « On a déjà quelqu'un » → « Très bien ! Mon regard extérieur peut compléter son travail : les points relevés sont gratuits. »`,
-    `– « Pas de budget » → « Certaines corrections coûtent très peu et rapportent vite ; on peut commencer petit. »`,
+    `– « Pas de budget » → « Certaines corrections coûtent peu ; on peut commencer par une seule. »`,
     `– « Envoyez-moi un email » → « Avec plaisir : à quelle adresse ? » (puis notez-la et envoyez le message préparé)`,
     '',
     `5. EN CAS DE REFUS NET`,

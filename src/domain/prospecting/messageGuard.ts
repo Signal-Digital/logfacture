@@ -12,6 +12,8 @@
  * message peut être corrigé à la main (il est alors vérifié de nouveau).
  */
 
+import { KNOWN_TECHNOLOGIES } from '../settings';
+
 export type GuardChannel = 'email' | 'linkedin' | 'appel';
 
 export interface GuardFacts {
@@ -31,6 +33,14 @@ export interface GuardFacts {
   family?: 'direct' | 'partenaire';
   /** Références réelles validées (seules références citables). */
   referenceLabels?: string[];
+  /** Email de campagne (phase 3) : 45 à 90 mots, une seule question, offre validée obligatoire. */
+  campaign?: boolean;
+  /** Une offre de la famille du prospect est validée dans les réglages. */
+  hasValidatedOffer?: boolean;
+  /** Technologies validées (toute autre technologie connue est refusée). */
+  validatedTech?: string[];
+  /** Une page du partenaire indique explicitement qu'il travaille avec des indépendants. */
+  freelanceEvidence?: boolean;
 }
 
 export interface GuardResult {
@@ -45,6 +55,9 @@ const MIN_WORDS_FIRST = 35;
 const MIN_WORDS_FOLLOWUP = 20;
 const MAX_WORDS_FIRST = 140;
 const MAX_WORDS_FOLLOWUP = 140;
+/** Emails de campagne (phase 3) : corps du premier email hors salutation, signature et mentions. */
+const CAMPAIGN_MIN_WORDS = 45;
+const CAMPAIGN_MAX_WORDS = 90;
 
 const ALARMIST: [RegExp, string][] = [
   [/concurrent/i, 'concurrents'],
@@ -66,6 +79,10 @@ const SLOW = /\blent(e|s|ement)?\b|lenteur|met\s+(un\s+peu\s+)?(du|de)\s+temps|t
 const ABANDONED = /abandonn|plus\s+(été\s+)?mis\s+à\s+jour|pas\s+(été\s+)?mis\s+à\s+jour|obsol[èe]te|vieillot|dat[ée]\s+de\s+(19|20)\d{2}/i;
 const MOBILE_BAD = /(ne\s+s'affiche\s+pas\s+(bien|correctement)|s'affiche\s+mal|mal\s+affich\w*|pas\s+adapt\w*|illisible)[^.!?\n]{0,40}(t[ée]l[ée]phone|mobile|smartphone)/i;
 const LINK = /https?:\/\/|\bwww\./i;
+/** Promesse d'amélioration du classement Google (jamais démontrable avant intervention). */
+const RANKING_PROMISE = /(aider\w*|permett\w*|am[ée]lior\w*|faire)[^.!?\n]{0,50}(mieux\s+(ressortir|appara[iî]tre|class|positionn|r[ée]f[ée]renc)|remonter|gagner\s+des\s+(places|positions)|appara[iî]tre\s+(plus\s+haut|en\s+t[êe]te))|am[ée]lior\w*\s+(votre|son|le|leur)\s+(classement|positionnement)/i;
+/** Affirmer que le partenaire travaille avec des indépendants. */
+const FREELANCE_CLAIM = /(travaill\w*|collabor\w*)\s+(d[ée]j[àa]\s+)?avec\s+(des\s+)?(ind[ée]pendants|freelances?)/i;
 const PARTNER_SITE = /votre\s+site|refonte\s+de\s+votre|site\s+de\s+votre\s+agence/i;
 // Pas de \b après une lettre accentuée (non reconnue comme lettre par \b) : limite explicite.
 const REFERENCE_CLAIM = /(j['’]ai|nous avons)\s+(d[ée]j[àa]\s+)?(r[ée]alis[ée]|accompagn[ée]|travaill[ée]\s+(pour|avec)|aid[ée])(?![a-zà-ÿ])|(^|[^a-zà-ÿ])(mes|nos)\s+(clients|r[ée]f[ée]rences|r[ée]alisations)(?![a-zà-ÿ])|(^|[^a-zà-ÿ])(plusieurs|de\s+nombreux|nombreux)\s+clients(?![a-zà-ÿ])|clients?\s+satisfaits/i;
@@ -114,8 +131,13 @@ export function checkMessage(text: { subject: string | null; body: string }, f: 
 
   if (!core.trim()) errors.push('Message vide.');
 
-  // Longueur (emails de prospection)
-  if (prospecting) {
+  // Longueur (emails de prospection) ; campagnes : 45 à 90 mots hors salutation pour le premier email.
+  if (prospecting && f.campaign && f.step === 0) {
+    const n = words(core.split('\n').slice(1).join('\n'));
+    if (n < CAMPAIGN_MIN_WORDS || n > CAMPAIGN_MAX_WORDS) errors.push(`Longueur hors limites : ${n} mots (attendu ${CAMPAIGN_MIN_WORDS} à ${CAMPAIGN_MAX_WORDS}, hors salutation, signature et mentions).`);
+    const q = (core.match(/\?/g) ?? []).length;
+    if (q > 1) errors.push(`Plusieurs questions (${q}) : une seule question par premier email.`);
+  } else if (prospecting) {
     const n = words(core);
     const max = f.step === 0 ? MAX_WORDS_FIRST : MAX_WORDS_FOLLOWUP;
     const min = f.step === 0 ? MIN_WORDS_FIRST : MIN_WORDS_FOLLOWUP;
@@ -140,7 +162,22 @@ export function checkMessage(text: { subject: string | null; body: string }, f: 
   if (NO_SITE_CLAIM.test(lower) && f.site !== 'absence_confirmee') errors.push("Affirme l'absence de site sans confirmation humaine (« Confirmer l'absence de site » dans la fiche du prospect).");
   if (ABOUT_SITE.test(lower) && f.site !== 'confirme') errors.push("Parle du site du prospect alors qu'il n'est pas confirmé.");
   if (SLOW.test(lower) && !f.confirmedCodes.includes('psi_perf_low')) errors.push('Affirme une lenteur sans mesure mobile (PageSpeed) confirmée.');
-  if (MOBILE_BAD.test(lower) && !f.confirmedCodes.includes('no_viewport')) errors.push('Affirme un défaut d’affichage mobile non confirmé.');
+  // L'absence de balise viewport ne prouve pas un mauvais affichage : l'affichage réel n'est jamais vérifié.
+  if (MOBILE_BAD.test(lower)) errors.push("Affirme un défaut d'affichage sur téléphone : l'absence de balise viewport ne suffit pas (affichage réel non vérifié).");
+  const rk = lower.match(RANKING_PROMISE);
+  if (rk) errors.push(`Promesse d'amélioration du classement Google (non démontrable) : « ${rk[0].trim()} ».`);
+  // Technologies : uniquement celles que vous avez validées.
+  const okTech = new Set((f.validatedTech ?? []).map((t) => t.toLowerCase()));
+  for (const t of KNOWN_TECHNOLOGIES) {
+    if (okTech.has(t.toLowerCase())) continue;
+    const re = new RegExp(`(^|[^a-z])${t.replace(/\./g, '\\.?')}(?![a-z])`, 'i');
+    if (re.test(lower)) errors.push(`Technologie non validée dans vos réglages : ${t} (Réglages → Offres et références).`);
+  }
+  if (f.family === 'partenaire' && FREELANCE_CLAIM.test(lower) && !f.freelanceEvidence) errors.push("Affirme que le partenaire travaille avec des indépendants sans page qui l'indique explicitement (une mention de marque blanche ne suffit pas).");
+  // Passage laissé à compléter (réponses préparées) : jamais envoyé tel quel.
+  if (/\[[àa] compl[ée]ter/i.test(body)) errors.push('Passage « [À compléter…] » à remplacer par votre texte avant envoi.');
+  // Campagnes : aucune prestation proposée sans offre validée.
+  if (prospecting && f.campaign && f.hasValidatedOffer === false) errors.push("Aucune offre validée pour cette famille de prospects : validez une offre (Réglages → Offres et références) avant tout envoi.");
   if (ABANDONED.test(lower)) errors.push('Affirme que le site est abandonné ou obsolète (non démontrable).');
 
   // Partenaires : aucun commentaire ni jugement sur leur propre site.

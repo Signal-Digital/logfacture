@@ -14,6 +14,7 @@ import { checkEmail } from '@/domain/prospecting/deliverability';
 import { AUDIT_ATTACHED_LINE, hasAudit, sendDraftWithAudit } from '@/domain/prospecting/auditReport';
 import { displayName } from '@/domain/prospecting/sirene';
 import { useData } from '../../core/app';
+import { approveFirstEmail, manualReviewCampaign } from '@/domain/prospecting/conversion';
 import { mailtoLink } from '@/domain/emails';
 import { formatDate, formatDateTime } from '@/lib/format';
 
@@ -83,6 +84,7 @@ export const DRAFT_STATUS: Record<Draft['status'], { label: string; tone: string
 export function stepLabel(d: Pick<Draft, 'channel' | 'step'>): string {
   if (d.channel === 'linkedin') return 'Invitation + message';
   if (d.channel === 'appel') return "Script d'appel";
+  if (d.step === 30) return 'Réponse au prospect (à relire)';
   return d.step === 0 ? 'Premier email' : `Relance n° ${d.step}`;
 }
 
@@ -131,6 +133,9 @@ export function DraftCard({ draft, candidateName, candidateId, inCrm, linkedinUr
   // Jamais de pièce jointe dans un premier email (réputation de l'adresse d'envoi, confiance du destinataire).
   const canAttach = draft.channel === 'email' && (draft.step === 20 || draft.step === 21) && editable;
   const { data: cand } = useData((c) => getCandidate(c.db, candidateId), [candidateId, draft.updated_at]);
+  // Pilote : premier email à approuver explicitement après relecture, prospect validé au préalable.
+  const { data: pilot } = useData((c) => manualReviewCampaign(c.db, draft), [draft.id, draft.campaign_id, draft.step]);
+  const pilotPending = !!pilot && draft.status === 'brouillon';
   const guard = guardInfo(draft);
   const blockers = draft.channel === 'email' && cand ? draftBlockers(draft, cand, draft.recipient, draft.step) : guard.errors;
   const { data: auditOk } = useData((c) => (canAttach ? hasAudit(c, candidateId) : Promise.resolve(false)), [canAttach, candidateId]);
@@ -254,8 +259,10 @@ export function DraftCard({ draft, candidateName, candidateId, inCrm, linkedinUr
       {editable && draft.status !== 'planifie' && (
         <div className="row wrap" style={{ marginTop: 10 }}>
           {dirty && <Button size="sm" onClick={save}>Enregistrer les modifications</Button>}
-          {draft.channel === 'email' && smtp?.ready && <Button size="sm" variant="accent" icon={Send} onClick={sendNow} disabled={blockers.length > 0}>Envoyer</Button>}
-          <Button size="sm" variant={opened || (draft.channel === 'email' && smtp?.ready) ? 'default' : 'primary'} icon={draft.channel === 'email' ? Send : draft.channel === 'linkedin' ? ExternalLink : Phone} onClick={open}>
+          {pilotPending && <Button size="sm" variant="primary" icon={CalendarCheck} disabled={blockers.length > 0 || dirty} title={dirty ? 'Enregistrez d’abord vos modifications' : `Campagne pilote « ${pilot!.name} » : approbation requise avant envoi`} onClick={() => run(() => approveFirstEmail(ctx.db, draft.id), 'Premier email approuvé')}>Approuver ce premier email</Button>}
+          {!!pilot && !!cand && !cand.reviewed_at && <span className="small muted">Prospect à valider dans la campagne avant envoi.</span>}
+          {draft.channel === 'email' && smtp?.ready && <Button size="sm" variant="accent" icon={Send} onClick={sendNow} disabled={blockers.length > 0 || pilotPending}>Envoyer</Button>}
+          <Button size="sm" disabled={pilotPending} variant={opened || (draft.channel === 'email' && smtp?.ready) ? 'default' : 'primary'} icon={draft.channel === 'email' ? Send : draft.channel === 'linkedin' ? ExternalLink : Phone} onClick={open}>
             {draft.channel === 'email' ? 'Ouvrir dans ma messagerie' : draft.channel === 'linkedin' ? 'Copier la note et ouvrir LinkedIn' : 'Appeler'}
           </Button>
           {draft.channel === 'linkedin' && <Button size="sm" icon={Copy} onClick={async () => { await platform.copyText(linkedinParts(body).message); toast('Message après acceptation copié', 'success'); }}>Copier le message</Button>}

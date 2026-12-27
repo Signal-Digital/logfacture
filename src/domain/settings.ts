@@ -280,7 +280,16 @@ export interface CommercialSettings {
   v2_explore_min: number;
   /** Score qui qualifie les prospects de la tournée générale : v1 (actuel) ou v2. Les campagnes utilisent toujours le V2. */
   round_scoring: 'v1' | 'v2';
+  /** Score commercial (barèmes distincts directs / partenaires) : seuil « prioritaire » (70 par défaut). */
+  score_priority_min: number;
+  /** Seuil « éligible après validation humaine » (50 par défaut) ; en dessous : non retenu ou à approfondir. */
+  score_eligible_min: number;
+  /** Technologies citables dans les messages : seules celles que vous avez validées. */
+  technologies: { name: string; validated: boolean }[];
 }
+
+/** Technologies reconnues par le validateur (toute mention non validée est refusée). */
+export const KNOWN_TECHNOLOGIES = ['WordPress', 'WooCommerce', 'Shopify', 'PrestaShop', 'Wix', 'Webflow', 'Joomla', 'Drupal', 'React', 'Next.js', 'Vue.js', 'Angular', 'Laravel', 'Symfony', 'Node.js'];
 
 export interface AllSettings {
   commercial: CommercialSettings;
@@ -440,15 +449,18 @@ export const DEFAULT_SETTINGS: AllSettings = {
     // Offres proposées à titre d'exemple : NON validées, donc jamais citées tant que vous ne les avez pas relues.
     offers: [
       { key: 'site_artisan', label: 'Site vitrine artisan', family: 'direct', summary: 'un site vitrine simple, avec vos réalisations, un formulaire de demande de devis et le référencement local', price_from_eur: null, validated: false },
-      { key: 'refonte', label: 'Refonte de site', family: 'direct', summary: 'la refonte de votre site, plus clair sur téléphone et mieux référencé localement', price_from_eur: null, validated: false },
+      { key: 'refonte', label: 'Refonte de site', family: 'direct', summary: 'la refonte de votre site (lisibilité sur téléphone, demandes de devis, référencement local)', price_from_eur: null, validated: false },
       { key: 'seo_local', label: 'SEO local', family: 'direct', summary: "l'optimisation de votre fiche Google et de votre référencement local", price_from_eur: null, validated: false },
-      { key: 'marque_blanche', label: 'Développement en marque blanche', family: 'partenaire', summary: "l'intégration et le développement de sites (WordPress ou sur mesure), le SEO technique et la maintenance, en marque blanche", price_from_eur: null, validated: false },
+      { key: 'marque_blanche', label: 'Développement en marque blanche', family: 'partenaire', summary: "du renfort ponctuel sur vos projets web : intégration, développement sur mesure, SEO technique et maintenance, en marque blanche", price_from_eur: null, validated: false },
     ],
     references: [],
     sender_background: "j'ai une expérience professionnelle dans les métiers du bâtiment",
     v2_priority_min: 75,
     v2_explore_min: 60,
     round_scoring: 'v1',
+    score_priority_min: 70,
+    score_eligible_min: 50,
+    technologies: KNOWN_TECHNOLOGIES.map((name) => ({ name, validated: false })),
   },
   ai: { enabled: false, model: 'claude-opus-5-5', monthly_budget_usd: 20 },
   places: { enabled: false, monthly_requests: 600 },

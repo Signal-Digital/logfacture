@@ -45,7 +45,7 @@ describe('lecture des réponses', () => {
     expect(freshText('Oui volontiers\n\n-----Message d\'origine-----\nDe : x')).toBe('Oui volontiers');
   });
 
-  it('synchronisation : STOP appliqué, relances suspendues, rebond signalé, absence ignorée, messages sans rapport non conservés', async () => {
+  it('synchronisation : STOP appliqué, relances suspendues (absence comprise), rebond signalé, messages sans rapport non conservés', async () => {
     const { ctx, svc, ids } = await setup();
     const planned = async (id: number) => (await listDrafts(ctx.db, { candidateId: id, status: 'planifie' })).length;
     expect(await planned(ids['contact@bm.fr'])).toBe(2);
@@ -62,7 +62,8 @@ describe('lecture des réponses', () => {
     expect(svc.inboxQueries[0]).toMatchObject({ host: 'imap.ionos.fr', port: 993, username: 'contact@signal-digital.fr' });
     expect(await planned(ids['contact@bm.fr'])).toBe(0);
     expect(await planned(ids['rose@fleur.fr'])).toBe(0);
-    expect(await planned(ids['paul@plomb.fr'])).toBe(2);
+    // Phase 3 : toute réponse, y compris automatique, interrompt les relances.
+    expect(await planned(ids['paul@plomb.fr'])).toBe(0);
     expect(await findOptout(ctx.db, { email: 'garage@durand.fr' })).toBeTruthy();
     expect((await getCandidate(ctx.db, ids['garage@durand.fr']))!.outcome).toBe('stop');
     const rows = await listInbox(ctx);

@@ -23,7 +23,7 @@ import { getCandidate, messageContext, type Candidate } from './candidates';
 import { scoreV2Of, TIER_LABELS, type V2Result } from './scoringV2';
 import { buildSegmentEmail, buildSegmentFollowUp, buildPartnerLinkedIn } from './segmentMessages';
 import { checkMessage } from './messageGuard';
-import { guardFactsFor } from './candidates';
+import { abVariantFor, guardFactsFor } from './candidates';
 import type { DraftText } from './messages';
 
 export type CampaignStatus = 'brouillon' | 'active' | 'suspendue' | 'archivee';
@@ -46,6 +46,8 @@ export interface Campaign {
   offer_key: string | null;
   template_key: string | null;
   status: CampaignStatus;
+  /** Pilote : chaque prospect et chaque premier email sont validés à la main (1 par défaut). */
+  manual_review?: number;
   cursor: string;
   created_at: string;
   updated_at: string;
@@ -64,8 +66,8 @@ export interface CampaignInput {
 
 /** Modèles de message disponibles (un seul par famille pour l'instant, extensible). */
 export const TEMPLATE_CHOICES: { key: string; family: Family; label: string }[] = [
-  { key: 'direct-standard', family: 'direct', label: 'Clients directs : observation vérifiée + bénéfice métier + offre + un appel à l’action' },
-  { key: 'partenaire-standard', family: 'partenaire', label: 'Partenaires : présentation + compétences complémentaires + marque blanche + échange court' },
+  { key: 'direct-standard', family: 'direct', label: 'Clients directs : contexte vérifié + variante A (question simple) ou B (proposition + court échange)' },
+  { key: 'partenaire-standard', family: 'partenaire', label: 'Partenaires : contexte vérifié + variante A (question simple) ou B (renfort en marque blanche + court échange)' },
 ];
 
 function rowToCampaign(r: any): Campaign {
@@ -214,6 +216,8 @@ export interface CampaignProspect {
   /** Justification courte : pourquoi retenu ou écarté. */
   reason: string;
   retained: boolean;
+  /** Validation humaine du prospect (pilote). */
+  reviewed_at: string | null;
 }
 
 /** Prospects de la campagne, séparés en retenus et écartés, avec leur justification. */
@@ -237,7 +241,7 @@ export async function campaignProspects(db: Db, campaignId: number): Promise<{ r
     else { ok = true; reason = `${TIER_LABELS[v2.tier]} (${v2.total}/100) : ${topReasons(v2)}.`; }
     const row: CampaignProspect = {
       id: c.id, name: c.enseigne && c.enseigne.length >= 3 ? c.enseigne : c.name, city: c.city, segment: c.segment ?? null, status: c.status,
-      score_v2: c.score_v2 ?? null, tier, tier_label: tier ? TIER_LABELS[tier as keyof typeof TIER_LABELS] : '—', blockers, reason, retained: ok,
+      score_v2: c.score_v2 ?? null, tier, tier_label: tier ? TIER_LABELS[tier as keyof typeof TIER_LABELS] : '—', blockers, reason, retained: ok, reviewed_at: (c as { reviewed_at?: string | null }).reviewed_at ?? null,
     };
     (ok ? retained : excluded).push(row);
   }
@@ -253,7 +257,12 @@ export function topReasons(v2: V2Result, n = 3): string {
 // ---------- Aperçu des messages (sans enregistrement) ----------
 
 export interface MessagePreview {
+  /** Variante attribuée (ou qui serait attribuée) à ce prospect. */
+  variant: 'A' | 'B';
   email: DraftText;
+  /** L'autre variante, pour comparaison (non envoyée). */
+  other: DraftText;
+  otherErrors: string[];
   followUps: DraftText[];
   linkedin?: DraftText;
   errors: { step: number; errors: string[] }[];
@@ -266,10 +275,13 @@ export async function previewCampaignMessages(db: Db, candidateId: number): Prom
   if (!c.campaign_id) throw new BusinessError("Ce prospect n'appartient à aucune campagne.");
   const camp = await getCampaign(db, c.campaign_id);
   const m = await messageContext(db, c);
-  const email = buildSegmentEmail(m, today(), { offerKey: camp?.offer_key });
+  const variant = await abVariantFor(db, c.campaign_id, c.id);
+  const email = buildSegmentEmail(m, today(), { offerKey: camp?.offer_key, variant });
+  const other = buildSegmentEmail(m, today(), { offerKey: camp?.offer_key, variant: variant === 'A' ? 'B' : 'A' });
   const followUps = [buildSegmentFollowUp(m, 1, email.subject ?? ''), buildSegmentFollowUp(m, 2, email.subject ?? '')];
   const errors = [email, ...followUps].map((t) => ({ step: t.step, errors: checkMessage(t, guardFactsFor(m, c, 'email', t.step)).errors }));
-  return { email, followUps, linkedin: c.family === 'partenaire' ? buildPartnerLinkedIn(m) : undefined, errors };
+  const otherErrors = checkMessage(other, guardFactsFor(m, c, 'email', 0)).errors;
+  return { variant, email, other, otherErrors, followUps, linkedin: c.family === 'partenaire' ? buildPartnerLinkedIn(m) : undefined, errors };
 }
 
 /** Statistiques d'une campagne (pour la liste). */

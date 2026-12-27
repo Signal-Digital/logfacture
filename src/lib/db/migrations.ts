@@ -985,6 +985,39 @@ ALTER TABLE outreach_drafts ADD COLUMN campaign_id INTEGER REFERENCES campaigns(
 CREATE INDEX IF NOT EXISTS idx_outreach_drafts_campaign ON outreach_drafts(campaign_id, status, sent_at);
 `,
   },
+  {
+    version: 14,
+    name: 'conversion : catégories des réponses, variantes A/B, validation du pilote, qualification des rendez-vous',
+    // Ajouts uniquement. L'ancienne colonne « kind » des réponses est conservée telle quelle.
+    sql: `
+ALTER TABLE inbox_messages ADD COLUMN category TEXT;
+ALTER TABLE inbox_messages ADD COLUMN category_reason TEXT;
+ALTER TABLE inbox_messages ADD COLUMN reply_draft_id INTEGER;
+
+ALTER TABLE outreach_drafts ADD COLUMN ab_variant TEXT;
+ALTER TABLE outreach_drafts ADD COLUMN inbox_message_id INTEGER;
+
+ALTER TABLE campaigns ADD COLUMN manual_review INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE prospect_candidates ADD COLUMN reviewed_at TEXT;
+
+CREATE TABLE IF NOT EXISTS meeting_qualifications (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  candidate_id INTEGER NOT NULL UNIQUE REFERENCES prospect_candidates(id) ON DELETE CASCADE,
+  need TEXT,
+  service_type TEXT,
+  current_situation TEXT,
+  budget TEXT,
+  budget_known INTEGER NOT NULL DEFAULT 0,
+  deadline TEXT,
+  decision_maker TEXT NOT NULL DEFAULT 'inconnu' CHECK (decision_maker IN ('oui','non','inconnu')),
+  next_action TEXT,
+  meeting_at TEXT,
+  notes TEXT,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+`,
+  },
 ];
 
 /** Migrations en attente (pour sauvegarder la base avant de les appliquer). */

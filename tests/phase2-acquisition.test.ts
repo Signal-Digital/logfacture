@@ -40,7 +40,7 @@ function input(over: Partial<V2Input> = {}): V2Input {
     siteState: 'confirme', siteConfirmedByHuman: false, noSiteConfirmed: false, findings: [], auditPartial: false,
     headcount: '02', isIndividual: false, finances: null, rge: false, google: null,
     emailStatus: 'confirmee', hasEmail: true, hasPhone: true, hasExecutive: true, partner: null,
-    optedOut: false, recentContact: null, thresholds: { priority: 75, explore: 60 }, ...over,
+    optedOut: false, recentContact: null, thresholds: { priority: 70, explore: 50 }, ...over,
   };
 }
 const part = (r: V2Result, k: string) => r.parts.find((p) => p.key === k)!;
@@ -49,9 +49,11 @@ const conf = (code: string, url = 'https://exemple.fr/') => ({ ...finding(code),
 // ---------- 1. Score V2 explicable ----------
 
 describe('score V2 explicable', () => {
-  it('total sur 100 = somme des 5 critères aux maxima 35/25/20/10/10, chaque point justifié', () => {
+  it('total sur 100 = somme des 5 critères (barème direct 30/30/15/15/10, partenaire 30/30/20/15/5), chaque point justifié', () => {
     const r = computeScoreV2(input({ findings: [conf('no_viewport'), conf('psi_perf_low')], finances: { year: '2024', ca: 420000, resultat_net: 30000 }, rge: true }));
-    expect(r.parts.map((p) => [p.key, p.max])).toEqual([['timing', 35], ['capacite', 25], ['besoin', 20], ['fiabilite', 10], ['adequation', 10]]);
+    expect(r.parts.map((p) => [p.key, p.max])).toEqual([['besoin', 30], ['timing', 30], ['capacite', 15], ['fiabilite', 15], ['adequation', 10]]);
+    const rp = computeScoreV2(input({ family: 'partenaire', segment: 'agence_com', nafCode: '73.11Z' }));
+    expect(rp.parts.map((p) => [p.key, p.max])).toEqual([['complementarite', 30], ['renfort', 30], ['soustraitance', 20], ['fiabilite', 15], ['capacite', 5]]);
     expect(r.total).toBe(r.parts.reduce((s, p) => s + p.points, 0));
     for (const p of r.parts) {
       expect(p.points).toBeLessThanOrEqual(p.max);
@@ -62,18 +64,18 @@ describe('score V2 explicable', () => {
     expect(r.summary).toMatch(/\d+\/100/);
   });
 
-  it('seuils configurables : prioritaire / à approfondir / non retenu', () => {
+  it('seuils configurables : prioritaire / éligible / non retenu', () => {
     const base = input({ findings: [conf('no_viewport')], finances: { year: '2024', ca: 420000, resultat_net: 30000 } });
     const r = computeScoreV2(base);
     expect(computeScoreV2({ ...base, thresholds: { priority: r.total, explore: r.total - 1 } }).tier).toBe('prioritaire');
-    expect(computeScoreV2({ ...base, thresholds: { priority: r.total + 1, explore: r.total } }).tier).toBe('a_approfondir');
+    expect(computeScoreV2({ ...base, thresholds: { priority: r.total + 1, explore: r.total } }).tier).toBe('eligible');
     expect(computeScoreV2({ ...base, thresholds: { priority: 100, explore: r.total + 1 } }).tier).toBe('non_retenu');
   });
 
   it('données manquantes : aucun chiffre inventé, signalées « inconnu », score bas', () => {
     const r = computeScoreV2(input({ siteState: 'non_trouve', createdOn: null, headcount: null, finances: null, hasPhone: false, hasExecutive: false }));
     const cap = part(r, 'capacite');
-    expect(cap.items.some((i) => i.kind === 'inconnu' && /Chiffre d'affaires/.test(i.label))).toBe(true);
+    expect(cap.items.some((i) => i.kind === 'inconnu' && /Comptes non publiés/.test(i.label))).toBe(true);
     expect(r.unknowns.length).toBeGreaterThan(2);
     expect(JSON.stringify(r)).not.toMatch(/budget estimé|CA estimé/i);
     expect(r.tier).toBe('non_retenu');
@@ -123,10 +125,10 @@ describe('score V2 explicable', () => {
     expect(sig.signals.map((s) => s.code)).toEqual(expect.arrayContaining(['recrutement_tech']));
     for (const s of sig.signals) expect(s.url).toMatch(/^https:\/\/agence\.example/);
     const r = computeScoreV2(input({ family: 'partenaire', segment: 'agence_com', nafCode: '73.11Z', partner: sig, findings: [conf('no_viewport')] }));
-    expect(part(r, 'timing').items.some((i) => /recrute/i.test(i.label))).toBe(true);
+    expect(part(r, 'renfort').items.some((i) => /recrute/i.test(i.label))).toBe(true);
     // Les constats sur son site ne comptent jamais pour un partenaire.
-    expect(JSON.stringify(part(r, 'besoin'))).not.toMatch(/mobile|viewport|constat/i);
-    expect(part(r, 'besoin').points).toBeGreaterThan(0);
+    expect(JSON.stringify(r.parts)).not.toMatch(/mobile|viewport|constat/i);
+    expect(part(r, 'complementarite').points).toBeGreaterThan(0);
   });
 });
 
@@ -244,8 +246,12 @@ describe('campagne pilote (fictive, sans envoi)', () => {
     expect((await get('D8')).blockers.join()).toMatch(/vérifi/i);
     expect((await get('P9')).blockers.join()).toMatch(/contradictoire/i);
     // Profils forts : couvreur établi avec dysfonctionnements confirmés, agence qui recrute un développeur.
-    expect((await get('D2')).tier).toBe('prioritaire');
-    expect((await get('P3')).tier).not.toBe('non_retenu');
+    // Phase 3 : domaine en page d'attente et absence de site confirmée (besoin vérifié) + création récente : prioritaires.
+    expect((await get('D1')).tier).toBe('prioritaire');
+    expect((await get('D4')).tier).toBe('prioritaire');
+    expect((await get('D2')).tier).toBe('eligible');
+    // Agence qui recrute un développeur (offre datée du 02/12/2026) : éligible.
+    expect((await get('P3')).tier).toBe('eligible');
     // Données manquantes : non retenu, jamais « estimé ».
     expect((await get('D6')).tier).toBe('non_retenu');
     // Le site d'un partenaire n'est jamais audité.
@@ -264,7 +270,7 @@ describe('campagne pilote (fictive, sans envoi)', () => {
     expect(out).toHaveLength(20);
   });
 
-  it('messages par métier : observation vérifiée et bénéfice propres au segment', async () => {
+  it('messages par métier : contexte vérifié du prospect, variantes A et B', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2026-12-23T10:00:00'));
     const ctx = await newCtx();
@@ -276,17 +282,24 @@ describe('campagne pilote (fictive, sans envoi)', () => {
     const d1 = await text('D1'); // couvreur, domaine en page d'attente
     const d4 = await text('D4'); // pisciniste, absence de site confirmée, créé il y a 7 mois
     const d2 = await text('D2'); // couvreur, site confirmé avec constats confirmés
-    expect(d1.body).toMatch(/page d.attente|réservé/i);
-    expect(d2.body).toMatch(/En consultant le site/);
+    expect(d1.body).toMatch(/page d.attente/i);
+    expect(d2.body).toMatch(/J'ai consulté le site/);
     expect(d4.body).toMatch(/piscine/i);
-    expect(d1.body).toMatch(/toit|couverture/i);
+    expect(d1.body).toMatch(/couverture/i);
     for (const t of [d1, d2, d4]) {
-      expect(t.body).toMatch(/quart d'heure au téléphone/);
-      expect(t.body.match(/\?/g)!.length).toBe(1);
+      // Variante A (par défaut) : une seule question commerciale, pas de proposition d'appel.
+      expect(t.variant).toMatch(/^A-/);
+      expect(t.body).not.toMatch(/quart d'heure au téléphone/);
+      expect(messageCore(t.body).match(/\?/g)!.length).toBe(1);
     }
+    const c1 = (await getCandidate(ctx.db, ids.D1))!;
+    const b1 = buildSegmentEmail(await messageContext(ctx.db, c1), TODAY, { offerKey: 'site_artisan', variant: 'B' });
+    expect(b1.variant).toMatch(/^B-/);
+    expect(b1.body).toMatch(/Je propose un site vitrine/);
+    expect(b1.body).toMatch(/quart d'heure au téléphone/);
     // Site seulement probable : aucune observation sur son site.
     const d8 = await text('D8');
-    expect(messageCore(d8.body)).not.toMatch(/En consultant le site|votre site/i);
+    expect(messageCore(d8.body)).not.toMatch(/consulté le site|votre site/i);
   });
 });
 
@@ -324,6 +337,8 @@ describe('plafonds sur plusieurs campagnes', () => {
     const mk = async (name: string, cap: number) => {
       const id = await createCampaign(ctx.db, { name, family: 'direct', segments: ['couvreur'], objective: '', zone: { mode: 'region', region: 'bourgogne' }, daily_new_cap: cap, offer_key: null, template_key: null });
       await setCampaignStatus(ctx.db, id, 'active');
+      // Ce test porte sur les plafonds : validation manuelle du pilote désactivée (testée en phase 3).
+      await ctx.db.run('UPDATE campaigns SET manual_review = 0 WHERE id = ?', [id]);
       return id;
     };
     let n = 0;
@@ -459,7 +474,7 @@ describe('migration 13', () => {
     await db.run("INSERT INTO prospecting_optout (kind, value, reason) VALUES ('email', 'stop@exemple.fr', 'Réponse STOP')");
     const calls: [number, number][] = [];
     await initDatabase(db, { beforeMigrate: async (from, to) => { calls.push([from, to]); } });
-    expect(calls).toEqual([[12, 13]]);
+    expect(calls).toEqual([[12, 14]]);
     const c = (await db.get<any>('SELECT * FROM prospect_candidates WHERE id = ?', [cid]))!;
     expect(c).toMatchObject({ name: 'Boulangerie Ancienne', status: 'qualifie', score: 72, campaign_id: null, family: null, score_v2: null });
     expect((await db.get<any>('SELECT campaign_id, body FROM outreach_drafts'))).toEqual({ campaign_id: null, body: 'Texte' });

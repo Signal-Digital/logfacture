@@ -1,4 +1,5 @@
 /** Notifications calculées à partir des données (aucun service externe). */
+import { interestingReplies } from './prospecting/replies';
 import type { Db } from '@/lib/db';
 import { activityCounts } from './activities';
 import { duePeriods } from './contracts';
@@ -39,6 +40,8 @@ export async function computeNotices(db: Db): Promise<Notice[]> {
     const q = (await db.get<{ n: number }>("SELECT COUNT(*) AS n FROM prospect_candidates WHERE status = 'qualifie'"))?.n ?? 0;
     const m = (await db.get<{ n: number }>("SELECT COUNT(*) AS n FROM outreach_drafts WHERE status IN ('brouillon','approuve')"))?.n ?? 0;
     const r = (await db.get<{ n: number }>("SELECT COUNT(*) AS n FROM inbox_messages WHERE status = 'a_traiter'"))?.n ?? 0;
+    const hot = await interestingReplies({ db });
+    if (hot) out.push({ key: 'replies', level: 'warning', title: `${hot} réponse(s) intéressante(s) de prospects`, detail: 'Intérêt, question, tarif ou projet : une réponse est préparée, à relire et envoyer vous-même.', route: '/agent?onglet=messages&vue=reponses' });
     if (r) out.push({ key: 'inbox', level: 'warning', title: `${r} réponse(s) de prospect à traiter`, detail: 'Les relances automatiques sont suspendues pour ces prospects.', route: '/agent?onglet=messages&vue=reponses' });
     if (q || m) out.push({ key: 'agent', level: 'info', title: `Agent de prospection : ${q} prospect(s) à valider, ${m} message(s) à envoyer`, detail: 'Relisez, validez, puis envoyez vous-même.', route: m ? '/agent?onglet=messages' : '/agent?onglet=prospects' });
   }

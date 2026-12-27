@@ -21,7 +21,7 @@ export function CommercialSettingsCard() {
   const set = (p: Partial<CommercialSettings>) => { setV((x) => ({ ...x, ...p })); setDirty(true); };
   const setOffer = (i: number, p: Partial<CommercialOffer>) => set({ offers: v.offers.map((o, n) => (n === i ? { ...o, ...p } : o)) });
   const setRef = (i: number, p: Partial<CommercialReference>) => set({ references: v.references.map((o, n) => (n === i ? { ...o, ...p } : o)) });
-  const bad = v.v2_explore_min < 0 || v.v2_priority_min > 100 || v.v2_explore_min >= v.v2_priority_min
+  const bad = v.score_eligible_min < 0 || v.score_priority_min > 100 || v.score_eligible_min >= v.score_priority_min
     || v.offers.some((o) => o.validated && (!o.label.trim() || !o.summary.trim()))
     || v.references.some((r) => r.validated && (!r.label.trim() || !r.summary.trim()));
   const save = async () => {
@@ -32,7 +32,7 @@ export function CommercialSettingsCard() {
     };
     await run(async () => {
       await setSetting(ctx.db, 'commercial', next);
-      await logEvent(ctx.db, { entity: 'prospection', id: 0, action: 'modification', summary: `Offres et références : ${next.offers.filter((o) => o.validated).length} offre(s) et ${next.references.filter((r) => r.validated).length} référence(s) validée(s), seuils ${next.v2_priority_min}/${next.v2_explore_min}, tournée en score ${next.round_scoring.toUpperCase()}` });
+      await logEvent(ctx.db, { entity: 'prospection', id: 0, action: 'modification', summary: `Offres et références : ${next.offers.filter((o) => o.validated).length} offre(s) et ${next.references.filter((r) => r.validated).length} référence(s) validée(s), seuils ${next.score_priority_min}/${next.score_eligible_min}, ${next.technologies.filter((t) => t.validated).length} technologie(s) validée(s), tournée en score ${next.round_scoring.toUpperCase()}` });
       await reloadSettings();
       setDirty(false);
     }, 'Réglages commerciaux enregistrés');
@@ -83,16 +83,23 @@ export function CommercialSettingsCard() {
           <input className="input" value={v.sender_background} onChange={(e) => set({ sender_background: e.target.value })} />
         </Field>
         <div className="row wrap" style={{ gap: 16 }}>
-          <Field label="Seuil « prioritaire » (score V2)"><input className="input" type="number" min={1} max={100} value={v.v2_priority_min} onChange={(e) => set({ v2_priority_min: Number(e.target.value) })} style={{ width: 100 }} /></Field>
-          <Field label="Seuil « à approfondir »" help="En dessous : non retenu pour la prospection."><input className="input" type="number" min={0} max={99} value={v.v2_explore_min} onChange={(e) => set({ v2_explore_min: Number(e.target.value) })} style={{ width: 100 }} /></Field>
-          <Field label="Score utilisé par la tournée générale" help="Les campagnes utilisent toujours le score V2.">
+          <Field label="Seuil « prioritaire »" help="70 à 100 par défaut."><input className="input" type="number" min={1} max={100} value={v.score_priority_min} onChange={(e) => set({ score_priority_min: Number(e.target.value) })} style={{ width: 100 }} /></Field>
+          <Field label="Seuil « éligible après validation »" help="50 par défaut. En dessous : non retenu ou à approfondir."><input className="input" type="number" min={0} max={99} value={v.score_eligible_min} onChange={(e) => set({ score_eligible_min: Number(e.target.value) })} style={{ width: 100 }} /></Field>
+          <Field label="Score utilisé par la tournée générale" help="Les campagnes utilisent toujours le score commercial (barèmes directs / partenaires).">
             <select className="input" value={v.round_scoring} onChange={(e) => set({ round_scoring: e.target.value as CommercialSettings['round_scoring'] })}>
               <option value="v1">Score actuel (V1)</option>
-              <option value="v2">Score V2</option>
+              <option value="v2">Score commercial</option>
             </select>
           </Field>
         </div>
-        {v.v2_explore_min >= v.v2_priority_min && <Alert tone="danger">Le seuil « à approfondir » doit être inférieur au seuil « prioritaire ».</Alert>}
+        {v.score_eligible_min >= v.score_priority_min && <Alert tone="danger">Le seuil « éligible » doit être inférieur au seuil « prioritaire ».</Alert>}
+        <Field label="Technologies que vous maîtrisez et acceptez de citer" help="Une technologie non cochée est refusée par le validateur dans tous les messages.">
+          <div className="row wrap" style={{ gap: 12 }}>
+            {v.technologies.map((t, i) => (
+              <Checkbox key={t.name} checked={t.validated} label={t.name} onChange={(b) => set({ technologies: v.technologies.map((x, n) => (n === i ? { ...x, validated: b } : x)) })} />
+            ))}
+          </div>
+        </Field>
       </div>
     </Card>
   );

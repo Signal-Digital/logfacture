@@ -4,10 +4,11 @@
  * rebond le concernant) sont retenus ; les autres ne sont ni conservés ni
  * analysés.
  *
+ * - chaque message est classé dans l'une des 12 catégories (replies.ts) ;
  * - STOP / désinscription : opposition enregistrée immédiatement, relances annulées ;
- * - réponse d'un prospect : relances automatiques suspendues, à vous de qualifier ;
- * - rebond (adresse invalide) : relances annulées, adresse à corriger ;
- * - réponse automatique (absence) : ignorée, les relances continuent.
+ * - toute autre réponse, y compris une réponse automatique : relances
+ *   automatiques interrompues ; une réponse est préparée (jamais envoyée sans vous) ;
+ * - rebond (adresse invalide) : relances annulées, adresse à corriger.
  */
 import type { Ctx } from '../context';
 import { BusinessError } from '../context';
@@ -18,6 +19,7 @@ import { addDays, today } from '@/lib/format';
 import { cancelPending, recordReply, trackOutcome } from './candidates';
 import { CONSUMER_DOMAINS } from './contacts';
 import { displayName } from './sirene';
+import { REPLY_CATEGORIES, classifyReply, kindOf, prepareReplyDraft, type ReplyCategory } from './replies';
 
 export type InboxKind = 'reponse' | 'pas_interesse' | 'stop' | 'absence' | 'rebond';
 
@@ -111,6 +113,10 @@ export interface InboxSyncResult {
   stops: number;
   bounces: number;
   absences: number;
+  /** Réponses intéressantes (intérêt, renseignements, tarif, références, objection, projet futur, ambiguë). */
+  interesting: number;
+  /** Brouillons de réponse préparés (à relire et envoyer vous-même). */
+  drafts: number;
 }
 
 async function lastSync(ctx: Ctx): Promise<string | null> {
@@ -137,10 +143,11 @@ export async function syncInbox(ctx: Ctx, opts: { days?: number } = {}): Promise
   const messages = await ctx.services!.inboxFetch({ host: e.imap_host, port: e.imap_port, username: e.smtp_user, since, max: 300 });
   const targets = await sentTargets(ctx);
   const own = (e.smtp_from || e.smtp_user).toLowerCase();
-  const res: InboxSyncResult = { checked: messages.length, matched: 0, replies: 0, stops: 0, bounces: 0, absences: 0 };
+  const res: InboxSyncResult = { checked: messages.length, matched: 0, replies: 0, stops: 0, bounces: 0, absences: 0, interesting: 0, drafts: 0 };
   for (const m of messages) {
     if (emailOf(m.from) === own) continue;
-    const kind = classify(m);
+    const cls = classifyReply(m);
+    const kind = kindOf(cls.category);
     const candidateId = matchCandidate(m, kind, targets);
     if (!candidateId) continue;
     const key = m.message_id || `uid:${m.uid}:${m.date}`;
@@ -164,21 +171,32 @@ export async function syncInbox(ctx: Ctx, opts: { days?: number } = {}): Promise
         : n ? `${n} relance(s) annulée(s) : corrigez l'adresse` : 'Adresse à corriger';
       res.bounces += 1;
     } else if (kind === 'absence') {
-      status = 'ignore';
-      action = 'Réponse automatique : relances maintenues';
+      // Phase 3 : une réponse automatique interrompt aussi les relances (aucun message ne part pendant l'absence).
+      const n = await cancelPending(ctx.db, candidateId);
+      status = 'traite';
+      action = n ? `Réponse automatique : ${n} relance(s) interrompue(s) ; recontactez à la main après son retour si besoin` : 'Réponse automatique';
       res.absences += 1;
     } else {
       const n = await cancelPending(ctx.db, candidateId);
+      // Le classement automatique ne vaut pas qualification : « positif » seulement après votre confirmation.
       await trackOutcome(ctx.db, candidateId, { replied: true, sentiment: kind === 'pas_interesse' ? 'negatif' : 'a_qualifier' });
-      action = n ? `${n} relance(s) suspendue(s) : à vous de répondre` : 'À vous de répondre';
+      action = `${REPLY_CATEGORIES[cls.category].label}${n ? ` : ${n} relance(s) interrompue(s)` : ''} ; réponse préparée, à relire et envoyer vous-même`;
       res.replies += 1;
+      if (REPLY_CATEGORIES[cls.category].interesting) res.interesting += 1;
     }
-    await ctx.db.run(
-      'INSERT INTO inbox_messages (message_key, candidate_id, from_email, subject, received_at, snippet, kind, status, action) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-      [key, candidateId, emailOf(m.from), m.subject.slice(0, 300), m.date || null, snippet, kind, status, action],
-    );
+    const inboxId = (await ctx.db.run(
+      'INSERT INTO inbox_messages (message_key, candidate_id, from_email, subject, received_at, snippet, kind, status, action, category, category_reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      [key, candidateId, emailOf(m.from), m.subject.slice(0, 300), m.date || null, snippet, kind, status, action, cls.category, cls.reason],
+    )).lastInsertId;
     if (c.company_id && (kind === 'reponse' || kind === 'pas_interesse')) {
-      await createActivity(ctx.db, { type: 'email', title: `Réponse reçue : ${m.subject.slice(0, 120) || displayName(c)}`, notes: snippet.slice(0, 500), company_id: c.company_id, status: 'fait' });
+      await createActivity(ctx.db, { type: 'email', title: `Réponse reçue (${REPLY_CATEGORIES[cls.category].label}) : ${m.subject.slice(0, 120) || displayName(c)}`, notes: snippet.slice(0, 500), company_id: c.company_id, status: 'fait' });
+    }
+    if (REPLY_CATEGORIES[cls.category].draft) {
+      try {
+        if (await prepareReplyDraft(ctx, inboxId)) res.drafts += 1;
+      } catch {
+        // Brouillon impossible (opposition, prospect supprimé…) : le message reste à traiter.
+      }
     }
   }
   await ctx.db.run("INSERT INTO settings (key, value) VALUES ('_inbox_sync', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", [JSON.stringify(new Date().toISOString())]);
@@ -196,6 +214,9 @@ export interface InboxRow {
   received_at: string | null;
   snippet: string;
   kind: InboxKind;
+  category: ReplyCategory | null;
+  category_reason: string | null;
+  reply_draft_id: number | null;
   status: 'a_traiter' | 'traite' | 'ignore';
   action: string | null;
 }

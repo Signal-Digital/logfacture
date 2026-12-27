@@ -18,6 +18,7 @@ import { formatDate } from '@/lib/format';
 import { scoreV2Of } from '@/domain/prospecting/scoringV2';
 import { segmentLabel } from '@/domain/prospecting/segments';
 import { ScoreV2Detail } from './CampaignsTab';
+import { MeetingCard } from './ConversionUi';
 import { DraftCard, EmailStatusBadge, ScoreBadge, SiteBadge, linkedinSearchUrl, useRunner } from './agentUi';
 
 const CONF_TONE: Record<FindingConfidence, string> = { confirme: 'success', probable: 'info', non_confirme: 'neutral' };
@@ -168,8 +169,9 @@ export function CandidateDetailPage() {
           )}
         </div>
         <div className="col span-2" style={{ gap: 16 }}>
+          {(c.outcome === 'rdv' || c.outcome === 'interesse' || !!c.last_contact_at) && c.status !== 'oppose' && <MeetingCard candidateId={c.id} />}
           {scoreV2Of(c) && (
-            <Card title={`Score commercial V2${c.segment ? ` — ${segmentLabel(c.segment)}` : ''}${c.family === 'partenaire' ? ' (partenaire)' : ''}`}>
+            <Card title={`Score commercial${c.segment ? ` — ${segmentLabel(c.segment)}` : ''}${c.family === 'partenaire' ? ' (partenaire)' : ''}`}>
               <ScoreV2Detail v2={scoreV2Of(c)!} />
               {c.family === 'partenaire' && <div className="small muted" style={{ marginTop: 8 }}>Partenaire : son site n'est pas audité pour lui vendre une refonte ; seuls des indices de collaboration sont relevés.</div>}
             </Card>

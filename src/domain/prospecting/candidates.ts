@@ -26,7 +26,7 @@ import { computeScoreV2, type V2Result } from './scoringV2';
 import { partnerSignals, readPartnerPages, type PartnerSignals } from './partners';
 import { cleanPersonName } from './messages';
 import type { Family } from './segments';
-import { SEGMENT_TEMPLATE_VERSION, buildPartnerCallScript, buildPartnerLinkedIn, buildSegmentEmail, buildSegmentFollowUp } from './segmentMessages';
+import { type AbVariant, SEGMENT_TEMPLATE_VERSION, buildPartnerCallScript, buildPartnerLinkedIn, buildSegmentEmail, buildSegmentFollowUp } from './segmentMessages';
 import { segmentFor } from './targeting';
 import { computeScore, type ScoreResult } from './scoring';
 import {
@@ -110,6 +110,8 @@ export interface Candidate {
   /** Campagne d'origine (phase 2) et famille commerciale (direct / partenaire). */
   campaign_id?: number | null;
   family?: string | null;
+  /** Validation humaine du prospect pour une campagne pilote (phase 3). */
+  reviewed_at?: string | null;
   /** Score V2 (sur 100), son détail et son palier. */
   score_v2?: number | null;
   score_v2_detail?: string | null;
@@ -375,10 +377,22 @@ export async function refreshScoreV2(db: Db, id: number): Promise<V2Result | nul
     partner: (extra.partner as PartnerSignals | undefined) ?? null,
     optedOut: opted,
     recentContact: recent,
-    thresholds: { priority: com.v2_priority_min, explore: com.v2_explore_min },
+    explicitIntent: await explicitIntentOf(db, id),
+    thresholds: { priority: com.score_priority_min, explore: com.score_eligible_min },
   });
   await db.run('UPDATE prospect_candidates SET score_v2 = ?, score_v2_detail = ?, score_v2_tier = ?, score_v2_at = ? WHERE id = ?', [r.total, JSON.stringify(r), r.tier, r.computed_at, id]);
   return r;
+}
+
+/** Intention exprimée dans une réponse (intérêt, demande de tarif, de renseignements ou de références). */
+async function explicitIntentOf(db: Db, id: number): Promise<string | null> {
+  const r = await db.get<{ category: string; received_at: string | null }>(
+    "SELECT category, received_at FROM inbox_messages WHERE candidate_id = ? AND category IN ('interet','renseignements','tarif','references') ORDER BY COALESCE(received_at, created_at) DESC LIMIT 1",
+    [id],
+  ).catch(() => undefined);
+  if (!r) return null;
+  const label: Record<string, string> = { interet: 'intérêt confirmé', renseignements: 'demande de renseignements', tarif: 'demande de tarif', references: 'demande de références' };
+  return `${label[r.category]}${r.received_at ? ` (réponse du ${r.received_at.slice(0, 10).split('-').reverse().join('/')})` : ''}`;
 }
 
 /**
@@ -622,6 +636,16 @@ function guardJson(g: GuardInfo): string | null {
 }
 
 /** Faits de référence du validateur pour ce prospect. */
+function partnerSignalList(m: MessageContext): { code: string; date?: string | null }[] {
+  try { return JSON.parse((m.candidate as { extra?: string }).extra || '{}')?.partner?.signals ?? []; } catch { return []; }
+}
+function partnerCodes(m: MessageContext): string[] {
+  return partnerSignalList(m).map((x) => x.code);
+}
+function partnerDates(m: MessageContext): string[] {
+  return partnerSignalList(m).filter((x) => x.date).map((x) => x.date!.split('-').reverse().join('/'));
+}
+
 export function guardFactsFor(m: MessageContext, c: Pick<Candidate, 'address' | 'postal_code'>, channel: GuardChannel, step: number): GuardFacts {
   return {
     channel,
@@ -633,12 +657,18 @@ export function guardFactsFor(m: MessageContext, c: Pick<Candidate, 'address' | 
       facts: factsFor(m, m.google), address: c.address, postal: c.postal_code, sender: [m.company.manager, m.company.trade_name, m.prospecting.sender_title, m.prospecting.pitch],
       // Phase 2 : date de création (annuaire), domaine, offres et références validées.
       created: m.candidate.created_on ?? null, website: m.candidate.website,
+      // Date de publication d'une offre d'emploi citée (partenaires).
+      posted: partnerDates(m),
       offers: (m.commercial?.offers ?? []).filter((o) => o.validated).map((o) => [o.summary, o.price_from_eur]),
       references: (m.commercial?.references ?? []).filter((r) => r.validated).map((r) => [r.label, r.summary]),
     }),
     optoutEmail: m.company.email,
     family: m.candidate.family === 'partenaire' ? 'partenaire' : 'direct',
     referenceLabels: (m.commercial?.references ?? []).filter((r) => r.validated && r.label.trim()).map((r) => r.label.trim()),
+    campaign: !!m.candidate.campaign_id,
+    hasValidatedOffer: (m.commercial?.offers ?? []).some((o) => o.validated && o.summary.trim() && o.family === (m.candidate.family === 'partenaire' ? 'partenaire' : 'direct')),
+    validatedTech: (m.commercial?.technologies ?? []).filter((t) => t.validated).map((t) => t.name),
+    freelanceEvidence: partnerCodes(m).includes('freelances'),
   };
 }
 
@@ -697,8 +727,25 @@ async function campaignInfo(db: Db, c: Pick<Candidate, 'campaign_id'>): Promise<
 }
 
 /** Premier email : modèle du segment pour les prospects de campagne, modèle général sinon. */
-function firstEmailText(m: MessageContext, c: Candidate, camp: { offer_key: string | null } | null): DraftText {
-  return c.campaign_id ? buildSegmentEmail(m, today(), { offerKey: camp?.offer_key }) : buildEmail(m);
+function firstEmailText(m: MessageContext, c: Candidate, camp: { offer_key: string | null } | null, variant: AbVariant = 'A'): DraftText {
+  return c.campaign_id ? buildSegmentEmail(m, today(), { offerKey: camp?.offer_key, variant }) : buildEmail(m);
+}
+
+/**
+ * Variante A/B du premier email d'un prospect de campagne : répartition équilibrée
+ * (la variante la moins utilisée dans la campagne ; A en cas d'égalité). Un prospect
+ * garde la variante déjà attribuée.
+ */
+export async function abVariantFor(db: Db, campaignId: number, candidateId: number): Promise<AbVariant> {
+  const own = await db.get<{ ab_variant: string }>("SELECT ab_variant FROM outreach_drafts WHERE candidate_id = ? AND channel = 'email' AND step = 0 AND ab_variant IS NOT NULL ORDER BY id DESC LIMIT 1", [candidateId]);
+  if (own?.ab_variant === 'A' || own?.ab_variant === 'B') return own.ab_variant;
+  const rows = await db.all<{ ab_variant: string; n: number }>(
+    "SELECT ab_variant, COUNT(DISTINCT candidate_id) AS n FROM outreach_drafts WHERE campaign_id = ? AND channel = 'email' AND step = 0 AND ab_variant IN ('A','B') AND status NOT IN ('rejete') GROUP BY ab_variant",
+    [campaignId],
+  );
+  const a = rows.find((r) => r.ab_variant === 'A')?.n ?? 0;
+  const b = rows.find((r) => r.ab_variant === 'B')?.n ?? 0;
+  return b < a ? 'B' : 'A';
 }
 
 function followUpText(m: MessageContext, c: Candidate, step: 1 | 2, firstSubject: string): DraftText {
@@ -759,9 +806,11 @@ export async function generateDrafts(db: Db, candidateId: number, opts: { replac
     return { ...fallback, recipient, generator: aiText ? 'modele_secours' : 'modele', promptVersion: c.campaign_id ? SEGMENT_TEMPLATE_VERSION : TEMPLATE_VERSION, guard: { errors: r.errors, fallback: rejected } };
   };
   const optout = optoutMention(m.company.trade_name || m.company.manager, m.company.email, c.email_source);
+  let abVariant: AbVariant | null = null;
   if (c.email && !(await findOptout(db, { email: c.email }))) {
     const aiEmail: DraftText | null = ai ? { channel: 'email', step: 0, subject: ai.email_subject, body: `${ai.email_body}\n\nBien cordialement,\n${m.signature}\n\n—\n${optout}`, variant: 'ia' } : null;
-    drafts.push(pick('email', aiEmail, firstEmailText(m, c, camp), c.email));
+    abVariant = c.campaign_id ? await abVariantFor(db, c.campaign_id, c.id) : null;
+    drafts.push(pick('email', aiEmail, firstEmailText(m, c, camp, abVariant ?? 'A'), c.email));
   }
   const aiLinkedIn: DraftText | null = ai ? { channel: 'linkedin', step: 0, subject: null, body: `INVITATION (à coller dans « Ajouter une note », 300 caractères max) :\n${ai.linkedin_note}\n\nMESSAGE APRÈS ACCEPTATION :\n${ai.linkedin_message}`, variant: 'ia' } : null;
   drafts.push(pick('linkedin', aiLinkedIn, partner ? buildPartnerLinkedIn(m) : { ...buildLinkedIn(m), variant: 'modele' }, c.linkedin_url));
@@ -779,9 +828,9 @@ export async function generateDrafts(db: Db, candidateId: number, opts: { replac
   if (!c.segment) await db.run('UPDATE prospect_candidates SET segment = ? WHERE id = ?', [segment, candidateId]);
   for (const d of todo) {
     await db.run(
-      `INSERT INTO outreach_drafts (candidate_id, company_id, channel, step, recipient, subject, body, segment, campaign, campaign_id, variant, generator, prompt_version, guard_errors, guard_checked_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))`,
-      [candidateId, c.company_id, d.channel, d.step, d.recipient, d.subject, d.body, segment, camp?.name ?? (s.campaign.trim() || null), camp?.id ?? null, d.variant ?? null, d.generator, d.promptVersion, guardJson(d.guard)],
+      `INSERT INTO outreach_drafts (candidate_id, company_id, channel, step, recipient, subject, body, segment, campaign, campaign_id, variant, ab_variant, generator, prompt_version, guard_errors, guard_checked_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))`,
+      [candidateId, c.company_id, d.channel, d.step, d.recipient, d.subject, d.body, segment, camp?.name ?? (s.campaign.trim() || null), camp?.id ?? null, d.variant ?? null, d.channel === 'email' ? abVariant : null, d.generator, d.promptVersion, guardJson(d.guard)],
     );
   }
   return todo.length;
@@ -815,6 +864,11 @@ export async function updateDraft(db: Db, id: number, p: { subject?: string | nu
   );
   // Texte modifié à la main : nouvelle vérification (le résultat s'affiche dans la carte du message).
   if (d.candidate_id && (p.subject !== undefined || p.body !== undefined)) await checkDraft(db, id);
+  // Pilote : un premier email modifié après approbation doit être approuvé de nouveau.
+  const changed = (p.subject !== undefined && p.subject !== d.subject) || (p.body !== undefined && p.body !== d.body);
+  if (changed && d.status === 'approuve' && d.step === 0 && d.campaign_id && (await db.get('SELECT 1 FROM campaigns WHERE id = ? AND manual_review = 1', [d.campaign_id]))) {
+    await db.run("UPDATE outreach_drafts SET status = 'brouillon', approved_at = NULL WHERE id = ?", [id]);
+  }
 }
 
 export async function discardDraft(db: Db, id: number): Promise<void> {
@@ -1168,7 +1222,9 @@ export async function rewritePendingEmails(db: Db, opts: { ctx?: Ctx; onAiSkip?:
         body = `${ai.texts.email_body}\n\nBien cordialement,\n${m.signature}\n\n—\n${optoutMention(m.company.trade_name || m.company.manager, m.company.email, c.email_source)}`;
       } else {
         if (ai?.skipped && ai.skipped !== 'IA désactivée') opts.onAiSkip?.(ai.skipped);
-        ({ subject, body } = firstEmailText(m, c, camp) as { subject: string; body: string });
+        const v = c.campaign_id ? ((d as { ab_variant?: string | null }).ab_variant === 'B' ? 'B' : (d as { ab_variant?: string | null }).ab_variant === 'A' ? 'A' : await abVariantFor(db, c.campaign_id, c.id)) : 'A';
+        ({ subject, body } = firstEmailText(m, c, camp, v) as { subject: string; body: string });
+        if (c.campaign_id) await db.run('UPDATE outreach_drafts SET ab_variant = ? WHERE id = ?', [v, d.id]);
       }
       await db.run("UPDATE outreach_drafts SET subject = ?, body = ?, status = 'brouillon', approved_at = NULL, generator = ?, prompt_version = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?", [subject, body, ai?.texts ? 'ia' : 'modele', ai?.texts ? AI_PROMPT_VERSION : c.campaign_id ? SEGMENT_TEMPLATE_VERSION : TEMPLATE_VERSION, d.id]);
       const g = await checkDraft(db, d.id);

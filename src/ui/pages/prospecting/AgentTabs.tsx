@@ -10,6 +10,7 @@ import { testConnection, type ConnectionTest } from '@/domain/prospecting/net';
 import { CANDIDATE_STATUS, WEBSITE_STATUS, executivesOf, listCandidates, listDrafts, type CandidateStatus } from '@/domain/prospecting/candidates';
 import { listReports, reportText, type DailyReport } from '@/domain/prospecting/report';
 import { displayName } from '@/domain/prospecting/sirene';
+import { REPLY_CATEGORIES, prepareReplyDraft, setReplyCategory, type ReplyCategory } from '@/domain/prospecting/replies';
 import { INBOX_KIND, bounceReason, inboxCount, inboxStatus, listInbox, prepareResend, setInboxStatus, syncInbox, technicalBounces } from '@/domain/prospecting/inbox';
 import { applyContactRequirement, pendingEmailRewrites, recordReply, rewritePendingEmails } from '@/domain/prospecting/candidates';
 import { HEADCOUNT_RANGES } from '@/domain/settings';
@@ -293,7 +294,7 @@ function RepliesView() {
   const { data, loading } = useData((c) => listInbox(c, { status: all ? 'tous' : 'a_traiter' }), [all]);
   const check = () => run(async () => {
     const r = await syncInbox(ctx);
-    toast(r.matched ? `${r.matched} message(s) de prospects : ${r.replies} réponse(s), ${r.stops} STOP, ${r.bounces} rebond(s), ${r.absences} absence(s)` : `${r.checked} email(s) lus, aucun nouveau message de prospect`, 'success');
+    toast(r.matched ? `${r.matched} message(s) de prospects : ${r.replies} réponse(s) dont ${r.interesting} intéressante(s), ${r.stops} STOP, ${r.bounces} rebond(s), ${r.absences} réponse(s) automatique(s) ; ${r.drafts} réponse(s) préparée(s) à relire` : `${r.checked} email(s) lus, aucun nouveau message de prospect`, 'success');
     return true;
   });
   return (
@@ -301,7 +302,7 @@ function RepliesView() {
       <Card>
         <div className="row" style={{ gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
           {st?.ready
-            ? <span className="small">Boîte de réception vérifiée automatiquement toutes les 15 minutes{st.last ? ` (dernière : ${formatDateTime(st.last)})` : ''}. Les STOP sont appliqués aussitôt ; une réponse suspend les relances du prospect.</span>
+            ? <span className="small">Boîte de réception vérifiée automatiquement toutes les 15 minutes{st.last ? ` (dernière : ${formatDateTime(st.last)})` : ''}. Les STOP sont appliqués aussitôt ; toute réponse (même automatique) interrompt les relances du prospect. Une réponse est préparée, jamais envoyée sans vous.</span>
             : <span className="small muted">Lecture des réponses inactive : {st?.reason} Activez-la dans Réglages → Services connectés.</span>}
           <span className="grow" />
           <label className="check small"><input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} /> Afficher aussi les messages traités</label>
@@ -324,17 +325,33 @@ function RepliesView() {
           <Card key={m.id}>
             <div className="col" style={{ gap: 6 }}>
               <div className="row" style={{ gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                <Badge tone={INBOX_KIND[m.kind].tone}>{INBOX_KIND[m.kind].label}</Badge>
+                {m.category && REPLY_CATEGORIES[m.category]
+                  ? <Badge tone={REPLY_CATEGORIES[m.category].tone}>{REPLY_CATEGORIES[m.category].label}</Badge>
+                  : <Badge tone={INBOX_KIND[m.kind].tone}>{INBOX_KIND[m.kind].label}</Badge>}
                 <b>{name}</b>
                 <span className="small muted">{m.from_email}{m.received_at ? ` · ${formatDateTime(m.received_at)}` : ''}</span>
                 {m.status !== 'a_traiter' && <Badge tone="muted" plain>{m.status === 'traite' ? 'Traité' : 'Ignoré'}</Badge>}
               </div>
               <div className="small"><b>{m.subject}</b></div>
               {m.snippet && <div className="small" style={{ whiteSpace: 'pre-wrap', maxHeight: 160, overflow: 'auto', background: 'var(--surface-2, #f6f6f6)', padding: 8, borderRadius: 6 }}>{m.snippet}</div>}
+              {m.category_reason && <div className="small muted">Classement : {m.category_reason}</div>}
               {m.action && <div className="small muted">{m.action}</div>}
               {m.status === 'a_traiter' && m.candidate_id && (
                 <div className="row wrap" style={{ gap: 6 }}>
                   <Button size="sm" onClick={() => nav(`/agent/prospects/${m.candidate_id}`)}>Ouvrir la fiche</Button>
+                  {m.category && m.kind !== 'rebond' && m.kind !== 'stop' && (
+                    <select className="input" style={{ width: 'auto', height: 30 }} aria-label="Corriger la catégorie" value={m.category}
+                      onChange={(e) => run(async () => { await setReplyCategory(ctx, m.id, e.target.value as ReplyCategory); return true; }, 'Catégorie corrigée')}>
+                      {(Object.keys(REPLY_CATEGORIES) as ReplyCategory[]).filter((k) => k !== 'rebond' && k !== 'opposition').map((k) => <option key={k} value={k}>{REPLY_CATEGORIES[k].label}</option>)}
+                    </select>
+                  )}
+                  {m.category && REPLY_CATEGORIES[m.category]?.draft && (
+                    <Button size="sm" variant="accent" onClick={() => run(async () => {
+                      const id = await prepareReplyDraft(ctx, m.id, { onAiSkip: (why) => toast(`IA non utilisée : ${why}`, 'info') });
+                      if (id) nav('/agent?onglet=messages');
+                      return true;
+                    })}>{m.reply_draft_id ? 'Voir la réponse préparée' : 'Préparer une réponse'}</Button>
+                  )}
                   {m.kind === 'rebond' && bounceReason(m.snippet) !== 'adresse' && <Button size="sm" variant="accent" onClick={() => run(async () => {
                     const id = await prepareResend(ctx, m.id);
                     toast(id ? 'Nouvel envoi préparé : Messages → À envoyer' : 'Aucun email envoyé à renvoyer pour ce prospect', id ? 'success' : 'info');

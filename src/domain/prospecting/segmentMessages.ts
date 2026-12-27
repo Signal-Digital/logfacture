@@ -1,25 +1,21 @@
 /**
- * Modèles de messages par segment (phase 2).
+ * Modèles de messages des campagnes (phase 3), deux variantes par famille :
+ * - A : contexte vérifié du prospect, présentation, une question commerciale simple ;
+ * - B : contexte vérifié, présentation, proposition concrète (offre validée), demande d'un court échange.
  *
- * Clients directs : salutation naturelle, une observation précise et
- * vérifiée (date de création, domaine en attente, constat confirmé, absence
- * de site confirmée), un bénéfice propre au métier, une solution concrète
- * (offre validée), un seul appel à l'action.
- *
- * Partenaires : présentation courte, compétences complémentaires, proposition
- * de collaboration en marque blanche, aucun jugement sur leur site, proposition
- * d'un échange court.
- *
- * Aucune référence, réalisation, chiffre ni résultat n'est inventé : seules les
- * offres et références marquées « validée » dans les réglages sont citées.
+ * Règles : 45 à 90 mots hors signature et mentions ; une seule question ; aucune
+ * généralité sur le métier du prospect ; aucune promesse de résultat ; aucune
+ * référence, prestation ni technologie non validée dans les réglages ; aucun
+ * jugement sur le site d'un partenaire ; un recrutement ancien n'est pas cité.
  */
 import type { CommercialOffer, CommercialReference } from '../settings';
+import type { PartnerSignal } from './partners';
 import { optoutMention } from './compliance';
 import { displayName } from './sirene';
 import { cleanPersonName, salutationFor, siteSituation, softObservations, usableFindings, type DraftText, type MessageContext } from './messages';
 import { monthsSince, segmentDef, type Family } from './segments';
 
-export const SEGMENT_TEMPLATE_VERSION = 'segments-2026-12-p2';
+export const SEGMENT_TEMPLATE_VERSION = 'segments-2027-01-p3';
 
 const MONTHS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
 
@@ -40,14 +36,19 @@ export function referenceFor(m: MessageContext): CommercialReference | null {
   return (m.commercial?.references ?? []).find((r) => r.validated && r.label.trim() && r.summary.trim() && (r.family === fam || r.family === 'tous')) ?? null;
 }
 
-function senderLine(m: MessageContext, short = false): string {
-  const who = m.company.manager || m.company.trade_name;
-  const title = short ? 'développeur web indépendant' : m.prospecting.sender_title;
-  return `Je suis ${who}, ${title}${m.company.trade_name && m.company.trade_name !== who ? ` (${m.company.trade_name})` : ''}.`;
+function who(m: MessageContext): string {
+  return m.company.manager || m.company.trade_name;
 }
 
-function cap(s: string): string {
-  return s ? s[0].toUpperCase() + s.slice(1) : s;
+/** Présentation (identité seulement, sans prestation) ; l'expérience du bâtiment pour les clients directs du bâtiment. */
+function identityLine(m: MessageContext, withBackground: boolean): string {
+  const trade = m.company.trade_name && m.company.trade_name !== who(m) ? ` (${m.company.trade_name})` : '';
+  const bg = (m.commercial?.sender_background ?? '').trim().replace(/[.\s]+$/, '');
+  if (withBackground && bg) {
+    // « j'ai une expérience … » → « Je suis X, développeur web indépendant (Y), et j'ai une expérience … »
+    return `Je suis ${who(m)}, développeur web indépendant${trade}, et ${bg.replace(/^J/, 'j')}.`;
+  }
+  return `Je suis ${who(m)}, développeur web indépendant${trade}.`;
 }
 
 function host(url: string | null | undefined): string | null {
@@ -63,39 +64,65 @@ function signOff(m: MessageContext, step: number): string[] {
   return ['', ...(step === 2 ? ['Bonne continuation,'] : ['Bien cordialement,']), m.signature, '', '—', optoutMention(m.company.trade_name || m.company.manager, m.company.email, m.candidate.email_source)];
 }
 
-/** Observation précise et vérifiée (ou rien) pour un client direct. */
-export function directObservation(m: MessageContext, todayIso: string): { text: string; angle: string } | null {
+/** « de Couverture X » / « d'Exemple Y » (élision devant une voyelle). */
+function de(name: string): string {
+  return /^[aeiouhéèêàâîôûy]/i.test(name) ? `d'${name}` : `de ${name}`;
+}
+
+function where(c: MessageContext['candidate']): string {
+  return c.city ? ` à ${c.city}` : '';
+}
+
+const ACTIVITY: Record<string, string> = {
+  couvreur: 'votre entreprise de couverture',
+  pisciniste: 'votre entreprise de piscines',
+  renovation: 'votre entreprise de rénovation',
+};
+
+/** Contexte vérifié du prospect direct (première phrase), ou null s'il n'y a rien de vérifié à dire. */
+export function directObservation(m: MessageContext, todayIso: string): { text: string; angle: string; question: string } | null {
   const c = m.candidate;
   const name = displayName(c);
+  const seg = segmentDef(c.segment);
+  const who = ACTIVITY[seg?.key ?? ''] ?? name;
   const sit = siteSituation(c);
   const months = monthsSince(c.created_on, todayIso);
   if (sit === 'confirme') {
     const obs = softObservations(usableFindings(m), c.city)[0];
-    if (obs) return { text: `En consultant le site de ${name}, j'ai remarqué ${/^[aeiouhéèêàâîôûy]/i.test(obs) ? `qu'${obs}` : `que ${obs}`}.`, angle: 'constat' };
+    if (obs) {
+      return {
+        text: `J'ai consulté le site ${de(name)} et j'ai remarqué ${/^[aeiouhéèêàâîôûy]/i.test(obs) ? `qu'${obs}` : `que ${obs}`}.`,
+        angle: 'constat',
+        question: 'Est-ce un point que vous aviez déjà prévu de revoir, ou le sujet est-il encore ouvert ?',
+      };
+    }
   }
-  if (c.site_state === 'parking' && host(c.website)) return { text: `J'ai vu que le nom de domaine ${host(c.website)} affiche pour l'instant une page d'attente.`, angle: 'domaine-attente' };
-  if (sit === 'absence_confirmee') return { text: `Je n'ai pas trouvé de site Internet pour ${name}.`, angle: 'sans-site' };
+  if (c.site_state === 'parking' && host(c.website)) {
+    return {
+      text: `J'ai découvert ${who}${where(c)} et remarqué que votre nom de domaine ${host(c.website)} affichait encore une page d'attente.`,
+      angle: 'domaine-attente',
+      question: 'Aviez-vous déjà prévu la création de votre site internet, ou le sujet est-il encore ouvert ?',
+    };
+  }
+  if (sit === 'absence_confirmee') {
+    return {
+      text: `J'ai découvert ${who}${where(c)} et je n'ai pas trouvé de site internet à votre nom.`,
+      angle: 'sans-site',
+      question: "Un site internet fait-il partie de vos projets, ou n'est-ce pas un sujet pour vous en ce moment ?",
+    };
+  }
   if (months != null && months >= 1 && months <= 9 && c.created_on) {
     const d = new Date(c.created_on.slice(0, 10));
-    return { text: `J'ai vu que ${name} a été créée en ${MONTHS[d.getMonth()]} ${d.getFullYear()}${c.city ? ` à ${c.city}` : ''} : félicitations pour ce lancement.`, angle: 'creation' };
+    return {
+      text: `J'ai vu que ${name} avait été créée en ${MONTHS[d.getMonth()]} ${d.getFullYear()}${where(c)}.`,
+      angle: 'creation',
+      question: 'Votre présence sur internet est-elle déjà prévue, ou le sujet est-il encore ouvert ?',
+    };
   }
   return null;
 }
 
-/** Bénéfice propre au métier (sans chiffre ni promesse). */
-const DIRECT_BENEFIT: Record<string, string> = {
-  couvreur: "Pour un couvreur, beaucoup de demandes arrivent au moment d'un besoin précis (fuite, tempête, réfection de toiture) : être facile à trouver sur Google et à joindre depuis un téléphone aide à recevoir ces appels.",
-  pisciniste: 'Dans votre métier, un projet de piscine se prépare souvent longtemps à l’avance : des photos de réalisations et une demande de devis simple aident les particuliers à vous choisir.',
-  renovation: "Pour une entreprise de rénovation, les particuliers comparent souvent plusieurs entreprises avant de demander un devis : des réalisations visibles et un formulaire simple aident à être retenu.",
-  recente: 'Au démarrage, être facile à trouver sur Google par vos premiers clients compte beaucoup.',
-};
-const DIRECT_BENEFIT_DEFAULT = 'Beaucoup de clients cherchent sur Google avant d’appeler : être facile à trouver et à contacter depuis un téléphone aide à recevoir ces demandes.';
-
-const DIRECT_SOLUTION_DEFAULT = 'Je réalise des sites simples pour les entreprises du bâtiment, avec vos réalisations, un formulaire de demande de devis et le référencement local.';
-
-function solutionLine(m: MessageContext, offerKey?: string | null): string {
-  const o = offerFor(m, offerKey);
-  if (!o) return familyOf(m) === 'direct' ? DIRECT_SOLUTION_DEFAULT : 'Je travaille en marque blanche : sous votre nom, avec un devis clair par projet.';
+function offerSentence(o: CommercialOffer): string {
   return `Je propose ${o.summary.replace(/[.\s]+$/, '')}${o.price_from_eur ? `, à partir de ${o.price_from_eur} €` : ''}.`;
 }
 
@@ -104,103 +131,130 @@ function referenceLine(m: MessageContext): string | null {
   return r ? `J'ai par exemple réalisé ${r.label} : ${r.summary.replace(/[.\s]+$/, '')}.` : null;
 }
 
-/** Compétences complémentaires proposées à chaque type de partenaire. */
-const PARTNER_PITCH: Record<string, string> = {
-  agence_web: "Je propose aux agences web un renfort ponctuel lors des pics de charge : intégration, développement WordPress ou sur mesure, SEO technique, maintenance.",
-  agence_com: "Je propose aux agences de communication de prendre en charge la partie technique de leurs projets web : intégration des maquettes, WordPress ou sur mesure, SEO technique, maintenance.",
-  studio: 'Je propose aux studios de création de prendre en charge la partie technique : intégration de vos maquettes, développement, mise en ligne et maintenance.',
-  consultant_seo: "Je propose aux consultants SEO d'appliquer leurs recommandations côté technique : corrections, performance, nouvelles pages, refontes.",
+function partnerSignalsOf(m: MessageContext): PartnerSignal[] {
+  const extra = (m.candidate as { extra?: string }).extra;
+  try {
+    return JSON.parse(extra || '{}')?.partner?.signals ?? [];
+  } catch {
+    return [];
+  }
+}
+
+const PARTNER_KIND: Record<string, string> = {
+  agence_web: 'votre agence web',
+  agence_com: 'votre agence de communication',
+  studio: 'votre studio de création',
+  consultant_seo: 'votre activité de conseil en référencement',
 };
 
-function partnerSignalLine(m: MessageContext): string | null {
-  // Indices relevés sur leurs pages : formulés sans jugement, uniquement s'ils existent.
-  const extra = (m.candidate as { extra?: string }).extra;
-  let signals: { code: string }[] = [];
-  try {
-    signals = JSON.parse(extra || '{}')?.partner?.signals ?? [];
-  } catch {
-    signals = [];
+/** Contexte vérifié d'un partenaire, formulé sans jugement sur son site. Un recrutement ancien n'est pas cité. */
+export function partnerObservation(m: MessageContext, todayIso: string): { text: string; angle: string } {
+  const c = m.candidate;
+  const signals = partnerSignalsOf(m);
+  const rt = signals.find((x) => x.code === 'recrutement_tech');
+  const fresh = rt && (!rt.date || (monthsSince(rt.date, todayIso) ?? 99) <= 6);
+  const kind = PARTNER_KIND[segmentDef(c.segment)?.key ?? ''] ?? 'votre structure';
+  if (rt && fresh) {
+    return rt.date
+      ? { text: `J'ai vu sur le site ${de(displayName(c))} que ${kind} recherchait un développeur (offre publiée le ${rt.date.split('-').reverse().join('/')}).`, angle: 'recrutement' }
+      : { text: `J'ai vu sur le site ${de(displayName(c))} que ${kind} recherchait un développeur.`, angle: 'recrutement' };
   }
-  if (signals.some((s) => s.code === 'recrutement_tech')) return "J'ai vu que vous recherchez un profil technique : en attendant, ou en complément, je peux intervenir projet par projet.";
-  if (signals.some((s) => s.code === 'marque_blanche' || s.code === 'partenaires')) return "J'ai vu que vous travaillez avec des partenaires indépendants.";
-  return null;
+  if (signals.some((x) => x.code === 'freelances')) return { text: `J'ai vu sur le site ${de(displayName(c))} que vous travailliez avec des indépendants.`, angle: 'freelances' };
+  if (signals.some((x) => x.code === 'marque_blanche')) return { text: `J'ai vu sur le site ${de(displayName(c))} que vous évoquiez la sous-traitance en marque blanche.`, angle: 'marque-blanche' };
+  const seg = segmentDef(c.segment);
+  return { text: `J'ai découvert ${PARTNER_KIND[seg?.key ?? ''] ?? displayName(c)}${where(c)}.`, angle: 'neutre' };
 }
 
 const SUBJECTS: Record<string, string[]> = {
-  couvreur: ['{name} : vos demandes de devis toiture', 'Question pour {name}', '{name}{city}'],
-  pisciniste: ['{name} : vos demandes de devis piscine', 'Question pour {name}', '{name}{city}'],
-  renovation: ['{name} : vos demandes de devis rénovation', 'Question pour {name}', '{name}{city}'],
-  recente: ['Lancement de {name}', 'Question pour {name}', '{name}{city}'],
-  partenaire: ['Développeur en marque blanche pour {name}', 'Renfort web pour {name}', 'Collaboration avec {name}'],
+  direct: ['Question pour {name}', '{name}{city}', 'Votre site internet'],
+  partenaire: ['Question pour {name}', 'Renfort web pour {name}', 'Collaboration avec {name}'],
 };
 
-function subjectFor(m: MessageContext, key: string): { subject: string; n: number } {
+function subjectFor(m: MessageContext): { subject: string; n: number } {
   const c = m.candidate;
-  const list = SUBJECTS[key] ?? SUBJECTS[familyOf(m) === 'partenaire' ? 'partenaire' : 'recente'];
+  const list = SUBJECTS[familyOf(m)];
   const n = Math.abs(c.id) % list.length;
-  return { subject: list[n].replace('{name}', displayName(c)).replace('{city}', c.city ? ` à ${c.city}` : ''), n: n + 1 };
+  return { subject: list[n].replace('{name}', displayName(c)).replace('{city}', where(c)), n: n + 1 };
 }
 
-/** Premier email d'un prospect de campagne. */
-export function buildSegmentEmail(m: MessageContext, todayIso: string, opts: { offerKey?: string | null } = {}): DraftText {
+export type AbVariant = 'A' | 'B';
+
+/**
+ * Premier email d'un prospect de campagne (45 à 90 mots hors signature et mentions).
+ * - A : contexte vérifié, présentation, une question commerciale simple ;
+ * - B : contexte vérifié, présentation, proposition concrète (offre validée), demande d'un court échange.
+ * Sans offre validée pour la famille, le validateur bloque l'envoi (aucune prestation non validée).
+ */
+export function buildSegmentEmail(m: MessageContext, todayIso: string, opts: { offerKey?: string | null; variant?: AbVariant } = {}): DraftText {
   const c = m.candidate;
-  const seg = segmentDef(c.segment);
+  const v: AbVariant = opts.variant ?? 'A';
+  const o = offerFor(m, opts.offerKey);
   const lines: string[] = [salutationFor(c.executives), ''];
+  const { subject, n } = subjectFor(m);
   if (familyOf(m) === 'partenaire') {
-    const sig = partnerSignalLine(m);
-    lines.push(senderLine(m, true), '', PARTNER_PITCH[seg?.key ?? ''] ?? PARTNER_PITCH.agence_web);
-    if (sig) lines.push(sig);
-    // Les compétences sont déjà dans la présentation : ici seulement les conditions (et le prix s'il est validé).
-    const o = offerFor(m, opts.offerKey);
-    lines.push('', `Je travaille en marque blanche : sous votre nom, avec un devis clair par projet${o?.price_from_eur ? ` (à partir de ${o.price_from_eur} €)` : ''}.`);
+    const obs = partnerObservation(m, todayIso);
+    lines.push(obs.text, identityLine(m, false));
+    if (v === 'A') {
+      if (o) lines.push(offerSentence(o));
+      lines.push('', obs.angle === 'freelances'
+        ? 'Avez-vous en ce moment des projets pour lesquels un renfort technique serait utile ?'
+        : 'Vous arrive-t-il de faire appel à des freelances pour absorber vos pics de charge ?');
+    } else {
+      if (o) lines.push(offerSentence(o));
+      lines.push('Je travaille sous votre nom, avec un devis clair pour chaque projet.');
+      const ref = referenceLine(m);
+      if (ref) lines.push(ref);
+      lines.push('', 'Seriez-vous ouvert à un échange de quinze minutes pour voir si une collaboration aurait du sens ?');
+    }
+    lines.push(...signOff(m, 0));
+    return { channel: 'email', step: 0, subject, body: lines.join('\n'), variant: `${v}-partenaire-${obs.angle}-objet${n}` };
+  }
+  const seg = segmentDef(c.segment);
+  const obs = directObservation(m, todayIso);
+  const building = seg?.family === 'direct' && seg.key !== 'recente' ? true : nafSectionIsBuilding((c as { naf_code?: string | null }).naf_code);
+  lines.push(obs?.text ?? `J'ai découvert ${displayName(c)}${where(c)}.`, identityLine(m, building));
+  if (v === 'A') {
+    lines.push('', obs?.question ?? "Je vous écris simplement pour savoir si la présence de votre entreprise sur internet (site, référencement local) est un sujet pour vous en ce moment, ou si ce n'est pas d'actualité ?");
+  } else {
+    if (o) lines.push('', offerSentence(o));
     const ref = referenceLine(m);
     if (ref) lines.push(ref);
-    lines.push('', "Seriez-vous ouvert à un court échange téléphonique pour voir si une collaboration aurait du sens ?", ...signOff(m, 0));
-    const { subject, n } = subjectFor(m, 'partenaire');
-    return { channel: 'email', step: 0, subject, body: lines.join('\n'), variant: `${seg?.key ?? 'partenaire'}-${sig ? 'indice' : 'neutre'}-objet${n}` };
+    lines.push('', "Seriez-vous d'accord pour en parler un quart d'heure au téléphone, au moment qui vous arrange ?");
   }
-  const obs = directObservation(m, todayIso);
-  const bg = m.commercial?.sender_background?.trim();
-  lines.push(`${senderLine(m)}${bg && seg?.family === 'direct' ? ` ${cap(bg.replace(/[.\s]+$/, ''))}.` : ''}`, '');
-  if (obs) lines.push(obs.text);
-  lines.push(DIRECT_BENEFIT[seg?.key ?? ''] ?? DIRECT_BENEFIT_DEFAULT, '', solutionLine(m, opts.offerKey));
-  const ref = referenceLine(m);
-  if (ref) lines.push(ref);
-  lines.push('', "Seriez-vous d'accord pour en parler un quart d'heure au téléphone, au moment qui vous arrange ?", ...signOff(m, 0));
-  const { subject, n } = subjectFor(m, seg?.key ?? 'recente');
-  return { channel: 'email', step: 0, subject, body: lines.join('\n'), variant: `${seg?.key ?? 'direct'}-${obs?.angle ?? 'neutre'}-objet${n}` };
+  lines.push(...signOff(m, 0));
+  return { channel: 'email', step: 0, subject, body: lines.join('\n'), variant: `${v}-${seg?.key ?? 'direct'}-${obs?.angle ?? 'neutre'}-objet${n}` };
 }
 
-/** Relances (même conversation) : la première rappelle l'offre, la seconde clôt poliment. */
+function nafSectionIsBuilding(naf: string | null | undefined): boolean {
+  return !!naf && /^4[1-3]\./.test(naf);
+}
+
+/** Relances (même conversation) : la première relance la question, la seconde clôt poliment. */
 export function buildSegmentFollowUp(m: MessageContext, step: 1 | 2, firstSubject: string): DraftText {
   const c = m.candidate;
   const name = displayName(c);
-  const seg = segmentDef(c.segment);
   const partner = familyOf(m) === 'partenaire';
   const lines: string[] = [salutationFor(c.executives), ''];
   if (step === 1) {
     lines.push(
       partner
-        ? `Je me permets de revenir vers vous au sujet de mon message sur une collaboration en marque blanche avec ${name}.`
-        : `Je me permets de revenir vers vous au sujet de mon message sur la présence en ligne de ${name}.`,
-      partner
-        ? 'Si vous avez un projet en attente ou un pic de charge, je peux vous envoyer une estimation rapide, sans engagement.'
-        : `Si cela peut vous être utile, je peux vous montrer à quoi ressemblerait un site simple pour ${name}, avec un formulaire de demande de devis.`,
+        ? `Je me permets de revenir vers vous au sujet de mon message sur un éventuel renfort technique pour ${name}.`
+        : `Je me permets de revenir vers vous au sujet de mon message concernant la présence en ligne de ${name}.`,
       '',
       m.prospecting.booking_url
-        ? `Un échange d'un quart d'heure vous conviendrait-il ? Vous pouvez choisir un moment ici : ${m.prospecting.booking_url}`
-        : "Un échange d'un quart d'heure vous conviendrait-il ? Il suffit de me répondre avec le moment qui vous arrange.",
+        ? `Si le sujet vous intéresse, un échange d'un quart d'heure vous conviendrait-il ? Vous pouvez choisir un moment ici : ${m.prospecting.booking_url}`
+        : "Si le sujet vous intéresse, un échange d'un quart d'heure vous conviendrait-il ? Il suffit de me répondre avec le moment qui vous arrange.",
     );
   } else {
     lines.push(
       "Je ne veux pas vous encombrer : c'est mon dernier message à ce sujet.",
       partner
         ? `Si un jour ${name} a besoin d'un renfort technique sur un projet web, il vous suffit de répondre à cet email.`
-        : `Si un jour le sujet devient d'actualité pour ${name}${seg?.key === 'recente' ? ' (site, référencement local)' : ''}, il vous suffit de répondre à cet email.`,
+        : `Si un jour le sujet devient d'actualité pour ${name}, il vous suffit de répondre à cet email.`,
     );
   }
   lines.push(...signOff(m, step));
-  return { channel: 'email', step, subject: `Re: ${firstSubject.replace(/^(re|tr|fwd?)\s*:\s*/i, '')}`, body: lines.join('\n'), variant: `${seg?.key ?? (partner ? 'partenaire' : 'direct')}-relance${step}` };
+  return { channel: 'email', step, subject: `Re: ${firstSubject.replace(/^(re|tr|fwd?)\s*:\s*/i, '')}`, body: lines.join('\n'), variant: `${partner ? 'partenaire' : (segmentDef(c.segment)?.key ?? 'direct')}-relance${step}` };
 }
 
 /** Prénom bien formé (pour LinkedIn), sinon rien. */
@@ -213,12 +267,12 @@ export function firstNameFor(m: MessageContext): string | null {
 export function buildPartnerLinkedIn(m: MessageContext): DraftText {
   const first = firstNameFor(m);
   const who = m.company.manager || m.company.trade_name;
-  let note = `Bonjour${first ? ` ${first}` : ''}, je suis ${who}, développeur web indépendant. Je travaille en marque blanche (intégration, WordPress, sur mesure, SEO technique) : ravi d'échanger si vous avez parfois besoin de renfort.`;
+  let note = `Bonjour${first ? ` ${first}` : ''}, je suis ${who}, développeur web indépendant. Je propose du renfort technique aux agences : ravi d'échanger si vous en avez parfois besoin.`;
   if (note.length > 300) note = note.slice(0, 297).replace(/\s+\S*$/, '') + '…';
   const after = [
     `Merci pour la connexion${first ? ` ${first}` : ''} !`,
     '',
-    solutionLine(m),
+    ...(offerFor(m) ? [offerSentence(offerFor(m)!)] : []),
     "Si vous avez un projet en attente ou un pic de charge, je serais ravi d'en parler lors d'un court échange.",
   ].join('\n');
   return { channel: 'linkedin', step: 0, subject: null, body: `INVITATION (à coller dans « Ajouter une note », 300 caractères max) :\n${note}\n\nMESSAGE APRÈS ACCEPTATION :\n${after}`, variant: 'partenaire' };
@@ -235,7 +289,7 @@ export function buildPartnerCallScript(m: MessageContext): DraftText {
     `« Bonjour, ${who}, développeur web indépendant. ${person ? `Pourrais-je parler à ${person} ?` : 'Pourrais-je parler au responsable des projets web ?'} »`,
     '',
     "2. RAISON DE L'APPEL (20 secondes)",
-    `« Je travaille en marque blanche pour des structures comme ${displayName(c)} : intégration, développement WordPress ou sur mesure, SEO technique, maintenance. Vous arrive-t-il d'avoir besoin de renfort sur la partie technique ? »`,
+    `« Je propose du renfort technique à des structures comme ${displayName(c)}${offerFor(m) ? ` : ${offerFor(m)!.summary.replace(/[.\s]+$/, '')}` : ''}. Vous arrive-t-il d'avoir besoin de renfort sur la partie technique ? »`,
     '',
     '3. OBJECTIF : UN ÉCHANGE DE 15 MINUTES',
     `« Je vous propose un court échange pour voir comment vous travaillez et si je peux vous être utile. ${m.slots.length >= 2 ? `Seriez-vous disponible ${m.slots[0]} ou ${m.slots[1]} ?` : 'Quel moment vous conviendrait ?'} »`,

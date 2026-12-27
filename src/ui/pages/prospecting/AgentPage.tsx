@@ -21,6 +21,7 @@ import { ServicesTab } from './ServicesTab';
 import { CallsTab } from './CallsTab';
 import { CampaignsTab } from './CampaignsTab';
 import { CommercialSettingsCard } from './CommercialSettings';
+import { DeliverabilityReportCard } from './ConversionUi';
 import { callCount } from '@/domain/prospecting/calls';
 import { SECTOR_PRESETS, postalCodesWithin, searchCities, type CityRef } from '@/domain/prospecting/targeting';
 import { applyContactRequirement } from '@/domain/prospecting/candidates';
@@ -79,6 +80,7 @@ export function AgentPage() {
       {tab === 'rapports' && <ReportsTab />}
       {tab === 'reglages' && <SettingsTab />}
       {tab === 'reglages' && <CommercialSettingsCard />}
+      {tab === 'reglages' && <DeliverabilityReportCard />}
       {tab === 'reglages' && <ResetAgentCard />}
       {tab === 'services' && <ServicesTab />}
       {tab === 'rgpd' && <RgpdTab />}

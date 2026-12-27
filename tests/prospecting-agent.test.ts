@@ -254,7 +254,9 @@ describe('agent de prospection — tournée complète', () => {
     expect(email.recipient).toBe('contact@boulangeriemartin.fr');
     expect(email.body).toMatch(/^Bonjour Paul Martin,/);
     // Premier contact : une observation formulée comme une piste, une question simple, pas de lien ni d'alarme.
-    expect(email.body).toContain("Boulangerie Martin : il s'affiche mal sur téléphone");
+    // Phase 3 : un fait constaté (balise absente), jamais « s'affiche mal » (affichage réel non vérifié).
+    expect(email.body).toContain("Boulangerie Martin : sa page d'accueil ne déclare pas d'adaptation aux écrans de téléphone");
+    expect(email.body).not.toMatch(/s'affiche mal/);
     expect(email.body).toContain('Voulez-vous que je vous les envoie ?');
     expect(email.body).not.toContain('https://calendar.app.google/rdv-signal');
     expect(email.body).not.toMatch(/perdre des clients|concurrents|non sécurisé|CNIL|obligatoires/i);

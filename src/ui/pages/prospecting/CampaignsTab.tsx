@@ -1,11 +1,12 @@
 /**
- * Campagnes commerciales (phase 2) : création, segments, zone, volume,
- * offre et modèle ; prospects retenus et écartés avec leur justification ;
- * aperçu des messages avant validation. Rien n'est envoyé d'ici.
+ * Campagnes commerciales : création, segments, zone, volume, offre et modèle ;
+ * prospects retenus et écartés avec leur justification ; aperçu des variantes
+ * A et B avant validation ; tableau de bord commercial ; campagnes pilotes à
+ * validation manuelle (phase 3). Rien n'est envoyé d'ici.
  */
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Eye, Megaphone, Pause, Play, Plus, RefreshCw, Search } from 'lucide-react';
+import { CheckCircle2, Eye, FlaskConical, Megaphone, Pause, Play, Plus, RefreshCw, Search } from 'lucide-react';
 import { useApp, useData } from '../../core/app';
 import { Alert, Badge, Button, Card, Checkbox, Empty, Field, Loading, Modal } from '../../components/ui';
 import {
@@ -17,8 +18,10 @@ import { REGIONS, segmentLabel, zoneLabel, type CampaignZone, type Family } from
 import { postalCodesWithin, searchCities, type CityRef } from '@/domain/prospecting/targeting';
 import { getCandidate } from '@/domain/prospecting/candidates';
 import { EVIDENCE_LABELS, scoreV2Of, TIER_LABELS, type V2Result } from '@/domain/prospecting/scoringV2';
+import { PILOT_CAMPAIGNS, preparePilotCampaigns, reviewCandidate } from '@/domain/prospecting/conversion';
+import { CommercialDashboardCard } from './ConversionUi';
 
-const TIER_TONE: Record<string, string> = { prioritaire: 'success', a_approfondir: 'warning', non_retenu: 'neutral' };
+const TIER_TONE: Record<string, string> = { prioritaire: 'success', eligible: 'info', a_approfondir: 'warning', non_retenu: 'neutral' };
 const KIND_TONE: Record<string, string> = { fait: 'success', indice: 'info', inconnu: 'neutral' };
 
 export function CampaignsTab() {
@@ -39,12 +42,27 @@ function PausedNote() {
 }
 
 function CampaignList({ open }: { open: (id: number) => void }) {
+  const { ctx, run, confirm } = useApp();
   const { data, loading } = useData((c) => listCampaigns(c.db), []);
   const [edit, setEdit] = useState<Campaign | 'new' | null>(null);
   if (loading || !data) return <Loading />;
+  const missingPilots = PILOT_CAMPAIGNS.filter((p) => !data.some((c) => c.name === p.name));
+  const preparePilots = async () => {
+    const ok = await confirm({ title: 'Préparer les deux campagnes pilotes ?', message: `Création en brouillon (rien n'est activé ni envoyé) :\n• ${PILOT_CAMPAIGNS.map((p) => `${p.name} : ${p.daily_new_cap} nouveaux contacts / jour au plus`).join('\n• ')}\n\nPlafonds globaux inchangés (20 nouveaux contacts et 40 emails par jour, relances comprises). Chaque prospect et chaque premier email devront être validés à la main.`, confirmLabel: 'Préparer' });
+    if (ok) await run(() => preparePilotCampaigns(ctx.db), 'Campagnes pilotes créées en brouillon');
+  };
   return (
     <>
       <PausedNote />
+      {missingPilots.length > 0 && (
+        <Alert tone="info" title="Campagnes pilotes">
+          <div className="row wrap" style={{ justifyContent: 'space-between' }}>
+            <span>Partenaires (France, 10 / jour) et clients directs (couvreurs, piscinistes, rénovation en Bourgogne, 10 / jour), répartition A/B équilibrée, validation manuelle de chaque prospect et de chaque premier email.</span>
+            <Button size="sm" icon={FlaskConical} onClick={preparePilots}>Préparer les campagnes pilotes</Button>
+          </div>
+        </Alert>
+      )}
+      <CommercialDashboardCard />
       <Card title="Campagnes" actions={<Button variant="primary" size="sm" icon={Plus} onClick={() => setEdit('new')}>Nouvelle campagne</Button>}>
         {!data.length ? (
           <Empty icon={Megaphone} title="Aucune campagne" text="Créez une campagne « Clients directs » (couvreurs, piscinistes, rénovation, entreprises récentes) ou « Partenaires » (agences, studios, consultants SEO). La Bourgogne est proposée comme zone pilote." />
@@ -222,9 +240,12 @@ function CampaignDetail({ id, back }: { id: number; back: () => void }) {
           {progress && <div className="muted">{progress}</div>}
         </div>
       </Card>
+      {c.manual_review ? <Alert tone="info" title="Validation manuelle (pilote)">Chaque prospect retenu doit être validé (« Valider »), puis chaque premier email approuvé dans Messages, avant tout envoi.</Alert> : null}
+      <CommercialDashboardCard campaignId={id} />
       {pr && (
         <>
-          <ProspectTable title={`Prospects retenus (${pr.retained.length})`} rows={pr.retained} onPreview={setPreview} empty="Aucun prospect retenu pour l'instant." />
+          <ProspectTable title={`Prospects retenus (${pr.retained.length})`} rows={pr.retained} onPreview={setPreview} empty="Aucun prospect retenu pour l'instant."
+            onReview={c.manual_review ? (pid, ok) => run(() => reviewCandidate(ctx.db, pid, ok), ok ? 'Prospect validé' : 'Validation retirée') : undefined} />
           <ProspectTable title={`Prospects écartés (${pr.excluded.length})`} rows={pr.excluded} onPreview={setPreview} empty="Aucun prospect écarté." />
           {pr.pending > 0 && <div className="small muted" style={{ margin: '6px 0 14px' }}>{pr.pending} entreprise(s) en attente d'analyse.</div>}
         </>
@@ -235,13 +256,13 @@ function CampaignDetail({ id, back }: { id: number; back: () => void }) {
   );
 }
 
-function ProspectTable({ title, rows, onPreview, empty }: { title: string; rows: CampaignProspect[]; onPreview: (id: number) => void; empty: string }) {
+function ProspectTable({ title, rows, onPreview, empty, onReview }: { title: string; rows: CampaignProspect[]; onPreview: (id: number) => void; empty: string; onReview?: (id: number, ok: boolean) => void }) {
   return (
     <Card title={title} pad={!rows.length}>
       {!rows.length ? <div className="small muted">{empty}</div> : (
         <div className="table-wrap">
           <table className="table">
-            <thead><tr><th>Entreprise</th><th>Segment</th><th>Score V2</th><th>Justification</th><th>Envoi</th><th /></tr></thead>
+            <thead><tr><th>Entreprise</th><th>Segment</th><th>Score</th><th>Justification</th><th>Envoi</th>{onReview && <th>Validation</th>}<th /></tr></thead>
             <tbody>
               {rows.map((r) => (
                 <tr key={r.id}>
@@ -250,6 +271,11 @@ function ProspectTable({ title, rows, onPreview, empty }: { title: string; rows:
                   <td>{r.score_v2 != null ? <Badge tone={TIER_TONE[r.tier ?? ''] ?? 'neutral'}>{r.score_v2} · {r.tier_label}</Badge> : '—'}</td>
                   <td className="small">{r.reason}</td>
                   <td className="small">{r.blockers.length ? <span style={{ color: "var(--danger, #b42318)" }} title={r.blockers.join('\n')}>Bloqué : {r.blockers[0]}</span> : <span className="muted">possible après validation</span>}</td>
+                  {onReview && (
+                    <td>{r.reviewed_at
+                      ? <Button size="sm" variant="ghost" icon={CheckCircle2} title="Retirer la validation" onClick={() => onReview(r.id, false)}>Validé</Button>
+                      : <Button size="sm" disabled={r.blockers.length > 0} title={r.blockers.length ? 'Bloqué : voir la colonne Envoi' : 'Valider ce prospect pour la campagne pilote'} onClick={() => onReview(r.id, true)}>Valider</Button>}</td>
+                  )}
                   <td><Button size="sm" icon={Eye} onClick={() => onPreview(r.id)}>Aperçu</Button></td>
                 </tr>
               ))}
@@ -261,7 +287,7 @@ function ProspectTable({ title, rows, onPreview, empty }: { title: string; rows:
   );
 }
 
-/** Détail du score V2 : faits vérifiés, indices et données inconnues, ligne par ligne. */
+/** Détail du score commercial : faits vérifiés, indices et données inconnues, ligne par ligne. */
 export function ScoreV2Detail({ v2 }: { v2: V2Result }) {
   return (
     <div className="col" style={{ gap: 10 }}>
@@ -304,6 +330,7 @@ function PreviewModal({ candidateId, onClose }: { candidateId: number; onClose: 
       {loading ? <Loading /> : error ? <Alert tone="danger">{error}</Alert> : data && (
         <div className="col" style={{ gap: 14 }}>
           {v2 && <ScoreV2Detail v2={v2} />}
+          <Alert tone="info">Variante attribuée à ce prospect : <b>{data.p.variant === 'A' ? 'A — question commerciale simple' : 'B — proposition concrète et demande d’un court échange'}</b> (répartition équilibrée dans la campagne).</Alert>
           {[data.p.email, ...data.p.followUps].map((t) => {
             const errs = data.p.errors.find((e) => e.step === t.step)?.errors ?? [];
             return (
@@ -314,6 +341,14 @@ function PreviewModal({ candidateId, onClose }: { candidateId: number; onClose: 
               </Card>
             );
           })}
+          <details>
+            <summary className="small"><b>Voir l'autre variante ({data.p.variant === 'A' ? 'B' : 'A'})</b>, pour comparaison (elle ne sera pas envoyée à ce prospect)</summary>
+            <Card title={`Variante ${data.p.variant === 'A' ? 'B' : 'A'}`} actions={data.p.otherErrors.length ? <Badge tone="danger">Refusé par le validateur</Badge> : <Badge tone="success">Validé</Badge>}>
+              <div className="small"><b>Objet :</b> {data.p.other.subject}</div>
+              <pre className="small" style={{ whiteSpace: 'pre-wrap', fontFamily: 'inherit', margin: '8px 0 0' }}>{data.p.other.body}</pre>
+              {data.p.otherErrors.length > 0 && <Alert tone="danger">{data.p.otherErrors.join(' ')}</Alert>}
+            </Card>
+          </details>
           {data.p.linkedin && <Card title="LinkedIn (à envoyer vous-même)"><pre className="small" style={{ whiteSpace: 'pre-wrap', fontFamily: 'inherit', margin: 0 }}>{data.p.linkedin.body}</pre></Card>}
         </div>
       )}
@@ -332,10 +367,10 @@ function ReanalysisCard() {
   return (
     <Card title="Réanalyse sélective des anciens prospects">
       <div className="col" style={{ gap: 8 }}>
-        <span className="small muted">Met à jour l'état du site, l'adresse email et le score V2 des prospects choisis. Les prospects en opposition, écartés ou déjà dans le CRM ne sont jamais réanalysés ; aucune opposition n'est levée.</span>
+        <span className="small muted">Met à jour l'état du site, l'adresse email et le score commercial des prospects choisis. Les prospects en opposition, écartés ou déjà dans le CRM ne sont jamais réanalysés ; aucune opposition n'est levée.</span>
         <div className="row wrap">
           <Checkbox checked={legacyOnly} onChange={setLegacyOnly} label="Analysés avant la phase 1 (site « à réanalyser »)" />
-          <Checkbox checked={withoutV2} onChange={setWithoutV2} label="Sans score V2" />
+          <Checkbox checked={withoutV2} onChange={setWithoutV2} label="Sans score commercial" />
           <span className="small">Au plus</span>
           <input className="input" type="number" min={1} max={200} value={limit} onChange={(e) => setLimit(Number(e.target.value) || 1)} style={{ width: 80 }} />
         </div>
