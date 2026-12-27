@@ -216,17 +216,19 @@ export async function commercialDashboard(db: Db, opts: { campaignId?: number | 
   const cand = camp ? 'c.campaign_id = ?' : '1 = 1';
   const p = camp ? [camp.id] : [];
   const one = async (sql: string, params: (string | number)[] = p) => (await db.get<{ n: number }>(sql, params))?.n ?? 0;
-  const human = `m.category IS NOT NULL AND m.category NOT IN ('auto','rebond')`;
+  // Réponses reçues avant la phase 3 : pas de catégorie, on se fonde sur leur type d'origine.
+  const cat = `COALESCE(m.category, CASE m.kind WHEN 'reponse' THEN 'ambigue' WHEN 'pas_interesse' THEN 'refus' WHEN 'stop' THEN 'opposition' WHEN 'absence' THEN 'auto' ELSE m.kind END)`;
+  const human = `${cat} NOT IN ('auto','rebond')`;
   const counts: DashboardCounts = {
-    analysed: await one(`SELECT COUNT(*) AS n FROM prospect_candidates c WHERE ${cand} AND c.score_v2 IS NOT NULL`),
+    analysed: await one(`SELECT COUNT(*) AS n FROM prospect_candidates c WHERE ${cand} AND (c.score_v2 IS NOT NULL OR c.score IS NOT NULL OR c.analysed_at IS NOT NULL)`),
     eligible: await one(`SELECT COUNT(*) AS n FROM prospect_candidates c WHERE ${cand} AND c.score_v2_tier IN ('prioritaire','eligible')`),
     contacted: await one(`SELECT COUNT(DISTINCT d.candidate_id) AS n FROM outreach_drafts d JOIN prospect_candidates c ON c.id = d.candidate_id WHERE ${cand} AND d.channel = 'email' AND d.step = 0 AND d.status = 'envoye'`),
     emailsSent: await one(`SELECT COUNT(*) AS n FROM outreach_drafts d JOIN prospect_candidates c ON c.id = d.candidate_id WHERE ${cand} AND d.channel = 'email' AND d.step BETWEEN 0 AND 9 AND d.status = 'envoye'`),
     smtpRejected: await one(`SELECT COUNT(*) AS n FROM outreach_drafts d JOIN prospect_candidates c ON c.id = d.candidate_id WHERE ${cand} AND d.channel = 'email' AND d.smtp_status = 'echec'`),
     bounces: await one(`SELECT COUNT(DISTINCT m.candidate_id) AS n FROM inbox_messages m JOIN prospect_candidates c ON c.id = m.candidate_id WHERE ${cand} AND m.kind = 'rebond'`),
     humanReplies: await one(`SELECT COUNT(DISTINCT m.candidate_id) AS n FROM inbox_messages m JOIN prospect_candidates c ON c.id = m.candidate_id WHERE ${cand} AND ${human}`),
-    positive: await one(`SELECT COUNT(DISTINCT m.candidate_id) AS n FROM inbox_messages m JOIN prospect_candidates c ON c.id = m.candidate_id WHERE ${cand} AND m.category IN (${inList(POSITIVE)})`),
-    negative: await one(`SELECT COUNT(DISTINCT m.candidate_id) AS n FROM inbox_messages m JOIN prospect_candidates c ON c.id = m.candidate_id WHERE ${cand} AND m.category IN (${inList(NEGATIVE)})`),
+    positive: await one(`SELECT COUNT(DISTINCT m.candidate_id) AS n FROM inbox_messages m JOIN prospect_candidates c ON c.id = m.candidate_id WHERE ${cand} AND ${cat} IN (${inList(POSITIVE)})`),
+    negative: await one(`SELECT COUNT(DISTINCT m.candidate_id) AS n FROM inbox_messages m JOIN prospect_candidates c ON c.id = m.candidate_id WHERE ${cand} AND ${cat} IN (${inList(NEGATIVE)})`),
     oppositions: await one(`SELECT COUNT(*) AS n FROM prospect_candidates c WHERE ${cand} AND (c.status = 'oppose' OR c.outcome = 'stop') AND EXISTS (SELECT 1 FROM outreach_drafts d WHERE d.candidate_id = c.id AND d.status = 'envoye')`),
     meetings: await one(`SELECT COUNT(*) AS n FROM prospect_candidates c WHERE ${cand} AND (c.outcome = 'rdv' OR EXISTS (SELECT 1 FROM outreach_drafts d WHERE d.candidate_id = c.id AND d.meeting_at IS NOT NULL) OR EXISTS (SELECT 1 FROM meeting_qualifications q WHERE q.candidate_id = c.id AND q.meeting_at IS NOT NULL))`),
     qualifiedMeetings: 0,
@@ -237,7 +239,7 @@ export async function commercialDashboard(db: Db, opts: { campaignId?: number | 
   const quals = await db.all<MeetingQualification>(`SELECT q.* FROM meeting_qualifications q JOIN prospect_candidates c ON c.id = q.candidate_id WHERE ${cand}`, p);
   counts.qualifiedMeetings = quals.filter((q) => qualificationStatus(q).qualified).length;
   const rates = [
-    rate('Éligibles / analysés', counts.eligible, counts.analysed),
+    rate('Éligibles / prospects notés au score commercial', counts.eligible, await one(`SELECT COUNT(*) AS n FROM prospect_candidates c WHERE ${cand} AND c.score_v2 IS NOT NULL`)),
     rate('Rejets SMTP / tentatives d’envoi', counts.smtpRejected, counts.emailsSent + counts.smtpRejected),
     rate('Rebonds / nouveaux contactés', counts.bounces, counts.contacted),
     rate('Réponses humaines / nouveaux contactés', counts.humanReplies, counts.contacted),
@@ -253,7 +255,7 @@ export async function commercialDashboard(db: Db, opts: { campaignId?: number | 
     const base = `FROM outreach_drafts d JOIN prospect_candidates c ON c.id = d.candidate_id WHERE ${cand} AND d.channel = 'email' AND d.step = 0 AND d.status = 'envoye' AND d.ab_variant = ?`;
     const contacted = await one(`SELECT COUNT(DISTINCT d.candidate_id) AS n ${base}`, pv);
     const humanReplies = await one(`SELECT COUNT(DISTINCT d.candidate_id) AS n ${base} AND EXISTS (SELECT 1 FROM inbox_messages m WHERE m.candidate_id = d.candidate_id AND ${human})`, pv);
-    const positive = await one(`SELECT COUNT(DISTINCT d.candidate_id) AS n ${base} AND EXISTS (SELECT 1 FROM inbox_messages m WHERE m.candidate_id = d.candidate_id AND m.category IN (${inList(POSITIVE)}))`, pv);
+    const positive = await one(`SELECT COUNT(DISTINCT d.candidate_id) AS n ${base} AND EXISTS (SELECT 1 FROM inbox_messages m WHERE m.candidate_id = d.candidate_id AND ${cat} IN (${inList(POSITIVE)}))`, pv);
     const meetings = await one(`SELECT COUNT(DISTINCT d.candidate_id) AS n ${base} AND (c.outcome = 'rdv' OR EXISTS (SELECT 1 FROM meeting_qualifications q WHERE q.candidate_id = d.candidate_id AND q.meeting_at IS NOT NULL))`, pv);
     variants.push({ variant: v, contacted, humanReplies, positive, meetings, replyRate: rate(`Réponses humaines / contactés (${v})`, humanReplies, contacted), positiveRate: rate(`Réponses positives / contactés (${v})`, positive, contacted) });
   }

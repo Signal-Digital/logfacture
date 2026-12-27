@@ -461,7 +461,13 @@ describe('tableau de bord commercial', () => {
     expect(dash.notes.join(' ')).toMatch(/ne prouve pas qu'ils soient arrivés en boîte de réception principale/);
     const global = await commercialDashboard(ctx.db);
     expect(global.counts.analysed).toBe(20);
-    void ids;
+    // Données d'avant la phase 3 : prospect noté avec l'ancien score seulement, réponse sans catégorie.
+    await ctx.db.run("UPDATE prospect_candidates SET score_v2 = NULL, score_v2_tier = NULL, score = 55 WHERE id = ?", [ids.D3]);
+    await ctx.db.run("INSERT INTO inbox_messages (message_key, candidate_id, from_email, subject, snippet, kind, status) VALUES ('old1', ?, 'x@y.fr', 'Re', 'Ok', 'reponse', 'traite'), ('old2', ?, 'x@y.fr', 'Re', 'Stop', 'stop', 'traite'), ('old3', ?, 'x@y.fr', 'Absent', '', 'absence', 'traite')", [ids.D3, ids.D5, ids.D6]);
+    const legacy = await commercialDashboard(ctx.db);
+    expect(legacy.counts.analysed).toBe(20);
+    expect(legacy.counts.humanReplies).toBe(3);
+    expect(legacy.rates.find((r) => r.label.startsWith('Éligibles'))!.den).toBe(19);
   });
 });
 
