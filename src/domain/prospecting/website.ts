@@ -7,7 +7,7 @@
  * (mentions légales, obligatoires) → « vérifié » ; sinon nom + ville → « probable ».
  */
 import type { NetResponse } from '@/lib/net';
-import type { Ctx } from '../context';
+import { BusinessError, type Ctx } from '../context';
 import { agentFetch } from './net';
 import { fold, isParkedPage, parseHtml, type ParsedPage } from './html';
 
@@ -133,7 +133,10 @@ async function getPage(ctx: Ctx, url: string, purpose: string, timeout = 12000):
     const res = await agentFetch(ctx, { url, headers: { accept: 'text/html,application/xhtml+xml', 'accept-language': 'fr-FR,fr;q=0.9' }, timeout_ms: timeout, max_bytes: 2_000_000, min_interval_ms: 1000 }, purpose);
     return { url: res.url, res, page: parseHtml(res.body) };
   } catch (e) {
-    return { error: e instanceof Error ? e.message : String(e) };
+    const msg = e instanceof Error ? e.message : String(e);
+    // Agent désactivé ou réseau indisponible dans cette version : ce n'est pas un site inaccessible.
+    if (e instanceof BusinessError && !msg.startsWith('Accès réseau impossible')) throw e;
+    return { error: msg };
   }
 }
 

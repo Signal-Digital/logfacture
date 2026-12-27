@@ -22,6 +22,7 @@ import { CallsTab } from './CallsTab';
 import { callCount } from '@/domain/prospecting/calls';
 import { SECTOR_PRESETS, postalCodesWithin, searchCities, type CityRef } from '@/domain/prospecting/targeting';
 import { applyContactRequirement } from '@/domain/prospecting/candidates';
+import { sendingBudget } from '@/domain/prospecting/sendGuard';
 
 type TabKey = 'apercu' | 'prospects' | 'appels' | 'messages' | 'rapports' | 'reglages' | 'services' | 'rgpd' | 'journal';
 
@@ -81,6 +82,17 @@ export function AgentPage() {
   );
 }
 
+/** Envois du jour par rapport aux plafonds. */
+function SendingBudgetLine() {
+  const { data: b } = useData((c) => sendingBudget(c), []);
+  if (!b) return null;
+  return (
+    <div className="small">
+      Aujourd'hui : <b>{b.newToday}</b> / {b.newCap} nouveaux contacts · <b>{b.totalToday}</b> / {b.totalCap} emails de prospection{b.weekend ? ' · week-end : aucun envoi' : ''}
+    </div>
+  );
+}
+
 const listToText = (l: (string | number)[]) => l.join(', ');
 const textToList = (t: string) => t.split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean);
 
@@ -127,9 +139,16 @@ function SettingsTab() {
       crawl_delay_ms: clamp(v.crawl_delay_ms, 1000, 10000),
       max_pages_per_site: clamp(v.max_pages_per_site, 1, 15),
       min_company_age_months: clamp(v.min_company_age_months, 0, 120),
+      daily_new_contacts_cap: clamp(v.daily_new_contacts_cap, 1, 200),
+      daily_send_cap: clamp(Math.max(v.daily_send_cap, v.daily_new_contacts_cap), 1, 400),
+      send_spacing_seconds: clamp(v.send_spacing_seconds, 30, 3600),
+      campaign: v.campaign.trim().slice(0, 60),
     };
     const ok = await run(async () => {
       await setSetting(ctx.db, 'prospecting', next);
+      if (next.sending_paused !== settings.prospecting.sending_paused) {
+        await logEvent(ctx.db, { entity: 'prospection', action: next.sending_paused ? 'suspension_envois' : 'reprise_envois', summary: next.sending_paused ? 'Envois de prospection suspendus' : 'Envois de prospection réactivés' });
+      }
       if (next.enabled !== settings.prospecting.enabled) {
         await logEvent(ctx.db, { entity: 'prospection', action: next.enabled ? 'activation' : 'desactivation', summary: next.enabled ? 'Agent de prospection activé (accès réseau autorisé)' : 'Agent de prospection désactivé (accès réseau coupé)' });
       }
@@ -157,6 +176,31 @@ function SettingsTab() {
             Désactivé, aucune requête ne sort de votre ordinateur. Toutes les requêtes sont visibles dans l'onglet « Journal réseau ».
           </p>
           <Switch checked={v.auto_daily_run} onChange={(x) => set({ auto_daily_run: x })} label="Lancer automatiquement la tournée une fois par jour, à l'ouverture de Signal Desk" />
+        </div>
+      </Card>
+
+      <Card title="Envois">
+        <div className="col" style={{ gap: 12 }}>
+          {v.sending_paused
+            ? <Alert tone="warning"><b>Envois de prospection suspendus.</b> Aucun premier email ni relance ne part (ni par Signal Desk, ni via votre messagerie depuis l'agent). Les messages restent préparés et relus ; les confirmations et rappels de rendez-vous restent possibles.</Alert>
+            : <Alert tone="info">Envois actifs, dans les limites ci-dessous. Elles s'ajoutent à celles de votre fournisseur de messagerie (IONOS…) et ne les contournent jamais.</Alert>}
+          <Switch checked={v.sending_paused} onChange={(x) => set({ sending_paused: x })} label={<b>Suspendre les envois de prospection</b>} />
+          <div className="grid-3">
+            <Field label="Nouveaux contacts par jour" help="Premiers emails. Valeur initiale : 20.">
+              <input className="input" type="number" min={1} max={200} value={v.daily_new_contacts_cap} onChange={(e) => set({ daily_new_contacts_cap: Number(e.target.value) })} />
+            </Field>
+            <Field label="Emails de prospection par jour (total)" help="Premiers emails et relances.">
+              <input className="input" type="number" min={1} max={400} value={v.daily_send_cap} onChange={(e) => set({ daily_send_cap: Number(e.target.value) })} />
+            </Field>
+            <Field label="Intervalle entre deux emails (secondes)" help="30 s au minimum. Aussi appliqué aux envois en lot.">
+              <input className="input" type="number" min={30} max={3600} value={v.send_spacing_seconds} onChange={(e) => set({ send_spacing_seconds: Number(e.target.value) })} />
+            </Field>
+          </div>
+          <Field label="Nom de la campagne (facultatif)" help="Enregistré avec chaque message envoyé, pour comparer les résultats plus tard.">
+            <input className="input" value={v.campaign} maxLength={60} onChange={(e) => set({ campaign: e.target.value })} placeholder="Ex. artisans-61-janvier" />
+          </Field>
+          <SendingBudgetLine />
+          <div className="small muted">Pas d'envoi de prospection le week-end. Avant chaque relance, la boîte de réception est lue : si la lecture échoue (ou n'est pas configurée), la relance est bloquée. Aucune relance après une réponse, un rebond ou une demande STOP.</div>
         </div>
       </Card>
 

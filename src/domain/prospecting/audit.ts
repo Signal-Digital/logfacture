@@ -24,7 +24,7 @@ export interface FindingDef {
 }
 
 export const FINDINGS: Record<string, FindingDef> = {
-  no_website: { category: 'contenu', severity: 'critique', label: 'Aucun site Internet trouvé', pitch: "je n'ai pas trouvé de site Internet pour votre entreprise : vos futurs clients qui vous cherchent sur Google tombent sur vos concurrents", service: 'Création de site' },
+  no_website: { category: 'contenu', severity: 'critique', label: 'Aucun site Internet trouvé', pitch: "je n'ai pas trouvé de site Internet pour votre entreprise : un site simple aiderait vos futurs clients à vous trouver sur Google", service: 'Création de site' },
   site_down: { category: 'technique', severity: 'critique', label: 'Site inaccessible ou en erreur', pitch: "votre site ne s'affiche pas correctement (erreur à l'ouverture)", service: 'Maintenance et sécurité' },
   no_https: { category: 'securite', severity: 'important', label: 'Pas de HTTPS', pitch: 'votre site n\'est pas sécurisé (pas de HTTPS) : les navigateurs affichent « Non sécurisé » à vos visiteurs', service: 'Maintenance et sécurité' },
   no_https_redirect: { category: 'securite', severity: 'mineur', label: 'Pas de redirection automatique vers HTTPS', pitch: 'la version non sécurisée de votre site reste accessible', service: 'Maintenance et sécurité' },

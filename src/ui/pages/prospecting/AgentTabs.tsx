@@ -14,7 +14,7 @@ import { INBOX_KIND, bounceReason, inboxCount, inboxStatus, listInbox, prepareRe
 import { applyContactRequirement, pendingEmailRewrites, recordReply, rewritePendingEmails } from '@/domain/prospecting/candidates';
 import { HEADCOUNT_RANGES } from '@/domain/settings';
 import { formatDate, formatDateTime } from '@/lib/format';
-import { DraftCard, FollowUpBatch, ScoreBadge, linkedinSearchUrl, useRunner } from './agentUi';
+import { DraftCard, FollowUpBatch, ScoreBadge, SiteBadge, linkedinSearchUrl, useRunner } from './agentUi';
 
 export function OverviewTab({ goSettings }: { goSettings: () => void }) {
   const { ctx, settings, run, platform, toast } = useApp();
@@ -181,9 +181,9 @@ export function ProspectsTab() {
                     <td><ScoreBadge score={c.score} /></td>
                     <td><div className="cell-title">{displayName(c)}</div><div className="tiny muted">{c.naf_label}</div></td>
                     <td>{c.city}{c.department ? <span className="muted small"> ({c.department})</span> : ''}</td>
-                    <td><span className="small">{WEBSITE_STATUS[c.website_status] ?? c.website_status}</span></td>
+                    <td className="small"><SiteBadge c={c} /></td>
                     <td className="small">{HEADCOUNT_RANGES.find((h) => h.code === c.headcount_range)?.label ?? '—'}</td>
-                    <td className="small">{[c.email && 'email', c.phone && 'tél.', c.linkedin_url && 'LinkedIn'].filter(Boolean).join(', ') || '—'}</td>
+                    <td className="small">{[c.email && (['confirmee', 'manuelle'].includes(c.email_status ?? '') ? 'email' : 'email (à vérifier)'), c.phone && 'tél.', c.linkedin_url && 'LinkedIn'].filter(Boolean).join(', ') || '—'}</td>
                     <td className="small">{formatDate(c.found_at)}</td>
                     <td><Badge tone={CANDIDATE_STATUS[c.status].tone} plain>{CANDIDATE_STATUS[c.status].label}</Badge>{c.outcome && <div className="tiny muted">{c.outcome === 'rdv' ? 'RDV obtenu' : c.outcome === 'interesse' ? 'Intéressé' : c.outcome === 'stop' ? 'STOP' : 'Pas intéressé'}</div>}</td>
                   </tr>
@@ -194,6 +194,17 @@ export function ProspectsTab() {
         )}
       </Card>
     </div>
+  );
+}
+
+/** Envois suspendus : rappel visible dans la file des messages. */
+function SendingPausedBanner() {
+  const { settings } = useApp();
+  if (!settings.prospecting.sending_paused) return null;
+  return (
+    <Alert tone="warning">
+      <b>Envois de prospection suspendus</b> : vous pouvez relire et corriger les messages, mais aucun premier email ni relance ne part. Pour reprendre : Réglages de l'agent → Envois.
+    </Alert>
   );
 }
 
@@ -214,6 +225,7 @@ export function MessagesTab() {
         ))}
         <button className={`chip ${view === 'reponses' ? 'on' : ''}`} onClick={() => setView('reponses')}>Réponses <span className={replies ? '' : 'muted'}>{replies ?? 0}</span></button>
       </div>
+      {(view === 'a_traiter' || view === 'planifie') && <SendingPausedBanner />}
       {(view === 'a_traiter' || view === 'planifie') && <ToneRewrite />}
       {view === 'reponses' && <RepliesView />}
       {view === 'a_traiter' && <FollowUpBatch />}

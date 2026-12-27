@@ -6,16 +6,18 @@ import { useApp, useData } from '../../core/app';
 import { Alert, Badge, Button, Card, Empty, Field, Loading, Modal, PageHead, Progress } from '../../components/ui';
 import { DateTimeInput } from '../../components/inputs';
 import {
-  CANDIDATE_STATUS, REPLY_LABELS, WEBSITE_STATUS, analyseCandidate, candidateDetail, generateDrafts, promoteCandidate, recordReply, rejectCandidate,
+  CANDIDATE_STATUS, REPLY_LABELS, analyseCandidate, candidateDetail, confirmCandidateEmail, confirmCandidateSite, confirmNoSite, generateDrafts, promoteCandidate, recordReply, rejectCandidate,
   missingContacts, restoreCandidate, setCandidateWebsite, updateCandidateContact, type ReplyKind,
 } from '@/domain/prospecting/candidates';
-import { FINDINGS } from '@/domain/prospecting/audit';
+import { CONFIDENCE_LABELS, FINDINGS, type FindingConfidence } from '@/domain/prospecting/audit';
 import { renderAuditPdf } from '@/domain/prospecting/auditReport';
 import { addOptout } from '@/domain/prospecting/compliance';
 import { displayName } from '@/domain/prospecting/sirene';
 import { HEADCOUNT_RANGES } from '@/domain/settings';
 import { formatDate } from '@/lib/format';
-import { DraftCard, ScoreBadge, linkedinSearchUrl, useRunner } from './agentUi';
+import { DraftCard, EmailStatusBadge, ScoreBadge, SiteBadge, linkedinSearchUrl, useRunner } from './agentUi';
+
+const CONF_TONE: Record<FindingConfidence, string> = { confirme: 'success', probable: 'info', non_confirme: 'neutral' };
 
 const SEV_TONE: Record<string, string> = { critique: 'danger', important: 'warning', mineur: 'info', info: 'neutral' };
 const SEV_LABEL: Record<string, string> = { critique: 'Critique', important: 'Important', mineur: 'Mineur', info: 'Info' };
@@ -31,6 +33,9 @@ export function CandidateDetailPage() {
   if (loading && !data) return <Loading />;
   if (!data) return <Empty icon={Building2} title="Prospect introuvable" action={<Button onClick={() => nav('/agent?onglet=prospects')}>Retour</Button>} />;
   const c = data.candidate;
+  const extraObj = (() => { try { return JSON.parse(c.extra ?? '{}') ?? {}; } catch { return {}; } })();
+  const siteHow: string = typeof extraObj.website_how === 'string' ? extraObj.website_how : '';
+  const rejectedEmails: string[] = Array.isArray(extraObj.rejected_emails) ? extraObj.rejected_emails : [];
   const googleCheck = (() => { try { return (JSON.parse(c.extra ?? '{}')?.google_check ?? null) as { at: string; ok: boolean; note: string } | null; } catch { return null; } })();
   const name = displayName(c);
   const inCrm = !!c.company_id;
@@ -114,8 +119,25 @@ export function CandidateDetailPage() {
               {!c.email && !c.phone && (
                 <Alert tone="info">Aucun email ni téléphone public trouvé automatiquement (l'annuaire officiel n'en publie pas). Ouvrez <b>Google Maps</b> : la fiche de l'entreprise affiche souvent son téléphone et son site. Collez-les avec « Modifier » : les messages (email, appel) sont alors préparés automatiquement.</Alert>
               )}
-              <div><span className="muted">Site : </span>{c.website ? <a href="#" onClick={(e) => { e.preventDefault(); platform.openUrl(c.website!); }}>{c.website}</a> : 'aucun'} — <b>{WEBSITE_STATUS[c.website_status] ?? c.website_status}</b></div>
-              <div><span className="muted">Email : </span>{c.email ?? '—'}</div>
+              <div><span className="muted">Site : </span>{c.website ? <a href="#" onClick={(e) => { e.preventDefault(); platform.openUrl(c.website!); }}>{c.website}</a> : 'aucun retenu'}</div>
+              <div><SiteBadge c={c} /></div>
+              {siteHow && <div className="tiny muted">{siteHow}</div>}
+              {c.status !== 'oppose' && (
+                <div className="row wrap" style={{ gap: 6 }}>
+                  {c.website && c.site_state !== 'confirme' && (
+                    <Button size="sm" onClick={async () => { const ok = await confirm({ title: 'Confirmer le site', message: `Avez-vous ouvert ${c.website} et vérifié qu'il s'agit bien du site de ${name} (et pas d'un homonyme) ?`, confirmLabel: "Oui, c'est son site" }); if (ok) await run(() => confirmCandidateSite(ctx.db, id), 'Site confirmé — relancez l’analyse pour mettre l’audit à jour'); }}>Confirmer le site</Button>
+                  )}
+                  {(!c.website || ['non_trouve', 'parking', 'inaccessible'].includes(c.site_state ?? '')) && !c.no_site_confirmed_at && c.site_state && c.site_state !== 'confirme' && c.site_state !== 'probable' && (
+                    <Button size="sm" onClick={async () => { const ok = await confirm({ title: "Confirmer l'absence de site", message: `Avez-vous vérifié (Google, Google Maps, réseaux sociaux) que ${name} n'a pas de site Internet ? Les messages pourront alors le mentionner.`, confirmLabel: "Oui, pas de site" }); if (ok) await run(() => confirmNoSite(ctx.db, id), 'Absence de site confirmée'); }}>Confirmer l'absence de site</Button>
+                  )}
+                </div>
+              )}
+              <div><span className="muted">Email : </span>{c.email ?? '—'} {c.email && <EmailStatusBadge status={c.email_status} />}
+                {c.email && !['confirmee', 'manuelle'].includes(c.email_status ?? '') && c.status !== 'oppose' && (
+                  <> <Button size="sm" variant="ghost" onClick={async () => { const ok = await confirm({ title: "Confirmer l'adresse", message: `Avez-vous vérifié que ${c.email} appartient bien à ${name} (et pas à un prestataire, une agence ou un homonyme) ?`, confirmLabel: 'Oui, adresse vérifiée' }); if (ok) await run(() => confirmCandidateEmail(ctx.db, id), 'Adresse confirmée'); }}>Confirmer l'adresse</Button></>
+                )}
+              </div>
+              {rejectedEmails.length > 0 && <div className="tiny muted">Adresse(s) écartée(s), d'un autre domaine que le site (prestataire probable) : {rejectedEmails.join(', ')}</div>}
               <div><span className="muted">Téléphone : </span>{c.phone ?? '—'}</div>
               {googleCheck && <div className={googleCheck.ok ? '' : 'muted'}><span className="muted">Fiche Google : </span>{googleCheck.note.replace(/^Google : /, '')} <span className="tiny muted">({formatDate(googleCheck.at)})</span></div>}
               <div><span className="muted">LinkedIn : </span>{c.linkedin_url ? <a href="#" onClick={(e) => { e.preventDefault(); platform.openUrl(c.linkedin_url!); }}>profil</a> : '—'}</div>
@@ -155,6 +177,8 @@ export function CandidateDetailPage() {
                   </div>
                 )}
                 {data.audit.data?.pagespeed_error && <div className="tiny muted">PageSpeed non mesuré : {data.audit.data.pagespeed_error}</div>}
+                {data.audit.data?.partial && <Alert tone="warning"><b>Audit partiel</b> : {data.audit.data.partial}. Les constats sur le contenu ne sont pas confirmés et ne seront pas utilisés dans les messages.</Alert>}
+                {c.site_state && c.site_state !== 'confirme' && data.audit.findings.length > 0 && <div className="tiny muted">Site non confirmé : aucun constat n'est utilisé dans les messages tant que le site n'est pas confirmé.</div>}
                 {data.audit.findings.length === 0 && <div className="muted">Aucun problème détecté.</div>}
                 {data.audit.findings.map((f, i) => (
                   <div key={i} className="row top" style={{ gap: 10 }}>
@@ -163,7 +187,11 @@ export function CandidateDetailPage() {
                       <div className="strong small">{f.message}{f.evidence ? <span className="muted"> — {f.evidence}</span> : null}</div>
                       <div className="tiny muted">{FINDINGS[f.code]?.pitch ? `Pour le client : « ${FINDINGS[f.code].pitch} »` : ''}</div>
                     </div>
-                    <span className="tiny muted" style={{ whiteSpace: 'nowrap' }}>{f.service}</span>
+                    <span className="col tiny muted" style={{ whiteSpace: 'nowrap', alignItems: 'flex-end', gap: 2 }}>
+                      {f.confidence ? <Badge tone={CONF_TONE[f.confidence]} plain>{CONFIDENCE_LABELS[f.confidence]}</Badge> : <span title="Constat antérieur à la vérification : relancez l'analyse.">non daté</span>}
+                      <span>{f.service}</span>
+                      {f.observed_at && <span title={f.url ?? ''}>{formatDate(f.observed_at)}</span>}
+                    </span>
                   </div>
                 ))}
                 {data.audit.data && <div className="tiny muted">Pages analysées : {data.audit.data.pages.map((p) => new URL(p.url).pathname).join(', ')} · réponse {data.audit.data.response_ms} ms · {data.audit.data.word_count} mots</div>}

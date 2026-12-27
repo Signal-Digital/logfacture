@@ -1,11 +1,14 @@
 /** Composants partagés de l'agent de prospection. */
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { CalendarCheck, Copy, ExternalLink, Linkedin, Mail, Phone, Send, X } from 'lucide-react';
+import { CalendarCheck, Copy, ExternalLink, Linkedin, Mail, Phone, Send, ShieldAlert, X } from 'lucide-react';
 import { useApp } from '../../core/app';
 import { Alert, Badge, Button, Card, Checkbox, Field, Progress } from '../../components/ui';
 import { agentRunner, type RunProgress } from '@/domain/prospecting/runner';
-import { discardDraft, markDraftSent, promoteCandidate, updateDraft, type Draft } from '@/domain/prospecting/candidates';
+import { confirmCandidateEmail, discardDraft, getCandidate, guardInfo, markDraftSent, promoteCandidate, updateDraft, type Candidate, type Draft } from '@/domain/prospecting/candidates';
+import { assertCanSend, draftBlockers } from '@/domain/prospecting/sendGuard';
+import { SITE_SOURCE_LABELS, SITE_STATE_LABELS, type SiteSource, type SiteState } from '@/domain/prospecting/website';
+import { EMAIL_STATUS_LABELS, type EmailStatus } from '@/domain/prospecting/contacts';
 import { dueFollowUps, sendDraftBySmtp, sendFollowUpBatch, smtpStatus, type BatchResult } from '@/domain/prospecting/smtp';
 import { checkEmail } from '@/domain/prospecting/deliverability';
 import { AUDIT_ATTACHED_LINE, hasAudit, sendDraftWithAudit } from '@/domain/prospecting/auditReport';
@@ -28,6 +31,38 @@ export function ScoreBadge({ score, large }: { score: number | null; large?: boo
       {score}{large ? <span style={{ fontSize: 12, fontWeight: 500 }}>&nbsp;/ 100</span> : ''}
     </span>
   );
+}
+
+const SITE_TONE: Record<SiteState, string> = {
+  confirme: 'success', probable: 'info', non_trouve: 'neutral', inaccessible: 'warning', parking: 'warning', contradictoire: 'danger', protege: 'warning',
+};
+
+/**
+ * Situation du site : état, source et niveau de confiance (détail au survol).
+ * Analyse antérieure à cette information : « à réanalyser ».
+ */
+export function SiteBadge({ c }: { c: Pick<Candidate, 'site_state' | 'site_source' | 'site_confidence' | 'no_site_confirmed_at' | 'site_confirmed_at' | 'extra' | 'website_status'> }) {
+  const how = (() => { try { return JSON.parse(c.extra ?? '{}')?.website_how ?? ''; } catch { return ''; } })();
+  if (!c.site_state) {
+    return <span title="Analyse faite avant la vérification détaillée des sites : relancez l'analyse pour connaître la situation exacte."><Badge tone="neutral">Site : à réanalyser</Badge></span>;
+  }
+  const st = c.site_state as SiteState;
+  const label = st === 'non_trouve' && c.no_site_confirmed_at ? 'Absence de site confirmée' : SITE_STATE_LABELS[st] ?? st;
+  const src = c.site_source ? SITE_SOURCE_LABELS[c.site_source as SiteSource] ?? c.site_source : null;
+  const detail = [src && `source : ${src}`, c.site_confidence && `confiance ${c.site_confidence}`, c.site_confirmed_at && 'confirmé par vous'].filter(Boolean).join(' · ');
+  return (
+    <span title={[how, st === 'non_trouve' && !c.no_site_confirmed_at ? "Non trouvé ≠ inexistant : aucun message n'affirmera l'absence de site sans votre confirmation." : ''].filter(Boolean).join('\n')}>
+      <Badge tone={st === 'non_trouve' && c.no_site_confirmed_at ? 'success' : SITE_TONE[st] ?? 'neutral'}>{label}</Badge>
+      {detail && <span className="small muted"> {detail}</span>}
+    </span>
+  );
+}
+
+/** Fiabilité de l'adresse email retenue. */
+export function EmailStatusBadge({ status }: { status: string | null | undefined }) {
+  if (!status) return <Badge tone="warning">Adresse à vérifier</Badge>;
+  const tone = status === 'confirmee' || status === 'manuelle' ? 'success' : status === 'tiers' ? 'danger' : 'warning';
+  return <Badge tone={tone}>{EMAIL_STATUS_LABELS[status as EmailStatus] ?? status}</Badge>;
 }
 
 export const CHANNEL: Record<Draft['channel'], { label: string; icon: typeof Mail }> = {
@@ -93,7 +128,11 @@ export function DraftCard({ draft, candidateName, candidateId, inCrm, linkedinUr
   }, [draft.id, draft.updated_at]);
   const editable = ['brouillon', 'approuve', 'planifie'].includes(draft.status);
   const { data: smtp } = useData((c) => (draft.channel === 'email' ? smtpStatus(c) : Promise.resolve({ ready: false })), [draft.channel]);
-  const canAttach = draft.channel === 'email' && (draft.step === 0 || draft.step === 20 || draft.step === 21) && editable;
+  // Jamais de pièce jointe dans un premier email (réputation de l'adresse d'envoi, confiance du destinataire).
+  const canAttach = draft.channel === 'email' && (draft.step === 20 || draft.step === 21) && editable;
+  const { data: cand } = useData((c) => getCandidate(c.db, candidateId), [candidateId, draft.updated_at]);
+  const guard = guardInfo(draft);
+  const blockers = draft.channel === 'email' && cand ? draftBlockers(draft, cand, draft.recipient, draft.step) : guard.errors;
   const { data: auditOk } = useData((c) => (canAttach ? hasAudit(c, candidateId) : Promise.resolve(false)), [canAttach, candidateId]);
   const [attach, setAttach] = useState(false);
   const toggleAttach = (on: boolean) => {
@@ -111,7 +150,7 @@ export function DraftCard({ draft, candidateName, candidateId, inCrm, linkedinUr
     const ok = await confirm({ title: 'Envoyer cet email ?', message: `À : ${recipient.trim()}\nObjet : ${subject}${attach ? '\nPièce jointe : audit offert (PDF)' : ''}\n\nL'email part immédiatement depuis votre adresse${draft.step === 0 ? ' ; les relances (emails et appels) seront planifiées' : ''}.`, confirmLabel: 'Envoyer' });
     if (!ok) return;
     if (!(await save()) || !(await ensureCrm())) return;
-    const res = await run(() => (attach ? sendDraftWithAudit(ctx, draft.id) : sendDraftBySmtp(ctx, draft.id)));
+    const res = await run(() => (attach && draft.step !== 0 ? sendDraftWithAudit(ctx, draft.id) : sendDraftBySmtp(ctx, draft.id)));
     if (!res) return;
     const what = attach ? 'Email et audit envoyés' : 'Email envoyé';
     toast(`${what}${res.sentCopy ? ` (copie dans « ${res.sentCopy} »)` : ''}${draft.step === 0 ? ' — relances planifiées' : ''}`, 'success');
@@ -137,6 +176,8 @@ export function DraftCard({ draft, candidateName, candidateId, inCrm, linkedinUr
     if (!(await save()) || !(await ensureCrm())) return;
     if (draft.channel === 'email') {
       if (!recipient.trim()) return toast("Indiquez l'adresse du destinataire.", 'error');
+      // Mêmes garde-fous que l'envoi direct (suspension, plafonds, validateur, adresse, doublons, réponses).
+      if (!(await run(async () => { await assertCanSend(ctx, draft.id); return true; }))) return;
       await platform.copyText(body).catch(() => undefined);
       await ctx.db.run("UPDATE outreach_drafts SET status = 'approuve', approved_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND status = 'brouillon'", [draft.id]);
       await platform.openUrl(mailtoLink(recipient.trim(), subject, body));
@@ -180,6 +221,27 @@ export function DraftCard({ draft, candidateName, candidateId, inCrm, linkedinUr
         </div>
       )}
       {draft.channel === 'appel' && draft.recipient && <div className="small" style={{ marginBottom: 6 }}>Numéro : <b>{draft.recipient}</b></div>}
+      {cand && draft.step === 0 && editable && (
+        <div className="row wrap small" style={{ gap: 8, marginBottom: 8, alignItems: 'center' }}>
+          <SiteBadge c={cand} />
+          {draft.channel === 'email' && <EmailStatusBadge status={cand.email && recipient.trim().toLowerCase() === cand.email.toLowerCase() ? cand.email_status : 'manuelle'} />}
+          {draft.generator && <span className="muted">· {draft.generator === 'ia' ? 'rédigé par l’IA' : draft.generator === 'modele_secours' ? 'modèle intégré (texte de l’IA refusé)' : 'modèle intégré'}</span>}
+        </div>
+      )}
+      {editable && blockers.length > 0 && (
+        <Alert tone="danger">
+          <div className="row" style={{ gap: 6, alignItems: 'center' }}><ShieldAlert size={14} /> <b>Envoi bloqué</b></div>
+          <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>{blockers.map((e) => <li key={e}>{e}</li>)}</ul>
+          {cand && draft.channel === 'email' && cand.email && !['confirmee', 'manuelle'].includes(cand.email_status ?? '') && recipient.trim().toLowerCase() === cand.email.toLowerCase() && (
+            <div style={{ marginTop: 6 }}>
+              <Button size="sm" onClick={async () => { const ok = await confirm({ title: "Confirmer l'adresse", message: `Avez-vous vérifié que ${cand.email} appartient bien à ${candidateName} (et pas à un prestataire, une agence ou un homonyme) ?`, confirmLabel: 'Oui, adresse vérifiée' }); if (ok) await run(() => confirmCandidateEmail(ctx.db, candidateId), 'Adresse confirmée'); }}>Confirmer l'adresse</Button>
+            </div>
+          )}
+        </Alert>
+      )}
+      {editable && guard.fallback.length > 0 && blockers.length === 0 && (
+        <div className="small muted" style={{ marginBottom: 8 }} title={guard.fallback.join('\n')}>Texte de l'IA refusé par le validateur ({guard.fallback.length} raison{guard.fallback.length > 1 ? 's' : ''}, au survol) : modèle intégré utilisé.</div>
+      )}
       <textarea className="input" rows={draft.channel === 'email' ? 14 : 10} value={body} disabled={!editable} onChange={(e) => setBody(e.target.value)} style={{ fontFamily: 'inherit', lineHeight: 1.45 }} aria-label="Texte du message" />
       {canAttach && auditOk && draft.status !== 'planifie' && (
         <div className="row" style={{ marginTop: 8, gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -192,7 +254,7 @@ export function DraftCard({ draft, candidateName, candidateId, inCrm, linkedinUr
       {editable && draft.status !== 'planifie' && (
         <div className="row wrap" style={{ marginTop: 10 }}>
           {dirty && <Button size="sm" onClick={save}>Enregistrer les modifications</Button>}
-          {draft.channel === 'email' && smtp?.ready && <Button size="sm" variant="accent" icon={Send} onClick={sendNow}>Envoyer</Button>}
+          {draft.channel === 'email' && smtp?.ready && <Button size="sm" variant="accent" icon={Send} onClick={sendNow} disabled={blockers.length > 0}>Envoyer</Button>}
           <Button size="sm" variant={opened || (draft.channel === 'email' && smtp?.ready) ? 'default' : 'primary'} icon={draft.channel === 'email' ? Send : draft.channel === 'linkedin' ? ExternalLink : Phone} onClick={open}>
             {draft.channel === 'email' ? 'Ouvrir dans ma messagerie' : draft.channel === 'linkedin' ? 'Copier la note et ouvrir LinkedIn' : 'Appeler'}
           </Button>
@@ -237,7 +299,7 @@ export function FollowUpBatch() {
   const send = async () => {
     const ids = list.filter((d) => sel.has(d.id)).map((d) => d.id);
     if (!ids.length) return;
-    const ok = await confirm({ title: `Envoyer ${ids.length} relance${ids.length > 1 ? 's' : ''} ?`, message: `Les emails partent depuis votre adresse, un toutes les 3 secondes environ. Les adresses invalides sont automatiquement écartées.`, confirmLabel: 'Envoyer' });
+    const ok = await confirm({ title: `Envoyer ${ids.length} relance${ids.length > 1 ? 's' : ''} ?`, message: `Les réponses sont d'abord vérifiées dans votre boîte mail (relances bloquées si la lecture échoue). Les emails partent ensuite depuis votre adresse, espacés selon votre réglage, dans la limite des plafonds du jour. Les adresses invalides sont automatiquement écartées.`, confirmLabel: 'Envoyer' });
     if (!ok) return;
     setResult(null);
     setProgress({ done: 0, total: ids.length });
