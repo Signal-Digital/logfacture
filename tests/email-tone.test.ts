@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { newCtx, completeSetup } from './helpers';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { newCtx, completeSetup, allowTestSending } from './helpers';
 import { patchSetting } from '@/domain/settings';
 import { fakeServices } from './fakeServices';
 import { generateDrafts, listDrafts, pendingEmailRewrites, promoteCandidate, rewritePendingEmails } from '@/domain/prospecting/candidates';
@@ -13,13 +13,17 @@ async function setup() {
   await patchSetting(ctx.db, 'email', { smtp_enabled: true, smtp_host: 'smtp.ionos.fr', smtp_user: 'contact@signal-digital.fr', smtp_from: 'contact@signal-digital.fr' });
   svc.secrets.set('smtp_password', 'x');
   svc.dns.set('MX bm.fr', { records: ['10 mx.'], status: 'ok' });
+  await allowTestSending(ctx.db);
+  // Absence de site confirmée par vous, adresse confirmée par vous.
   const id = (await ctx.db.run(
-    "INSERT INTO prospect_candidates (name, siren, city, source, status, score, email, website_status) VALUES ('Boulangerie Martin', '811234567', 'Lyon', 'sirene', 'qualifie', 70, 'contact@bm.fr', 'absent')",
+    "INSERT INTO prospect_candidates (name, siren, city, source, status, score, email, website_status, site_state, no_site_confirmed_at, email_status) VALUES ('Boulangerie Martin', '811234567', 'Lyon', 'sirene', 'qualifie', 70, 'contact@bm.fr', 'absent', 'non_trouve', '2026-12-01T10:00:00Z', 'manuelle')",
   )).lastInsertId;
   await generateDrafts(ctx.db, id);
   await promoteCandidate(ctx, id, { force: true });
   return { ctx, svc, id };
 }
+
+afterEach(() => { vi.useRealTimers(); });
 
 describe('ton des emails et relances dans la même conversation', () => {
   it('premier email court, sans lien ni alarme ; relance rattachée au premier email', async () => {

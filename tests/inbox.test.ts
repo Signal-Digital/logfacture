@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { newCtx, completeSetup } from './helpers';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { newCtx, completeSetup, allowTestSending } from './helpers';
 import { patchSetting } from '@/domain/settings';
 import { fakeServices, mail } from './fakeServices';
 import { bounceReason, classify, freshText, inboxCount, listInbox, prepareResend, syncInbox, technicalBounces } from '@/domain/prospecting/inbox';
@@ -14,11 +14,12 @@ async function setup() {
   ctx.services = svc;
   await patchSetting(ctx.db, 'email', { smtp_enabled: true, smtp_host: 'smtp.ionos.fr', smtp_user: 'contact@signal-digital.fr', smtp_from: 'contact@signal-digital.fr', imap_enabled: true });
   svc.secrets.set('smtp_password', 'x');
+  await allowTestSending(ctx.db);
   const ids: Record<string, number> = {};
   for (const [siren, name, email] of [['811234567', 'Boulangerie Martin', 'contact@bm.fr'], ['822345678', 'Garage Durand', 'garage@durand.fr'], ['833456789', 'Fleuriste Rose', 'rose@fleur.fr'], ['844567890', 'Plombier Paul', 'paul@plomb.fr']] as const) {
     svc.dns.set(`MX ${email.split('@')[1]}`, { records: ['10 mx.'], status: 'ok' });
     const id = (await ctx.db.run(
-      "INSERT INTO prospect_candidates (name, siren, city, source, status, score, email, website_status) VALUES (?, ?, 'Lyon', 'sirene', 'qualifie', 70, ?, 'absent')",
+      "INSERT INTO prospect_candidates (name, siren, city, source, status, score, email, website_status, email_status) VALUES (?, ?, 'Lyon', 'sirene', 'qualifie', 70, ?, 'absent', 'manuelle')",
       [name, siren, email],
     )).lastInsertId;
     await generateDrafts(ctx.db, id);
@@ -29,6 +30,8 @@ async function setup() {
   }
   return { ctx, svc, ids };
 }
+
+afterEach(() => { vi.useRealTimers(); });
 
 describe('lecture des réponses', () => {
   it('classement des messages', () => {

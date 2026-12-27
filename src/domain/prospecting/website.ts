@@ -17,9 +17,49 @@ export interface FetchedPage {
   page: ParsedPage;
 }
 
+/**
+ * Situation du site, distinguée explicitement :
+ * - confirme : SIREN présent sur le site (ou confirmé par vous) ;
+ * - probable : nom et ville (ou nom distinctif) présents, sans preuve formelle ;
+ * - non_trouve : aucun site retrouvé — ce n'est PAS la preuve qu'il n'en existe pas ;
+ * - inaccessible : une adresse connue (saisie, Google, OpenStreetMap) répond en erreur ;
+ * - parking : le nom de domaine connu n'affiche qu'une page d'attente ou de parking ;
+ * - contradictoire : une source annonce un site qui ne correspond pas à l'entreprise ;
+ * - protege : le site refuse les robots, à vérifier soi-même.
+ */
+export type SiteState = 'confirme' | 'probable' | 'non_trouve' | 'inaccessible' | 'parking' | 'contradictoire' | 'protege';
+export type SiteSource = 'manuel' | 'google' | 'openstreetmap' | 'domaine_deduit' | 'aucune';
+export type Confidence = 'haute' | 'moyenne' | 'faible';
+
+export const SITE_STATE_LABELS: Record<SiteState, string> = {
+  confirme: 'Site confirmé',
+  probable: 'Site probable',
+  non_trouve: 'Site non trouvé',
+  inaccessible: 'Site inaccessible',
+  parking: 'Domaine en attente (parking)',
+  contradictoire: 'Informations contradictoires',
+  protege: 'Site protégé (à vérifier)',
+};
+
+export const SITE_SOURCE_LABELS: Record<SiteSource, string> = {
+  manuel: 'saisi à la main',
+  google: 'fiche Google',
+  openstreetmap: 'OpenStreetMap',
+  domaine_deduit: 'nom de domaine déduit',
+  aucune: 'aucune source',
+};
+
+/** Statut historique (contraint par la base) correspondant à chaque situation. */
+export function legacyWebsiteStatus(state: SiteState): 'verifie' | 'trouve' | 'a_verifier' | 'absent' | 'hors_ligne' {
+  return ({ confirme: 'verifie', probable: 'trouve', protege: 'a_verifier', contradictoire: 'a_verifier', inaccessible: 'hors_ligne', parking: 'absent', non_trouve: 'absent' } as const)[state];
+}
+
 export interface WebsiteResult {
   /** « a_verifier » : le domaine répond mais refuse les robots (protection anti-robots) : vérification manuelle. */
-  status: 'verifie' | 'trouve' | 'a_verifier' | 'absent';
+  status: 'verifie' | 'trouve' | 'a_verifier' | 'absent' | 'hors_ligne';
+  state: SiteState;
+  source: SiteSource;
+  confidence: Confidence;
   url: string | null;
   how: string;
   home?: FetchedPage;
@@ -44,6 +84,8 @@ export interface CandidateIdentity {
   latitude: number | null;
   longitude: number | null;
   website?: string | null;
+  /** Origine de `website` (saisie manuelle ou fiche Google). */
+  websiteSource?: 'manuel' | 'google';
 }
 
 const LEGAL_WORDS = new Set(['sarl', 'sas', 'sasu', 'eurl', 'sa', 'sci', 'snc', 'selarl', 'selas', 'scop', 'ets', 'etablissements', 'etablissement', 'entreprise', 'societe', 'ste', 'groupe', 'holding', 'et', 'fils', 'cie', 'compagnie', 'france']);
@@ -117,9 +159,11 @@ export function legalLink(home: FetchedPage): string | null {
 }
 
 /** Le site appartient-il bien à l'entreprise ? */
-export async function verifySite(ctx: Ctx, c: CandidateIdentity, home: FetchedPage): Promise<{ status: 'verifie' | 'trouve' | null; legal?: FetchedPage; how: string }> {
-  if (home.res.status >= 400 || !/html|^$/i.test(home.res.headers['content-type'] ?? 'text/html')) return { status: null, how: `réponse ${home.res.status}` };
-  if (isParkedPage(home.page, home.res.body)) return { status: null, how: 'nom de domaine non utilisé (page parking)' };
+export type VerifyFailure = 'erreur' | 'parking' | 'homonyme' | 'non_correspondant';
+
+export async function verifySite(ctx: Ctx, c: CandidateIdentity, home: FetchedPage): Promise<{ status: 'verifie' | 'trouve' | null; legal?: FetchedPage; how: string; failure?: VerifyFailure }> {
+  if (home.res.status >= 400 || !/html|^$/i.test(home.res.headers['content-type'] ?? 'text/html')) return { status: null, how: `réponse ${home.res.status}`, failure: 'erreur' };
+  if (isParkedPage(home.page, home.res.body)) return { status: null, how: 'nom de domaine non utilisé (page parking)', failure: 'parking' };
   if (c.siren && sirenRegex(c.siren).test(home.page.text)) return { status: 'verifie', how: 'SIREN présent sur la page d\'accueil' };
   let legal: FetchedPage | undefined;
   const link = legalLink(home);
@@ -140,7 +184,7 @@ export async function verifySite(ctx: Ctx, c: CandidateIdentity, home: FetchedPa
   const dept = c.postal_code ? c.postal_code.slice(0, c.postal_code.startsWith('97') ? 3 : 2) : '';
   const shownCodes = [...new Set((`${home.page.text} ${legal?.page.text ?? ''}`.match(/\b(?:0[1-9]|[1-8]\d|9[0-8])\d{3}\b/g) ?? []))];
   if (dept && !placeOk && shownCodes.length && !shownCodes.some((x) => x.startsWith(dept))) {
-    return { status: null, legal, how: `adresse affichée dans un autre département (${shownCodes.slice(0, 3).join(', ')}) : homonyme probable` };
+    return { status: null, legal, how: `adresse affichée dans un autre département (${shownCodes.slice(0, 3).join(', ')}) : homonyme probable`, failure: 'homonyme' };
   }
   if (nameOk && placeOk) return { status: 'trouve', legal, how: 'nom et ville présents sur le site' };
   // Nom de marque distinctif (ex. « Artigaz », sans mot de métier générique) identique au nom de domaine et présent sur le site : site probable.
@@ -152,7 +196,7 @@ export async function verifySite(ctx: Ctx, c: CandidateIdentity, home: FetchedPa
     return slug.length >= 5 && slug === host && !t.some((x) => GENERIC_WORDS.has(x)) && t.every((x) => x.length >= 4) && t.every((x) => hay.includes(x));
   });
   if (distinctive) return { status: 'trouve', legal, how: 'nom distinctif identique au nom de domaine' };
-  return { status: null, legal, how: 'le site ne correspond pas à l\'entreprise' };
+  return { status: null, legal, how: 'le site ne correspond pas à l\'entreprise', failure: 'non_correspondant' };
 }
 
 export const OVERPASS_HOSTS = ['overpass-api.de', 'overpass.private.coffee'];
@@ -218,36 +262,65 @@ export async function osmLookup(ctx: Ctx, c: CandidateIdentity): Promise<OsmCont
 
 export async function findWebsite(ctx: Ctx, c: CandidateIdentity, opts: { maxGuesses?: number; onProgress?: (m: string) => void } = {}): Promise<WebsiteResult> {
   let attempts = 0;
-  let blocked: string | null = null;
-  const tryUrl = async (url: string, how: string): Promise<WebsiteResult | null | 'dns'> => {
+  let blocked: { url: string; source: SiteSource } | null = null;
+  /** Problèmes rencontrés sur des adresses annoncées par une source (saisie, Google, OpenStreetMap). */
+  const issues: { source: SiteSource; url: string; failure: VerifyFailure; how: string }[] = [];
+  const found = (v: { status: 'verifie' | 'trouve'; how: string; legal?: FetchedPage }, home: FetchedPage, how: string, source: SiteSource): WebsiteResult => {
+    const state: SiteState = v.status === 'verifie' ? 'confirme' : 'probable';
+    return { status: v.status, state, source, confidence: v.status === 'verifie' ? 'haute' : 'moyenne', url: home.res.url, how: `${how} — ${v.how}`, home, legal: v.legal, attempts };
+  };
+  const tryUrl = async (url: string, how: string, source: SiteSource): Promise<WebsiteResult | null | 'dns'> => {
     attempts += 1;
     const home = await getPage(ctx, url, 'Recherche du site');
-    if ('error' in home) return isDnsError(home.error) ? 'dns' : null;
-    if ([401, 403, 429, 503].includes(home.res.status) && !blocked) blocked = home.res.url;
+    const known = source !== 'domaine_deduit';
+    if ('error' in home) {
+      if (isDnsError(home.error)) {
+        if (known) issues.push({ source, url, failure: 'erreur', how: `${how} : nom de domaine introuvable` });
+        return 'dns';
+      }
+      if (known) issues.push({ source, url, failure: 'erreur', how: `${how} : ${home.error.slice(0, 120)}` });
+      return null;
+    }
+    if ([401, 403, 429].includes(home.res.status)) {
+      if (!blocked) blocked = { url: home.res.url, source };
+      return null;
+    }
     const v = await verifySite(ctx, c, home);
-    if (!v.status) return null;
-    return { status: v.status, url: home.res.url, how: `${how} — ${v.how}`, home, legal: v.legal, attempts };
+    if (!v.status) {
+      if (known && v.failure) issues.push({ source, url: home.res.url, failure: v.failure, how: `${how} : ${v.how}` });
+      return null;
+    }
+    return found({ status: v.status, how: v.how, legal: v.legal }, home, how, source);
   };
   if (c.website) {
-    const r = await tryUrl(/^https?:\/\//.test(c.website) ? c.website : `https://${c.website}`, 'site saisi');
+    const src: SiteSource = c.websiteSource === 'google' ? 'google' : 'manuel';
+    const r = await tryUrl(/^https?:\/\//.test(c.website) ? c.website : `https://${c.website}`, src === 'google' ? 'site de la fiche Google' : 'site saisi', src);
     if (r && r !== 'dns') return r;
   }
   opts.onProgress?.('Recherche du site dans OpenStreetMap');
   const osm = await osmLookup(ctx, c);
   for (const url of osm.websites) {
-    const r = await tryUrl(url, 'OpenStreetMap');
+    const r = await tryUrl(url, 'OpenStreetMap', 'openstreetmap');
     if (r && r !== 'dns') return { ...r, osm };
   }
   for (const domain of domainGuesses(c.name, c.enseigne, opts.maxGuesses ?? 8, c.city)) {
     opts.onProgress?.(`Essai du domaine ${domain}`);
-    let r = await tryUrl(`https://www.${domain}/`, 'nom de domaine déduit');
+    let r = await tryUrl(`https://www.${domain}/`, 'nom de domaine déduit', 'domaine_deduit');
     if (r === 'dns') {
-      r = await tryUrl(`https://${domain}/`, 'nom de domaine déduit');
+      r = await tryUrl(`https://${domain}/`, 'nom de domaine déduit', 'domaine_deduit');
       if (r === 'dns') continue;
     }
-    if (!r) r = await tryUrl(`http://${domain}/`, 'nom de domaine déduit');
+    if (!r) r = await tryUrl(`http://${domain}/`, 'nom de domaine déduit', 'domaine_deduit');
     if (r && r !== 'dns') return { ...r, osm };
   }
-  if (blocked) return { status: 'a_verifier', url: blocked, how: "le site existe mais refuse les robots : vérifiez-le vous-même", attempts, osm };
-  return { status: 'absent', url: null, how: 'aucun site trouvé (OpenStreetMap et noms de domaine probables)', attempts, osm };
+  const b = blocked as { url: string; source: SiteSource } | null;
+  if (b) return { status: 'a_verifier', state: 'protege', source: b.source, confidence: 'faible', url: b.url, how: "le site existe mais refuse les robots : vérifiez-le vous-même", attempts, osm };
+  const first = (f: VerifyFailure) => issues.find((i) => i.failure === f);
+  const parked = first('parking');
+  if (parked) return { status: 'absent', state: 'parking', source: parked.source, confidence: 'moyenne', url: parked.url, how: `${parked.how} (domaine réservé, site pas encore en ligne)`, attempts, osm };
+  const contra = first('homonyme') ?? first('non_correspondant');
+  if (contra) return { status: 'a_verifier', state: 'contradictoire', source: contra.source, confidence: 'faible', url: contra.url, how: `${contra.how} : vérifiez vous-même`, attempts, osm };
+  const err = first('erreur');
+  if (err) return { status: 'hors_ligne', state: 'inaccessible', source: err.source, confidence: 'moyenne', url: err.url, how: err.how, attempts, osm };
+  return { status: 'absent', state: 'non_trouve', source: 'aucune', confidence: 'faible', url: null, how: "aucun site retrouvé (OpenStreetMap et noms de domaine probables) : ce n'est pas la preuve qu'il n'en existe pas", attempts, osm };
 }

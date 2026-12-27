@@ -285,7 +285,8 @@ describe('agent de prospection — tournée complète', () => {
     expect((await listDrafts(ctx.db, { candidateId: martin.id })).filter((d) => d.channel === 'email' && d.step === 0)).toHaveLength(1);
     const planned = await listDrafts(ctx.db, { status: 'planifie', candidateId: martin.id });
     const plannedEmails = planned.filter((d) => d.channel === 'email');
-    expect(plannedEmails.map((d) => [d.step, d.scheduled_for])).toEqual([[1, addDays(today(), 4)], [2, addDays(today(), 10)]]);
+    // Relances email : jours ouvrés seulement.
+    expect(plannedEmails.map((d) => [d.step, d.scheduled_for])).toEqual([[1, workday(addDays(today(), 4))], [2, workday(addDays(today(), 10))]]);
     expect(plannedEmails[0].subject).toBe(`Re: ${email.subject}`);
     // Séquence mixte : le script d'appel devient la relance téléphonique (J+2 puis J+7, jours ouvrés), sans doublon.
     const plannedCalls = planned.filter((d) => d.channel === 'appel').sort((a, b) => a.step - b.step);
@@ -294,7 +295,10 @@ describe('agent de prospection — tournée complète', () => {
     expect((await listDrafts(ctx.db, { candidateId: martin.id })).filter((d) => d.channel === 'appel' && d.step === 0)).toHaveLength(0);
     const relances = await ctx.db.all<any>("SELECT title, due_at, status FROM activities WHERE company_id = ? AND type = 'relance' ORDER BY due_at", [companyId]);
     expect(relances.map((r) => r.status)).toEqual(['a_faire', 'a_faire', 'a_faire', 'a_faire']);
-    expect(await releaseDueFollowUps(ctx.db, addDays(today(), 4))).toBe(2);
+    // Envois suspendus (réglage par défaut) : aucune relance ne passe dans la file.
+    expect(await releaseDueFollowUps(ctx.db, addDays(today(), 12))).toBe(0);
+    await patchSetting(ctx.db, 'prospecting', { sending_paused: false });
+    expect(await releaseDueFollowUps(ctx.db, workday(addDays(today(), 4)))).toBe(2);
 
     // Le prospect réserve un créneau : le rendez-vous est détecté dans l'agenda.
     const second = await runDailyRound(ctx, { reason: 'manuel' });

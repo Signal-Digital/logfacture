@@ -34,6 +34,10 @@ export interface ParsedPage {
   copyrightYear: number | null;
   mixedContent: number;
   hasFavicon: boolean;
+  /** Nombre de balises <script> (externes et intégrées). */
+  scriptTags: number;
+  /** Signature d'une application dont le contenu est affiché par JavaScript (racine vide, « activez JavaScript »…). */
+  appShell: boolean;
 }
 
 const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', eacute: 'é', egrave: 'è', ecirc: 'ê', agrave: 'à', acirc: 'â', ccedil: 'ç', ocirc: 'ô', ucirc: 'û', ugrave: 'ù', icirc: 'î', iuml: 'ï', euml: 'ë', rsquo: '’', lsquo: '‘', laquo: '«', raquo: '»', copy: '©', hellip: '…', ndash: '–', mdash: '—', oelig: 'œ', Eacute: 'É' };
@@ -69,6 +73,19 @@ function meta(html: string, key: string, by: 'name' | 'property' = 'name'): stri
 const EMAIL_RE = /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi;
 const PHONE_RE = /(?:\+33\s?[1-9]|\b0[1-9])(?:[\s.-]?\d{2}){4}\b/g;
 const IGNORED_EMAIL = /\.(png|jpe?g|gif|webp|svg)$|@(sentry|example|exemple|domain|email|wixpress)\.|^(no-?reply|nepasrepondre)/i;
+
+const APP_SHELL = /<div[^>]+id\s*=\s*["'](root|app|__next|__nuxt|q-app|svelte)["'][^>]*>\s*<\/div>|\sng-version=|data-reactroot|<noscript[^>]*>[^<]{0,300}(javascript|js)[^<]{0,300}<\/noscript>|window\.__NUXT__|__NEXT_DATA__/i;
+
+/**
+ * Le contenu de la page dépend-il de JavaScript (non exécuté par l'analyse) ?
+ * Dans ce cas, l'audit du contenu est partiel : texte, titres, formulaires et liens peuvent manquer.
+ */
+export function jsDependence(p: Pick<ParsedPage, 'wordCount' | 'scriptTags' | 'appShell' | 'h1'>): string | null {
+  if (p.appShell && p.wordCount < 300) return 'page construite par JavaScript (application) : contenu non lu par l\'analyse';
+  if (p.wordCount < 80 && p.scriptTags >= 3) return `très peu de texte (${p.wordCount} mots) et ${p.scriptTags} scripts : contenu probablement affiché par JavaScript`;
+  if (p.wordCount < 30 && !p.h1.length && p.scriptTags >= 1) return 'page presque vide en HTML : contenu probablement affiché par JavaScript';
+  return null;
+}
 
 export function parseHtml(html: string): ParsedPage {
   const noComments = html.replace(/<!--[\s\S]*?-->/g, '');
@@ -121,6 +138,8 @@ export function parseHtml(html: string): ParsedPage {
     copyrightYear: years.length ? Math.max(...years) : null,
     mixedContent: (noComments.match(/\s(?:src|href)\s*=\s*["']http:\/\/[^"']+\.(?:js|css|png|jpe?g|gif|webp)/gi) ?? []).length,
     hasFavicon: linkTags.some((t) => /icon/i.test(attr(t, 'rel'))),
+    scriptTags: tags(noComments, 'script').length,
+    appShell: APP_SHELL.test(noComments),
   };
 }
 

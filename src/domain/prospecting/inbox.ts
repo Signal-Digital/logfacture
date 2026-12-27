@@ -15,7 +15,8 @@ import { getAllSettings } from '../settings';
 import { createActivity } from '../activities';
 import type { InboxMessage } from '@/lib/services';
 import { addDays, today } from '@/lib/format';
-import { cancelPending, recordReply } from './candidates';
+import { cancelPending, recordReply, trackOutcome } from './candidates';
+import { CONSUMER_DOMAINS } from './contacts';
 import { displayName } from './sirene';
 
 export type InboxKind = 'reponse' | 'pas_interesse' | 'stop' | 'absence' | 'rebond';
@@ -33,7 +34,7 @@ const BOUNCE_SUBJECT = /undeliver|delivery status|delivery fail|mail delivery|re
 const AUTO_SUBJECT = /\b(absence|absent|out of (the )?office|automatic reply|auto(matic)?[- ]?reply|réponse automatique|reponse automatique|congés|conges|en vacances)\b/i;
 const STOP_RE = /(^|\W)stop(\W|$)|désinscri|desinscri|ne (plus|pas) me (contacter|solliciter|démarcher|demarcher)|ne plus (recevoir|être contacté|etre contacte)|retirez[- ]moi|supprimez (mes|mon)|unsubscribe|opposition/i;
 const NO_RE = /pas int[ée]ress|aucun besoin|pas besoin|non merci|pas pour le moment|pas d'actualit|ne sommes pas int|pas concern/i;
-const GENERIC_DOMAINS = new Set(['gmail.com', 'yahoo.fr', 'yahoo.com', 'hotmail.fr', 'hotmail.com', 'outlook.fr', 'outlook.com', 'orange.fr', 'wanadoo.fr', 'free.fr', 'sfr.fr', 'laposte.net', 'live.fr', 'icloud.com', 'neuf.fr', 'bbox.fr', 'aol.com', 'gmx.fr', 'protonmail.com']);
+const GENERIC_DOMAINS = CONSUMER_DOMAINS;
 
 export function emailOf(from: string): string {
   const m = from.match(/<([^>]+)>/);
@@ -154,6 +155,7 @@ export async function syncInbox(ctx: Ctx, opts: { days?: number } = {}): Promise
       res.stops += 1;
     } else if (kind === 'rebond') {
       const n = await cancelPending(ctx.db, candidateId);
+      await trackOutcome(ctx.db, candidateId, { bounced: true });
       action = bounceReason(snippet) === 'technique'
         ? `Refusé par le serveur du destinataire (raison technique, l'adresse semble bonne)${n ? ` ; ${n} relance(s) annulée(s)` : ''} : utilisez « Préparer le renvoi »`
         : n ? `${n} relance(s) annulée(s) : corrigez l'adresse` : 'Adresse à corriger';
@@ -164,6 +166,7 @@ export async function syncInbox(ctx: Ctx, opts: { days?: number } = {}): Promise
       res.absences += 1;
     } else {
       const n = await cancelPending(ctx.db, candidateId);
+      await trackOutcome(ctx.db, candidateId, { replied: true, sentiment: kind === 'pas_interesse' ? 'negatif' : 'a_qualifier' });
       action = n ? `${n} relance(s) suspendue(s) : à vous de répondre` : 'À vous de répondre';
       res.replies += 1;
     }

@@ -174,6 +174,16 @@ export interface ProspectingSettings {
   sender_title: string;
   /** Votre offre en une phrase, reprise dans les messages. */
   pitch: string;
+  /** Envois de prospection et relances suspendus (aucun envoi possible tant que c'est le cas). */
+  sending_paused: boolean;
+  /** Plafond de nouveaux contacts (premiers emails) par jour. */
+  daily_new_contacts_cap: number;
+  /** Plafond global d'emails de prospection par jour, relances comprises. */
+  daily_send_cap: number;
+  /** Délai minimal entre deux envois, en secondes (étalement). */
+  send_spacing_seconds: number;
+  /** Nom de la campagne en cours (repris dans le suivi des envois). */
+  campaign: string;
 }
 
 /** Tranches d'effectif INSEE (codes de la base SIRENE). */
@@ -379,6 +389,11 @@ export const DEFAULT_SETTINGS: AllSettings = {
     auto_daily_run: true,
     sender_title: 'développeur web indépendant et consultant SEO',
     pitch: "j'aide les TPE et PME à avoir un site rapide, bien référencé sur Google et qui leur amène des demandes de clients",
+    sending_paused: true,
+    daily_new_contacts_cap: 20,
+    daily_send_cap: 40,
+    send_spacing_seconds: 60,
+    campaign: '',
   },
   contract_offers: [DEFAULT_OFFER],
   ai: { enabled: false, model: 'claude-opus-5-5', monthly_budget_usd: 20 },

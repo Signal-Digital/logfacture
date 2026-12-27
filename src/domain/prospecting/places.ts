@@ -23,6 +23,11 @@ export interface PlaceMatch {
   rating: number | null;
   reviews: number | null;
   maps_uri: string | null;
+  /**
+   * « nom » : nom (ou nom du dirigeant) et lieu concordent ; « adresse » : seule l'adresse concorde
+   * (immeuble, galerie…) — confiance faible : ni téléphone, ni note, ni site ne sont repris d'office.
+   */
+  matched_by: 'nom' | 'adresse';
 }
 
 export interface PlacesIdentity {
@@ -66,6 +71,7 @@ export function pickPlace(places: any[], c: PlacesIdentity, opts: { byAddress?: 
     const sameAddress = !!opts.byAddress && dist != null && dist <= 0.15 && sameCp;
     if (!((nameOk && placeOk) || sameAddress)) continue;
     return {
+      matched_by: nameOk && placeOk ? 'nom' : 'adresse',
       place_id: p.id,
       name: p.displayName?.text ?? '',
       address: p.formattedAddress ?? '',

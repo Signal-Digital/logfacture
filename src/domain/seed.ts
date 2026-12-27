@@ -1,6 +1,6 @@
 /** Données initiales (au premier lancement uniquement). */
 import type { Db } from '@/lib/db';
-import { migrate } from '@/lib/db/migrations';
+import { migrate, pendingMigrations } from '@/lib/db/migrations';
 import { DEFAULT_STAGES } from './pipeline';
 import { DEFAULT_PROJECT_STATUSES, DEFAULT_PROJECT_TEMPLATES, saveProjectTemplate } from './projects';
 import { DEFAULT_SERVICES, createService } from './catalog';
@@ -8,7 +8,17 @@ import { DEFAULT_EMAIL_TEMPLATES } from './emails';
 import { DEFAULT_SETTINGS, setSetting, type SettingsKey } from './settings';
 import { BUILTIN_TEMPLATES } from '@/pdf/builtinTemplates';
 
-export async function initDatabase(db: Db): Promise<{ firstRun: boolean }> {
+export interface InitOptions {
+  /**
+   * Appelé avant toute migration d'une base existante (versions actuelle et cible).
+   * S'il échoue, aucune migration n'est appliquée et l'erreur remonte : la base reste intacte.
+   */
+  beforeMigrate?: (from: number, to: number) => Promise<void>;
+}
+
+export async function initDatabase(db: Db, opts: InitOptions = {}): Promise<{ firstRun: boolean }> {
+  const p = await pendingMigrations(db);
+  if (p.pending > 0 && p.current > 0 && opts.beforeMigrate) await opts.beforeMigrate(p.current, p.target);
   await migrate(db);
   const seeded = await db.get<{ value: string }>("SELECT value FROM settings WHERE key = '_seeded'");
   if (seeded) {

@@ -905,7 +905,64 @@ CREATE INDEX idx_inbox_candidate ON inbox_messages(candidate_id);
 ALTER TABLE outreach_drafts ADD COLUMN message_id TEXT;
 `,
   },
+  {
+    version: 12,
+    name: 'fiabilité : état du site, adresse email, constats, garde-fous et suivi des envois',
+    // Ajouts uniquement (aucune suppression, aucune réécriture) : les données historiques
+    // restent telles quelles et les nouvelles colonnes valent NULL (= inconnu).
+    sql: `
+ALTER TABLE prospect_candidates ADD COLUMN site_state TEXT;
+ALTER TABLE prospect_candidates ADD COLUMN site_source TEXT;
+ALTER TABLE prospect_candidates ADD COLUMN site_confidence TEXT;
+ALTER TABLE prospect_candidates ADD COLUMN site_checked_at TEXT;
+ALTER TABLE prospect_candidates ADD COLUMN site_confirmed_at TEXT;
+ALTER TABLE prospect_candidates ADD COLUMN no_site_confirmed_at TEXT;
+ALTER TABLE prospect_candidates ADD COLUMN email_status TEXT;
+ALTER TABLE prospect_candidates ADD COLUMN email_source TEXT;
+ALTER TABLE prospect_candidates ADD COLUMN segment TEXT;
+
+ALTER TABLE site_audits ADD COLUMN partial INTEGER;
+ALTER TABLE site_audits ADD COLUMN partial_reason TEXT;
+
+ALTER TABLE audit_findings ADD COLUMN url TEXT;
+ALTER TABLE audit_findings ADD COLUMN observed_at TEXT;
+ALTER TABLE audit_findings ADD COLUMN confidence TEXT;
+
+ALTER TABLE outreach_drafts ADD COLUMN segment TEXT;
+ALTER TABLE outreach_drafts ADD COLUMN campaign TEXT;
+ALTER TABLE outreach_drafts ADD COLUMN variant TEXT;
+ALTER TABLE outreach_drafts ADD COLUMN generator TEXT;
+ALTER TABLE outreach_drafts ADD COLUMN prompt_version TEXT;
+ALTER TABLE outreach_drafts ADD COLUMN sent_via TEXT;
+ALTER TABLE outreach_drafts ADD COLUMN smtp_status TEXT;
+ALTER TABLE outreach_drafts ADD COLUMN smtp_error TEXT;
+ALTER TABLE outreach_drafts ADD COLUMN guard_errors TEXT;
+ALTER TABLE outreach_drafts ADD COLUMN guard_checked_at TEXT;
+ALTER TABLE outreach_drafts ADD COLUMN replied_at TEXT;
+ALTER TABLE outreach_drafts ADD COLUMN reply_sentiment TEXT;
+ALTER TABLE outreach_drafts ADD COLUMN bounced_at TEXT;
+ALTER TABLE outreach_drafts ADD COLUMN opted_out_at TEXT;
+ALTER TABLE outreach_drafts ADD COLUMN meeting_at TEXT;
+CREATE INDEX IF NOT EXISTS idx_outreach_drafts_sent ON outreach_drafts(status, sent_at);
+CREATE INDEX IF NOT EXISTS idx_outreach_drafts_recipient ON outreach_drafts(recipient);
+
+-- Phase de sécurisation : les envois de prospection et les relances sont suspendus
+-- jusqu'à leur réactivation par l'utilisateur (Réglages de l'agent).
+UPDATE settings SET value = json_set(value, '$.sending_paused', json('true')) WHERE key = 'prospecting' AND json_valid(value);
+`,
+  },
 ];
+
+/** Migrations en attente (pour sauvegarder la base avant de les appliquer). */
+export async function pendingMigrations(db: Db): Promise<{ current: number; target: number; pending: number }> {
+  await db.batch(`CREATE TABLE IF NOT EXISTS schema_migrations (
+    version INTEGER PRIMARY KEY, name TEXT NOT NULL,
+    applied_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')))`);
+  const row = await db.get<{ v: number }>('SELECT COALESCE(MAX(version), 0) AS v FROM schema_migrations');
+  const current = row?.v ?? 0;
+  const target = migrations[migrations.length - 1].version;
+  return { current, target, pending: migrations.filter((m) => m.version > current).length };
+}
 
 export async function migrate(db: Db): Promise<number> {
   await db.batch(`CREATE TABLE IF NOT EXISTS schema_migrations (

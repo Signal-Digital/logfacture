@@ -52,7 +52,18 @@ export function Root() {
     (async () => {
       try {
         const platform = await initPlatform();
-        await initDatabase(platform.ctx.db);
+        await initDatabase(platform.ctx.db, {
+          // Sauvegarde de la base avant toute migration : sans elle, la migration n'a pas lieu.
+          beforeMigrate: platform.kind === 'tauri'
+            ? async (from, to) => {
+                try {
+                  await platform.backupCreate(platform.info.default_backup_dir, null, `avant-migration-v${from}-v${to}`);
+                } catch (e: any) {
+                  throw new Error(`Mise à jour de la base interrompue : la sauvegarde préalable a échoué (${e?.message ?? e}). Vos données n'ont pas été modifiées. Libérez de l'espace disque ou vérifiez le dossier de sauvegarde, puis relancez Signal Desk.`);
+                }
+              }
+            : undefined,
+        });
         const settings = await getAllSettings(platform.ctx.db);
         applyTheme(settings.appearance.theme);
         setState({ platform, settings });

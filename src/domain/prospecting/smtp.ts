@@ -9,6 +9,7 @@ import { findOptout } from './compliance';
 import { getCandidate, markDraftSent, type Draft, type DraftRow } from './candidates';
 import { assertDeliverable } from './deliverability';
 import { buildEmail, defaultSignature, type MessageContext } from './messages';
+import { assertCanSend, ensureFreshInbox, isProspectingStep, sendingBudget } from './sendGuard';
 
 /** Bilan des emails de prospection marqués envoyés : partis par Signal Desk (SMTP) ou via votre messagerie. */
 export async function sendingStats(ctx: Ctx, days = 30): Promise<{ smtp: number; manual: number }> {
@@ -84,7 +85,7 @@ export async function sendTestEmail(ctx: Ctx, opts: { to?: string; sample?: bool
   let body = `Ceci est un email d'essai envoyé par Signal Desk depuis ${(s.email.smtp_from || s.email.smtp_user).trim()} (serveur ${s.email.smtp_host}).\n\nSi vous le lisez, l'envoi direct de vos emails de prospection fonctionne. Vérifiez aussi qu'il n'est pas arrivé dans les indésirables (spam).`;
   if (opts.sample) {
     const m: MessageContext = {
-      candidate: { id: 1, name: 'BOULANGERIE EXEMPLE', enseigne: 'Boulangerie Exemple', city: 'Lyon', naf_label: null, website: null, website_status: 'absent', executives: [{ first_name: 'Paul', last_name: 'Exemple', role: 'Gérant' }] },
+      candidate: { id: 1, name: 'BOULANGERIE EXEMPLE', enseigne: 'Boulangerie Exemple', city: 'Lyon', naf_label: null, website: null, website_status: 'absent', site_state: 'non_trouve', executives: [{ first_name: 'Paul', last_name: 'Exemple', role: 'Gérant' }] },
       findings: [],
       company: s.company,
       prospecting: s.prospecting,
@@ -107,7 +108,7 @@ export interface SendResult {
 }
 
 /** Envoie un email préparé (après votre relecture), puis l'enregistre comme envoyé (relances planifiées). */
-export async function sendDraftBySmtp(ctx: Ctx, draftId: number, opts: { attachments?: SmtpAttachment[] } = {}): Promise<SendResult> {
+export async function sendDraftBySmtp(ctx: Ctx, draftId: number, opts: { attachments?: SmtpAttachment[]; skipSpacing?: boolean } = {}): Promise<SendResult> {
   const d = await ctx.db.get<Draft>('SELECT * FROM outreach_drafts WHERE id = ?', [draftId]);
   assert(d && d.candidate_id, 'Message introuvable.');
   if (d.channel !== 'email') throw new BusinessError('Seuls les emails peuvent être envoyés directement.');
@@ -120,8 +121,12 @@ export async function sendDraftBySmtp(ctx: Ctx, draftId: number, opts: { attachm
   if (await findOptout(ctx.db, { siren: c.siren, email: d.recipient })) throw new BusinessError("Ce destinataire est sur la liste d'opposition : envoi impossible.");
   const st = await smtpStatus(ctx);
   if (!st.ready) throw new BusinessError(st.reason!);
+  // Suspension, plafonds, jours ouvrés, validateur, adresse, doublons, réponses avant relance.
+  await assertCanSend(ctx, draftId, { skipSpacing: opts.skipSpacing });
   await assertDeliverable(ctx, d.recipient);
-  const msg = await message(ctx, d.recipient, d.subject ?? '', d.body, opts.attachments);
+  // Jamais de pièce jointe dans un premier email.
+  const attachments = d.step === 0 ? [] : opts.attachments;
+  const msg = await message(ctx, d.recipient, d.subject ?? '', d.body, attachments);
   // Relance : rattachée au premier email (même conversation). Sans premier email identifié, pas de faux « Re: ».
   let subject = msg.subject;
   let inReplyTo: string | null = null;
@@ -134,11 +139,18 @@ export async function sendDraftBySmtp(ctx: Ctx, draftId: number, opts: { attachm
     if (!inReplyTo) subject = subject.replace(/^re\s*:\s*/i, '');
   }
   const messageId = newMessageId(msg.from_email);
-  const report = await ctx.services!.smtpSend({ ...msg, subject, message_id: messageId, in_reply_to: inReplyTo });
+  let report;
+  try {
+    report = await ctx.services!.smtpSend({ ...msg, subject, message_id: messageId, in_reply_to: inReplyTo });
+  } catch (e) {
+    // Échec SMTP enregistré pour le suivi ; le message reste à envoyer.
+    await ctx.db.run("UPDATE outreach_drafts SET smtp_status = 'echec', smtp_error = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?", [(e instanceof Error ? e.message : String(e)).slice(0, 500), draftId]);
+    throw e;
+  }
   await ctx.db.run('UPDATE outreach_drafts SET message_id = ? WHERE id = ?', [messageId, draftId]);
   const sentCopy = report ? report.sent_copy : null;
   const warning = report && report.sent_copy_error ? `Email bien envoyé, mais copie non rangée dans « Envoyés » : ${report.sent_copy_error}` : null;
-  await markDraftSent(ctx, draftId, { note: `Envoyé directement par Signal Desk (SMTP)${sentCopy ? ` — copie dans « ${sentCopy} »` : ''}.` });
+  await markDraftSent(ctx, draftId, { via: 'smtp', note: `Envoyé directement par Signal Desk (SMTP)${sentCopy ? ` — copie dans « ${sentCopy} »` : ''}.` });
   return { sentCopy, warning };
 }
 
@@ -167,18 +179,25 @@ export interface BatchResult {
 export async function sendFollowUpBatch(ctx: Ctx, ids: number[], opts: { onProgress?: (done: number, total: number) => void; pauseMs?: number } = {}): Promise<BatchResult> {
   const st = await smtpStatus(ctx);
   if (!st.ready) throw new BusinessError(st.reason!);
+  const b = await sendingBudget(ctx);
+  if (b.paused) throw new BusinessError('Envois de prospection suspendus (Paramètres de l’agent → Envois).');
+  // Réponses vérifiées une fois au début du lot (puis de nouveau si le lot dure).
+  const steps = await Promise.all(ids.map((id) => ctx.db.get<{ step: number }>('SELECT step FROM outreach_drafts WHERE id = ?', [id])));
+  if (steps.some((x) => x && x.step > 0 && isProspectingStep(x.step))) await ensureFreshInbox(ctx);
+  // Intervalle entre deux envois : le réglage « espacement », jamais moins de 3 secondes.
+  const pause = opts.pauseMs ?? Math.max(3000, (await getAllSettings(ctx.db)).prospecting.send_spacing_seconds * 1000);
   const res: BatchResult = { sent: 0, failed: [] };
   for (let i = 0; i < ids.length; i++) {
     opts.onProgress?.(i, ids.length);
     const d = await ctx.db.get<{ id: number; name: string }>('SELECT d.id, c.name FROM outreach_drafts d JOIN prospect_candidates c ON c.id = d.candidate_id WHERE d.id = ?', [ids[i]]);
     try {
-      const r = await sendDraftBySmtp(ctx, ids[i]);
+      const r = await sendDraftBySmtp(ctx, ids[i], { skipSpacing: true });
       res.sent += 1;
       if (r.warning && !res.copyWarning) res.copyWarning = r.warning;
     } catch (e) {
       res.failed.push({ id: ids[i], name: d?.name ?? `#${ids[i]}`, error: e instanceof Error ? e.message : String(e) });
     }
-    if (i < ids.length - 1 && (opts.pauseMs ?? 3000) > 0) await new Promise((r) => setTimeout(r, opts.pauseMs ?? 3000));
+    if (i < ids.length - 1 && pause > 0) await new Promise((r) => setTimeout(r, pause));
   }
   opts.onProgress?.(ids.length, ids.length);
   return res;

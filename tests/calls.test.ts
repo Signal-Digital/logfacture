@@ -6,10 +6,13 @@ import { buildRdvReminder, rdvLabel, workday } from '@/domain/prospecting/messag
 import { dueFollowUps } from '@/domain/prospecting/smtp';
 import { getCompany } from '@/domain/companies';
 import { addDays, today } from '@/lib/format';
+import { patchSetting } from '@/domain/settings';
 
 async function setup() {
   const ctx = await newCtx();
   await completeSetup(ctx.db);
+  // Campagne active (les relances, y compris téléphoniques, sont suspendues par défaut).
+  await patchSetting(ctx.db, 'prospecting', { sending_paused: false });
   const add = async (siren: string, name: string) => (await ctx.db.run(
     `INSERT INTO prospect_candidates (name, siren, city, source, status, score, email, phone, website_status, executives)
      VALUES (?, ?, 'Lyon', 'sirene', 'qualifie', 70, ?, '04 72 00 00 0${siren.slice(-1)}', 'absent', ?)`,

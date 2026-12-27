@@ -1,12 +1,12 @@
-import { describe, expect, it } from 'vitest';
-import { newCtx, completeSetup } from './helpers';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { newCtx, completeSetup, allowTestSending } from './helpers';
 import { getCompany } from '@/domain/companies';
 import { patchSetting } from '@/domain/settings';
 import { fakeServices } from './fakeServices';
 import { googleError, pickPlace, placesLookup, PLACES_FIELDS } from '@/domain/prospecting/places';
 import { AI_SCHEMA, buildAiRequest, validateAiTexts } from '@/domain/prospecting/ai';
 import { budgetBlock, claudeCostMicroUsd, monthUsage, recordUsage } from '@/domain/prospecting/usage';
-import { clearStaleGoogleData, generateDrafts, getCandidate, listDrafts, promoteCandidate } from '@/domain/prospecting/candidates';
+import { clearStaleGoogleData, generateDrafts, getCandidate, guardInfo, listDrafts, promoteCandidate } from '@/domain/prospecting/candidates';
 import { dueFollowUps, sendDraftBySmtp, sendFollowUpBatch, sendTestEmail, smtpStatus } from '@/domain/prospecting/smtp';
 import { checkEmail, diagnoseDomain } from '@/domain/prospecting/deliverability';
 import { markDraftSent, releaseDueFollowUps } from '@/domain/prospecting/candidates';
@@ -20,8 +20,19 @@ const AI_OK = {
   call_opening: 'Bonjour, Giovani Zunino, développeur web. Votre site ne s’affiche pas bien sur mobile. Est-ce un sujet pour vous en ce moment ?',
 };
 
+/** Texte de l'IA conforme : rien d'affirmé sur le site (non confirmé), pas de chiffre, pas de lien. */
+const AI_GOOD = {
+  ...AI_OK,
+  email_subject: 'Boulangerie Martin à Lyon',
+  email_body: "Bonjour Paul Martin,\n\nJe suis Giovani Zunino, développeur web indépendant. J'accompagne des commerces de la région de Lyon pour leur visibilité sur Internet : site, référencement local et fiche Google.\n\nSeriez-vous d'accord pour que je vous envoie deux ou trois idées simples pour Boulangerie Martin ? C'est gratuit et sans engagement.",
+  linkedin_message: 'Merci pour la connexion Paul ! J’accompagne des commerces lyonnais dans leur visibilité sur Internet. Au plaisir d’échanger.',
+  call_opening: 'Bonjour, Giovani Zunino, développeur web indépendant. J’accompagne des commerces de la région. Est-ce un sujet pour vous en ce moment ?',
+};
+
+afterEach(() => { vi.useRealTimers(); });
+
 async function seedCandidate(db: any, over: Record<string, unknown> = {}) {
-  const base = { name: 'Boulangerie Martin', siren: '811234567', city: 'Lyon', postal_code: '69001', latitude: 45.76, longitude: 4.83, source: 'sirene', status: 'qualifie', score: 70, email: 'contact@bm.fr', executives: JSON.stringify([{ first_name: 'Paul', last_name: 'Martin', role: 'Gérant' }]), website: 'https://www.bm.fr', website_status: 'verifie', ...over };
+  const base = { name: 'Boulangerie Martin', siren: '811234567', city: 'Lyon', postal_code: '69001', latitude: 45.76, longitude: 4.83, source: 'sirene', status: 'qualifie', score: 70, email: 'contact@bm.fr', executives: JSON.stringify([{ first_name: 'Paul', last_name: 'Martin', role: 'Gérant' }]), website: 'https://www.bm.fr', website_status: 'verifie', email_status: 'confirmee', ...over };
   const keys = Object.keys(base);
   return (await db.run(`INSERT INTO prospect_candidates (${keys.join(',')}) VALUES (${keys.map(() => '?').join(',')})`, keys.map((k) => (base as any)[k]))).lastInsertId as number;
 }
@@ -78,13 +89,18 @@ describe('services connectés', () => {
     await completeSetup(ctx.db);
     await patchSetting(ctx.db, 'ai', { enabled: true });
     let fail = false;
+    let reply: typeof AI_OK = AI_GOOD;
     const svc = fakeServices((req) => {
       if (fail) return { status: 529, body: { error: { message: 'Overloaded' } } };
       expect(req.service).toBe('anthropic');
       const facts = (req.body as any).messages[0].content as string;
       expect(facts).toContain('"salutation": "Bonjour Paul Martin,"');
       expect(facts).not.toContain('<html');
-      return { status: 200, body: { model: 'claude-opus-5-5', stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify(AI_OK) }], usage: { input_tokens: 2500, output_tokens: 900 } } };
+      // Données inutiles ou trompeuses retirées : créneaux, Google brut, site non confirmé.
+      expect(facts).not.toContain('creneaux');
+      expect(facts).toContain('"site_situation": "inconnu"');
+      expect(facts).toContain('"site": null');
+      return { status: 200, body: { model: 'claude-opus-5-5', stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify(reply) }], usage: { input_tokens: 2500, output_tokens: 900 } } };
     });
     svc.secrets.set('anthropic_api_key', 'sk');
     ctx.services = svc;
@@ -92,12 +108,30 @@ describe('services connectés', () => {
     expect(await generateDrafts(ctx.db, id, { ctx })).toBe(2);
     const drafts = await listDrafts(ctx.db, { candidateId: id });
     const email = drafts.find((d) => d.channel === 'email')!;
-    expect(email.subject).toBe(AI_OK.email_subject);
-    expect(email.body.startsWith(AI_OK.email_body)).toBe(true);
+    expect(email.subject).toBe(AI_GOOD.email_subject);
+    expect(email.body.startsWith(AI_GOOD.email_body)).toBe(true);
     expect(email.body).toContain('Bien cordialement,');
     expect(email.body).toContain('STOP');
-    expect(drafts.find((d) => d.channel === 'linkedin')!.body).toContain(AI_OK.linkedin_note);
+    expect(email).toMatchObject({ generator: 'ia', prompt_version: expect.stringMatching(/^ia-/), variant: 'ia', guard_errors: null });
+    expect(drafts.find((d) => d.channel === 'linkedin')!.body).toContain(AI_GOOD.linkedin_note);
     expect((await monthUsage(ctx.db)).claudeUsd).toBeCloseTo((2500 * 4 + 900 * 20) / 1e6);
+
+    // Affirmations non justifiées de l'IA (site « mal affiché sur téléphone » non confirmé, lien, chiffre) :
+    // texte refusé par le validateur, modèle intégré à la place, raison conservée.
+    reply = AI_OK;
+    const refused: string[] = [];
+    await generateDrafts(ctx.db, id, { ctx, replace: true, onAiSkip: (w) => refused.push(w) });
+    const fb = (await listDrafts(ctx.db, { candidateId: id })).find((d) => d.channel === 'email' && d.status === 'brouillon')!;
+    expect(fb.generator).toBe('modele_secours');
+    expect(fb.subject).not.toBe(AI_OK.email_subject);
+    expect(fb.body).not.toMatch(/téléphone|https?:/);
+    const why = guardInfo(fb);
+    expect(why.errors).toEqual([]);
+    expect(why.fallback.join(' ')).toMatch(/site du prospect alors qu'il n'est pas confirmé/);
+    expect(why.fallback.join(' ')).toMatch(/Lien dans un premier email/);
+    expect(why.fallback.join(' ')).toMatch(/Chiffre\(s\) absent\(s\) des faits fournis : 20/);
+    expect(refused.join(' ')).toMatch(/refusé par le validateur/);
+    await ctx.db.run("DELETE FROM outreach_drafts WHERE candidate_id = ? AND status = 'brouillon'", [id]);
 
     fail = true;
     const skips: string[] = [];
@@ -117,6 +151,7 @@ describe('services connectés', () => {
     svc.secrets.set('smtp_password', 'secret');
     svc.dns.set('MX bm.fr', { records: ['10 mx.bm.fr.'], status: 'ok' });
     expect((await smtpStatus(ctx)).ready).toBe(true);
+    await allowTestSending(ctx.db, { imap: false });
     expect(await sendTestEmail(ctx)).toEqual({ to: 'contact@signal-digital.fr', sentCopy: 'Éléments envoyés', warning: null });
     // Copie dans « Envoyés » via le serveur IMAP (par défaut imap.ionos.fr:993), désactivable.
     expect(svc.mails.at(-1)!.sent_copy).toEqual({ host: 'imap.ionos.fr', port: 993 });
@@ -200,6 +235,7 @@ describe('services connectés', () => {
     await patchSetting(ctx.db, 'email', { smtp_enabled: true, smtp_host: 'smtp.ionos.fr', smtp_user: 'contact@signal-digital.fr', smtp_from: 'contact@signal-digital.fr' });
     svc.secrets.set('smtp_password', 'x');
     svc.dns.set('MX bm.fr', { records: ['10 mx.bm.fr.'], status: 'ok' });
+    await allowTestSending(ctx.db);
     const ids: number[] = [];
     for (const [siren, email] of [['811234567', 'contact@bm.fr'], ['822345678', 'contact@inexistant-zz.fr']] as const) {
       const id = await seedCandidate(ctx.db, { siren, name: `Entreprise ${siren}`, email });

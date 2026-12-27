@@ -9,7 +9,8 @@ import { addDays, today } from '@/lib/format';
 import { BusinessError, assert, type Ctx } from '../context';
 import { createActivity } from '../activities';
 import { loadAudit } from './audit';
-import { CALL_STEP_BASE, topPitches, workday } from './messages';
+import { CALL_STEP_BASE, softObservations, workday } from './messages';
+import { exploitableFindings } from './audit';
 import { executivesOf, getCandidate, markDraftSent, promoteCandidate, recordReply, releaseDueFollowUps, type Draft } from './candidates';
 import { displayName } from './sirene';
 import type { Db } from '@/lib/db';
@@ -78,7 +79,8 @@ export async function callQueue(db: Db, todayIso = today()): Promise<CallItem[]>
       kind: r.step >= CALL_STEP_BASE || sent ? 'relance' : 'premier',
       emailSentAt: sent?.sent_at ?? null,
       attempts: Number(extra.call_attempts ?? 0),
-      pitches: topPitches(audit?.findings ?? [], 3),
+      // Seulement des constats confirmés sur un site confirmé, formulés comme des pistes.
+      pitches: softObservations(exploitableFindings(audit?.findings ?? [], c.site_state), c.city, 3).map((x) => `le site : ${x.replace(/^il /, '')}`),
     });
   }
   return out;

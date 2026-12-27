@@ -5,7 +5,7 @@
  * la mention d'information et d'opposition (RGPD).
  */
 import type { CompanySettings, ProspectingSettings } from '../settings';
-import { SEVERITY_ORDER, FINDINGS, type Finding } from './audit';
+import { SEVERITY_ORDER, FINDINGS, exploitableFindings, type Finding } from './audit';
 import { optoutMention } from './compliance';
 import { displayName } from './sirene';
 
@@ -21,6 +21,10 @@ export interface MessageContext {
     website: string | null;
     website_status: string;
     executives: { first_name: string; last_name: string; role: string }[];
+    /** Situation détaillée du site (NULL ou absente : inconnue, donc non confirmée). */
+    site_state?: string | null;
+    /** Absence de site confirmée par vous : seule condition pour l'écrire au prospect. */
+    no_site_confirmed_at?: string | null;
   };
   findings: Finding[];
   company: CompanySettings;
@@ -34,10 +38,23 @@ export interface DraftText {
   step: number;
   subject: string | null;
   body: string;
+  /** Variante du modèle (objet et angle), pour le suivi des résultats. */
+  variant?: string;
 }
 
-function pick<T>(arr: T[], seed: number): T {
-  return arr[Math.abs(seed) % arr.length];
+/** Version des modèles intégrés (suivi des résultats). */
+export const TEMPLATE_VERSION = 'modeles-2026-12-p1';
+
+/** Situation du site vue par les messages. */
+export function siteSituation(c: MessageContext['candidate']): 'confirme' | 'absence_confirmee' | 'incertain' {
+  if (c.site_state === 'confirme' && c.website) return 'confirme';
+  if (c.no_site_confirmed_at && c.site_state !== 'confirme' && c.site_state !== 'probable') return 'absence_confirmee';
+  return 'incertain';
+}
+
+/** Constats utilisables pour ce prospect (confirmés, sur un site confirmé). */
+export function usableFindings(m: Pick<MessageContext, 'candidate' | 'findings'>): Finding[] {
+  return exploitableFindings(m.findings, m.candidate.site_state);
 }
 
 /** Les constats les plus parlants pour le prospect (2 au maximum, sans détail technique). */
@@ -57,9 +74,28 @@ export function topPitches(findings: Finding[], n = 2): string[] {
   return out;
 }
 
+const NAME_PART = /^[A-Za-zÀ-ÖØ-öø-ÿ][A-Za-zÀ-ÖØ-öø-ÿ'’-]{0,29}$/;
+
+/** Nom bien formé (lettres, tiret, apostrophe ; ni chiffre, ni « null », ni initiale seule). */
+export function cleanPersonName(first: string | null | undefined, last: string | null | undefined): string | null {
+  const parts = [first, last].map((x) => (x ?? '').trim()).filter(Boolean);
+  if (parts.length < 2) return null;
+  for (const w of parts.join(' ').split(/\s+/)) {
+    if (!NAME_PART.test(w) || w.length < 2 || /^(null|undefined|nc|n\/a|inconnu|xxx)$/i.test(w)) return null;
+    if (w === w.toUpperCase() && w.length > 3) return null; // tout en majuscules : mise en forme incertaine
+  }
+  return parts.join(' ');
+}
+
+/** Salutation : nom complet du dirigeant s'il est certain et bien formé, sinon « Bonjour, ». */
+export function salutationFor(executives: { first_name: string; last_name: string }[]): string {
+  const e = executives[0];
+  const n = e ? cleanPersonName(e.first_name, e.last_name) : null;
+  return n ? `Bonjour ${n},` : 'Bonjour,';
+}
+
 function greeting(c: MessageContext['candidate']): string {
-  const e = c.executives[0];
-  return e && e.last_name ? `Bonjour ${[e.first_name, e.last_name].filter(Boolean).join(' ')},` : 'Bonjour,';
+  return salutationFor(c.executives);
 }
 
 function senderLine(m: MessageContext): string {
@@ -76,12 +112,11 @@ const SOFT: Record<string, (city: string) => string> = {
   site_down: () => "il ne s'ouvrait pas quand j'ai voulu le consulter",
   noindex: () => "un réglage empêche sa page d'accueil d'apparaître dans Google",
   no_viewport: () => "il s'affiche mal sur téléphone, alors que c'est souvent là que vos clients vous cherchent",
-  slow_server: () => 'il met un peu de temps à s’ouvrir sur téléphone',
-  psi_perf_low: () => 'il met un peu de temps à s’ouvrir sur téléphone',
-  heavy_page: () => 'il met un peu de temps à s’ouvrir sur téléphone',
+  // Lenteur : seulement la mesure mobile de PageSpeed (jamais le temps de réponse mesuré depuis votre connexion).
+  psi_perf_low: () => 'la mesure de Google indique qu’il s’affiche lentement sur téléphone',
   no_contact: () => 'on ne trouve pas facilement comment vous contacter depuis ses pages',
-  old_copyright: () => 'il mériterait sans doute un petit coup de jeune',
-  outdated_cms: () => 'il mériterait sans doute un petit coup de jeune',
+  // Jamais l'année du copyright : ce n'est pas la preuve d'un site abandonné.
+  outdated_cms: () => 'il repose sur une version ancienne de son logiciel',
   site_builder: (city) => `quelques réglages simples l'aideraient à mieux ressortir sur Google${city ? ` pour les recherches à ${city}` : ''}`,
   thin_content: (city) => `quelques réglages simples l'aideraient à mieux ressortir sur Google${city ? ` pour les recherches à ${city}` : ''}`,
   no_title: (city) => `quelques réglages simples l'aideraient à mieux ressortir sur Google${city ? ` pour les recherches à ${city}` : ''}`,
@@ -119,34 +154,48 @@ export function buildEmail(m: MessageContext): DraftText {
   const name = displayName(c);
   const city = c.city ?? '';
   const seed = c.id;
-  const noSite = c.website_status === 'absent' || !c.website;
-  const obs = noSite ? null : softObservations(m.findings, c.city)[0];
+  const sit = siteSituation(c);
+  const obs = sit === 'confirme' ? softObservations(usableFindings(m), c.city)[0] : undefined;
   const good = positiveOpener(m.google);
-  const subject = noSite
-    ? pick([`Question au sujet de ${name}`, `${name}${city ? ` à ${city}` : ''}`, `${name} sur Google`], seed)
-    : pick([`Question sur le site de ${name}`, `${name}${city ? ` à ${city}` : ''}`, `Le site de ${name}`], seed);
+  const subjects = sit === 'confirme'
+    ? [`Question sur le site de ${name}`, `${name}${city ? ` à ${city}` : ''}`, `Le site de ${name}`]
+    : [`Question au sujet de ${name}`, `${name}${city ? ` à ${city}` : ''}`, `${name} sur Internet`];
+  const vi = Math.abs(seed) % subjects.length;
+  const subject = subjects[vi];
   const lines: string[] = [greeting(c), '', senderLine(m), ''];
-  if (noSite) {
+  let angle: string;
+  if (sit === 'absence_confirmee') {
+    angle = 'sans-site';
     lines.push(
       `${good ? `${good}, mais je n'ai pas trouvé de site Internet pour ${name}.` : `Je n'ai pas trouvé de site Internet pour ${name}.`} Beaucoup de clients regardent sur Internet avant d'appeler : un site simple pourrait vous apporter quelques demandes de plus.`,
       '',
       "Est-ce un sujet qui vous intéresse ? Si oui, je peux vous envoyer quelques idées concrètes, gratuitement et sans engagement.",
     );
-  } else if (obs) {
+  } else if (sit === 'confirme' && obs) {
+    angle = 'observation';
     lines.push(
       `${good ? `${good}. ` : ''}J'ai regardé le site de ${name} : ${obs}.`,
       '',
       "J'ai noté deux ou trois pistes simples pour améliorer cela. Voulez-vous que je vous les envoie ? C'est gratuit et sans engagement.",
     );
-  } else {
+  } else if (sit === 'confirme') {
+    angle = 'site';
     lines.push(
       `${good ? `${good}. ` : ''}J'ai regardé le site de ${name} et j'ai noté quelques idées simples pour vous apporter davantage de demandes via Google.`,
       '',
       "Voulez-vous que je vous les envoie ? C'est gratuit et sans engagement.",
     );
+  } else {
+    // Site non confirmé (non trouvé, probable, inaccessible…) : aucune affirmation sur le site.
+    angle = 'neutre';
+    lines.push(
+      `${good ? `${good}. ` : ''}J'accompagne des entreprises${city ? ` de la région de ${city}` : ''} dans leur visibilité sur Internet : site, référencement local, fiche Google.`,
+      '',
+      `Seriez-vous d'accord pour que je vous envoie deux ou trois idées simples pour ${name} ? C'est gratuit et sans engagement.`,
+    );
   }
   lines.push('', 'Bien cordialement,', m.signature, '', '—', optoutMention(m.company.trade_name || m.company.manager, m.company.email));
-  return { channel: 'email', step: 0, subject, body: lines.join('\n') };
+  return { channel: 'email', step: 0, subject, body: lines.join('\n'), variant: `${angle}-objet${vi + 1}` };
 }
 
 /** Relances : courtes, dans la même conversation que le premier email. */
@@ -154,8 +203,9 @@ export function buildFollowUp(m: MessageContext, step: 1 | 2, firstSubject: stri
   void firstSentOn;
   const c = m.candidate;
   const name = displayName(c);
-  const noSite = c.website_status === 'absent' || !c.website;
-  const obs = noSite ? null : softObservations(m.findings, c.city)[0];
+  const sit = siteSituation(c);
+  const noSite = sit !== 'confirme';
+  const obs = sit === 'confirme' ? softObservations(usableFindings(m), c.city)[0] : null;
   const lines: string[] = [greeting(c), ''];
   if (step === 1) {
     lines.push(
@@ -181,17 +231,21 @@ export function buildFollowUp(m: MessageContext, step: 1 | 2, firstSubject: stri
 export function buildLinkedIn(m: MessageContext): DraftText {
   const c = m.candidate;
   const name = displayName(c);
-  const first = c.executives[0]?.first_name;
+  const e0 = c.executives[0];
+  const first = e0 && cleanPersonName(e0.first_name, e0.last_name) ? e0.first_name : undefined;
   const who = m.company.manager || m.company.trade_name;
-  let note = `Bonjour${first ? ` ${first}` : ''}, je suis ${who}, ${m.prospecting.sender_title}. ${c.website && c.website_status !== 'absent' ? `J'ai regardé le site de ${name} et noté quelques pistes simples pour attirer plus de clients via Google.` : `Je m'intéresse aux entreprises de ${c.city ?? 'votre région'} et j'aurais une idée pour la visibilité en ligne de ${name}.`} Au plaisir d'échanger !`;
+  const sit = siteSituation(c);
+  let note = `Bonjour${first ? ` ${first}` : ''}, je suis ${who}, ${m.prospecting.sender_title}. ${sit === 'confirme' ? `J'ai regardé le site de ${name} et noté quelques pistes simples pour attirer plus de clients via Google.` : `Je m'intéresse aux entreprises de ${c.city ?? 'votre région'} et j'aurais une idée pour la visibilité en ligne de ${name}.`} Au plaisir d'échanger !`;
   if (note.length > 300) note = note.slice(0, 297).replace(/\s+\S*$/, '') + '…';
-  const obs = softObservations(m.findings, c.city)[0];
+  const obs = softObservations(usableFindings(m), c.city)[0];
   const after = [
     `Merci pour la connexion${first ? ` ${first}` : ''} !`,
     '',
-    c.website && c.website_status !== 'absent'
+    sit === 'confirme'
       ? `J'ai regardé le site de ${name} : ${obs ?? "quelques réglages simples l'aideraient à mieux ressortir sur Google"}.`
-      : `Je n'ai pas trouvé de site Internet pour ${name} ; beaucoup de clients regardent sur Internet avant d'appeler.`,
+      : sit === 'absence_confirmee'
+        ? `Je n'ai pas trouvé de site Internet pour ${name} ; beaucoup de clients regardent sur Internet avant d'appeler.`
+        : `J'accompagne des entreprises${c.city ? ` de la région de ${c.city}` : ''} dans leur visibilité sur Internet (site, référencement local, fiche Google).`,
     `J'ai quelques idées simples à ce sujet : voulez-vous que je vous les partage ? C'est sans engagement.`,
     ...(m.prospecting.booking_url ? [`Mon agenda : ${m.prospecting.booking_url}`] : []),
   ].join('\n');
@@ -204,15 +258,20 @@ export function buildCallScript(m: MessageContext): DraftText {
   const name = displayName(c);
   const e = c.executives[0];
   const who = m.company.manager || m.company.trade_name;
-  const pitches = topPitches(m.findings);
+  // Même ton que les emails : une observation confirmée, formulée comme une piste.
+  const obs = softObservations(usableFindings(m), c.city)[0];
+  const sit = siteSituation(c);
+  const person = e ? cleanPersonName(e.first_name, e.last_name) : null;
   const body = [
     `1. PRÉSENTATION`,
-    `« Bonjour, ${who}, ${m.prospecting.sender_title}. ${e ? `Pourrais-je parler à ${[e.first_name, e.last_name].filter(Boolean).join(' ')} ?` : 'Pourrais-je parler au responsable ?'} »`,
+    `« Bonjour, ${who}, ${m.prospecting.sender_title}. ${person ? `Pourrais-je parler à ${person} ?` : 'Pourrais-je parler au responsable ?'} »`,
     '',
     `2. RAISON DE L'APPEL (20 secondes)`,
-    c.website && c.website_status !== 'absent'
-      ? `« J'ai regardé le site de ${name} et j'ai relevé ${pitches.length ? pitches.join(', et ') : 'quelques points simples à améliorer pour Google'}. Je vous appelle pour savoir si c'est un sujet pour vous en ce moment. »`
-      : `« Je n'ai pas trouvé de site Internet pour ${name}. Beaucoup de clients cherchent d'abord sur Google : est-ce un sujet auquel vous avez déjà pensé ? »`,
+    sit === 'confirme'
+      ? `« J'ai regardé le site de ${name}${obs ? ` : ${obs}` : " et j'ai noté quelques idées simples pour Google"}. Je vous appelle pour savoir si c'est un sujet pour vous en ce moment. »`
+      : sit === 'absence_confirmee'
+        ? `« Je n'ai pas trouvé de site Internet pour ${name}. Beaucoup de clients cherchent d'abord sur Google : est-ce un sujet auquel vous avez déjà pensé ? »`
+        : `« J'accompagne des entreprises de la région dans leur visibilité sur Internet. Est-ce un sujet auquel vous avez déjà pensé pour ${name} ? »`,
     '',
     `3. OBJECTIF : UN RENDEZ-VOUS DE 20 MINUTES`,
     `« Je vous propose un échange de 20 minutes, sans engagement, pour vous montrer concrètement ce qui peut être amélioré. ${m.slots.length >= 2 ? `Seriez-vous disponible ${m.slots[0]} ou ${m.slots[1]} ?` : 'Quel moment vous conviendrait ?'} »`,
@@ -291,14 +350,14 @@ export function buildCallFollowUp(m: MessageContext, n: number, emailSubject: st
   const name = displayName(c);
   const who = m.company.manager || m.company.trade_name;
   const e = c.executives[0];
-  const about = c.website && c.website_status !== 'absent' ? `le site de ${name}` : `la présence en ligne de ${name}`;
+  const about = siteSituation(c) === 'confirme' ? `le site de ${name}` : `la présence en ligne de ${name}`;
   const base = buildCallScript(m).body;
   const intro = [
     `CONTEXTE`,
     `Email envoyé le ${frDate(emailSentOn)}${emailSubject ? ` (objet : « ${emailSubject} »)` : ''}${n >= 2 ? ' — dernier appel prévu dans la séquence' : ''}.`,
     '',
     `ACCROCHE`,
-    `« Bonjour, ${who}. ${e ? `Je souhaiterais parler à ${[e.first_name, e.last_name].filter(Boolean).join(' ')}. ` : ''}Je vous ai envoyé un email le ${frDate(emailSentOn)} avec quelques observations sur ${about}. Avez-vous eu l'occasion d'y jeter un œil ? »`,
+    `« Bonjour, ${who}. ${e ? `Je souhaiterais parler à ${[e.first_name, e.last_name].filter(Boolean).join(' ')}. ` : ''}Je vous ai envoyé un email le ${frDate(emailSentOn)} au sujet de ${about}. Avez-vous eu l'occasion d'y jeter un œil ? »`,
     n >= 2 ? `(Dernier appel : si ce n'est pas le moment, proposez simplement de garder contact.)` : '',
     '',
     `— Script complet —`,
@@ -314,7 +373,7 @@ export function buildRdvConfirmation(m: MessageContext, at: string): DraftText {
     '',
     `Merci pour votre retour. Je vous confirme notre rendez-vous le ${rdvLabel(at)} (environ 20 minutes).`,
     '',
-    `Nous ferons le point ensemble sur ${c.website && c.website_status !== 'absent' ? `le site de ${displayName(c)}` : `la présence en ligne de ${displayName(c)}`} : ce qui fonctionne, ce qui vous fait perdre des clients, et les améliorations les plus simples.`,
+    `Nous ferons le point ensemble sur ${siteSituation(c) === 'confirme' ? `le site de ${displayName(c)}` : `la présence en ligne de ${displayName(c)}`} : ce qui fonctionne déjà, ce qui peut être amélioré, et les actions les plus simples.`,
     '',
     `Si l'horaire ne vous convient plus, il suffit de répondre à ce message${m.prospecting.booking_url ? ` ou de choisir un autre créneau ici : ${m.prospecting.booking_url}` : ''}.`,
     '',

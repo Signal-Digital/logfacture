@@ -6,6 +6,7 @@ import type { Ctx } from '../context';
 import { BusinessError } from '../context';
 import { agentFetch } from './net';
 import { fold } from './html';
+import { nafSection as nafSectionOf } from './naf';
 
 export interface QuerySpec {
   /** Section NAF (lettre) envoyée à l'annuaire. */
@@ -44,6 +45,21 @@ export const SECTOR_PRESETS: SectorPreset[] = [
 export function querySpecs(sectors: string[], defaultSections: string[]): QuerySpec[] {
   const chosen = SECTOR_PRESETS.filter((p) => sectors.includes(p.key)).flatMap((p) => p.specs);
   return chosen.length ? chosen : defaultSections.map((section) => ({ section }));
+}
+
+/**
+ * Segment commercial d'une entreprise : le préréglage de secteur dont elle relève
+ * (code NAF exact, préfixe, ou section entière), sinon « autre ».
+ */
+export function segmentFor(naf: string | null | undefined): string {
+  if (!naf) return 'inconnu';
+  const section = nafSectionOf(naf);
+  for (const p of SECTOR_PRESETS) {
+    for (const sp of p.specs) {
+      if (sp.codes?.length ? sp.codes.includes(naf) : sp.prefixes?.length ? sp.prefixes.some((x) => naf.startsWith(x)) : sp.section === section) return p.key;
+    }
+  }
+  return 'autre';
 }
 
 export function specMatches(spec: QuerySpec, naf: string | null): boolean {

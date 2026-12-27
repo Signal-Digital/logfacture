@@ -18,12 +18,15 @@ import { getAllSettings, getSetting, type ProspectingSettings } from '../setting
 import { addOptout, findOptout, optoutMention, purgeDateFrom } from './compliance';
 import { addFindings, auditSite, finding, loadAudit, saveAudit, type Finding } from './audit';
 import { placesLookup } from './places';
-import { aiDraftTexts } from './ai';
-import { findWebsite } from './website';
+import { AI_PROMPT_VERSION, aiDraftTexts, factNumbers, factsFor } from './ai';
+import { checkMessage, type GuardChannel, type GuardFacts, type GuardResult } from './messageGuard';
+import { findWebsite, legacyWebsiteStatus, type SiteSource } from './website';
+import { classifyEmail, pickEmail, type EmailStatus } from './contacts';
+import { segmentFor } from './targeting';
 import { computeScore, type ScoreResult } from './scoring';
 import {
   CALL_STEP_BASE, RDV_CONFIRM_STEP, RDV_REMINDER_STEP, buildCallFollowUp, buildCallScript, buildEmail, buildFollowUp, buildLinkedIn, buildRdvConfirmation, buildRdvReminder,
-  defaultSignature, proposeSlots, workday, type DraftText, type MessageContext,
+  TEMPLATE_VERSION, defaultSignature, proposeSlots, salutationFor, siteSituation, usableFindings, workday, type DraftText, type MessageContext,
 } from './messages';
 import type { AiTexts } from './ai';
 import { displayName } from './sirene';
@@ -43,9 +46,9 @@ export const WEBSITE_STATUS: Record<string, string> = {
   inconnu: 'Non recherché',
   trouve: 'Site probable',
   verifie: 'Site vérifié',
-  absent: 'Aucun site',
+  absent: 'Site non trouvé',
   a_verifier: 'À vérifier',
-  hors_ligne: 'Hors ligne',
+  hors_ligne: 'Site inaccessible',
 };
 
 export interface Candidate {
@@ -87,6 +90,18 @@ export interface Candidate {
   extra: string;
   outcome: string | null;
   outcome_at: string | null;
+  /** Situation détaillée du site (NULL : analyse antérieure, inconnue). */
+  site_state?: string | null;
+  site_source?: string | null;
+  site_confidence?: string | null;
+  site_checked_at?: string | null;
+  /** Site confirmé par vous (date). */
+  site_confirmed_at?: string | null;
+  /** Absence de site confirmée par vous (date) : seule condition pour l'écrire au prospect. */
+  no_site_confirmed_at?: string | null;
+  email_status?: string | null;
+  email_source?: string | null;
+  segment?: string | null;
 }
 
 export interface Executive {
@@ -149,71 +164,99 @@ export function formatPhoneFr(p: string | null): string | null {
   return /^0\d{9}$/.test(d) ? d.replace(/(\d{2})(?=\d)/g, '$1 ').trim() : p;
 }
 
-function bestEmail(emails: string[], website: string | null): string | null {
-  if (!emails.length) return null;
-  let host = '';
-  try {
-    host = website ? new URL(website).hostname.replace(/^www\./, '') : '';
-  } catch {
-    host = '';
-  }
-  const own = emails.filter((e) => host && e.endsWith('@' + host));
-  const pool = own.length ? own : emails;
-  return pool.find((e) => /^(contact|info|bonjour|hello|accueil|commercial|direction)@/.test(e)) ?? pool[0];
-}
-
 /** Analyse complète d'un prospect : site, audit, score. Ne contacte personne. */
 export async function analyseCandidate(ctx: Ctx, id: number, opts: { pagespeed?: boolean; onProgress?: (m: string) => void } = {}): Promise<{ score: number; status: CandidateStatus; google?: string }> {
   const c = await getCandidate(ctx.db, id);
   assert(c, 'Prospect introuvable.');
   if (c.status === 'oppose' || c.status === 'ecarte' || c.status === 'ajoute_crm') return { score: c.score ?? 0, status: c.status };
   const s = await getSetting(ctx.db, 'prospecting');
+  const now = new Date().toISOString();
   // Google Places (facultatif) : téléphone, site, note et avis Google.
   const pl = await placesLookup(ctx, c);
   const g = pl.match;
-  const googleNote = pl.skipped === 'désactivé' ? undefined : g ? `Google : fiche trouvée${g.phone ? ', téléphone repris' : ''}${g.rating != null ? `, note ${g.rating.toFixed(1)} (${g.reviews ?? 0} avis)` : ''}` : pl.skipped ? (pl.skipped.startsWith('Google') ? pl.skipped : `Google : ${pl.skipped}`) : undefined;
-  if (googleNote) await ctx.db.run("UPDATE prospect_candidates SET extra = json_set(extra, '$.google_check', json(?)) WHERE id = ?", [JSON.stringify({ at: new Date().toISOString(), ok: !!g, note: googleNote }), id]);
+  // Fiche retrouvée par l'adresse seule (immeuble, galerie…) : rien n'en est repris d'office.
+  const gSure = !!g && g.matched_by === 'nom';
+  const googleNote = pl.skipped === 'désactivé' ? undefined : g ? `Google : fiche trouvée${gSure ? '' : " par l'adresse seulement (à confirmer)"}${gSure && g.phone ? ', téléphone repris' : ''}${g.rating != null ? `, note ${g.rating.toFixed(1)} (${g.reviews ?? 0} avis)` : ''}` : pl.skipped ? (pl.skipped.startsWith('Google') ? pl.skipped : `Google : ${pl.skipped}`) : undefined;
+  if (googleNote) await ctx.db.run("UPDATE prospect_candidates SET extra = json_set(extra, '$.google_check', json(?)) WHERE id = ?", [JSON.stringify({ at: now, ok: !!g, note: googleNote }), id]);
   opts.onProgress?.(`${displayName(c)} : recherche du site`);
-  const site = await findWebsite(ctx, { ...c, website: c.website ?? g?.website ?? null }, { onProgress: opts.onProgress });
+  // Origine de l'adresse déjà connue : saisie par vous, fiche Google, ou analyse précédente.
+  const knownSource: 'manuel' | 'google' | undefined = c.website ? (c.site_source === 'google' ? 'google' : 'manuel') : g?.website ? 'google' : undefined;
+  const site = await findWebsite(ctx, { ...c, website: c.website ?? g?.website ?? null, websiteSource: knownSource }, { onProgress: opts.onProgress });
+  // Confirmations humaines : site confirmé (même domaine retrouvé), absence confirmée (aucun site retrouvé depuis).
+  let state = site.state;
+  let source: SiteSource = site.source;
+  let confidence = site.confidence;
+  const sameHost = (a: string | null, b: string | null) => !!a && !!b && a.replace(/^https?:\/\/(www\.)?/, '').split('/')[0] === b.replace(/^https?:\/\/(www\.)?/, '').split('/')[0];
+  const humanSite = !!c.site_confirmed_at && sameHost(c.website, site.url) && (state === 'probable' || state === 'confirme');
+  if (humanSite) { state = 'confirme'; source = 'manuel'; confidence = 'haute'; }
+  const keepNoSite = !!c.no_site_confirmed_at && state === 'non_trouve';
   let findings: Finding[];
   let email = c.email;
+  let emailStatus: EmailStatus | null = (c.email_status as EmailStatus | null) ?? null;
+  let emailSource = c.email_source ?? null;
+  let rejectedEmails: string[] = [];
   let phone = c.phone;
   let linkedin = c.linkedin_url;
-  if (site.status !== 'absent' && site.home) {
+  if ((state === 'confirme' || state === 'probable') && site.home) {
     opts.onProgress?.(`${displayName(c)} : audit de ${site.url}`);
     const audit = await auditSite(ctx, site.home, site.legal, s, c.city, { pagespeed: opts.pagespeed, onProgress: opts.onProgress });
     await saveAudit(ctx.db, id, audit);
     findings = audit.findings;
-    email = email ?? bestEmail(audit.data.emails, site.url);
+    // Adresse email : seulement celle du domaine du site ; celles de tiers sont écartées.
+    const picked = pickEmail(audit.data.emails, { url: site.url, state });
+    rejectedEmails = picked.rejected;
+    if (emailStatus !== 'manuelle') {
+      if (email && audit.data.emails.includes(email)) {
+        emailStatus = classifyEmail(email, { url: site.url, state }, 'site');
+        if (emailStatus === 'tiers') { email = picked.email; emailStatus = picked.status; }
+      } else if (!email) {
+        email = picked.email;
+        emailStatus = picked.status;
+      } else {
+        emailStatus = emailStatus ?? classifyEmail(email, { url: site.url, state }, 'site');
+        if (emailStatus === 'tiers') { email = picked.email; emailStatus = picked.status; }
+      }
+      if (email && emailStatus && !emailSource) emailSource = 'site';
+    }
     phone = phone ?? formatPhoneFr(audit.data.phones[0] ?? null);
     linkedin = linkedin ?? audit.data.social.linkedin ?? null;
-  } else if (site.status === 'a_verifier') {
+  } else if (state === 'protege' || state === 'contradictoire') {
     await saveAudit(ctx.db, id, { findings: [], data: null as any }, site.url ?? undefined);
     findings = [];
+  } else if (state === 'inaccessible') {
+    const f: Finding = { ...finding('site_down', site.how), url: site.url, observed_at: now, confidence: 'probable' };
+    await saveAudit(ctx.db, id, { findings: [f], data: null as any }, site.url ?? undefined);
+    findings = [f];
   } else {
-    await saveAudit(ctx.db, id, null);
-    findings = (await loadAudit(ctx.db, id))?.findings ?? [];
+    // Site non trouvé ou domaine en attente : ce n'est pas une preuve d'absence.
+    const f: Finding = { ...finding('no_website', site.how), url: site.url, observed_at: now, confidence: keepNoSite ? 'confirme' : 'non_confirme' };
+    await saveAudit(ctx.db, id, { findings: [f], data: null as any }, site.url ?? undefined);
+    findings = [f];
   }
-  // Signaux Google : peu d'avis ou note faible (constats ajoutés à l'audit).
-  if (g) {
+  // Signaux Google : peu d'avis ou note faible (constats ajoutés à l'audit), seulement pour une fiche sûre.
+  if (g && gSure) {
     const extraFindings: Finding[] = [];
-    if (g.reviews != null && g.reviews < 10) extraFindings.push(finding('google_few_reviews', `${g.reviews} avis Google`));
-    if (g.rating != null && g.reviews != null && g.reviews >= 5 && g.rating < 4) extraFindings.push(finding('google_low_rating', `note ${g.rating.toFixed(1)} / 5`));
+    const gf = (code: string, ev: string): Finding => ({ ...finding(code, ev), url: g.maps_uri, observed_at: now, confidence: 'confirme' });
+    if (g.reviews != null && g.reviews < 10) extraFindings.push(gf('google_few_reviews', `${g.reviews} avis Google`));
+    if (g.rating != null && g.reviews != null && g.reviews >= 5 && g.rating < 4) extraFindings.push(gf('google_low_rating', `note ${g.rating.toFixed(1)} / 5`));
     if (extraFindings.length) {
       await addFindings(ctx.db, id, extraFindings);
       findings = [...findings, ...extraFindings];
     }
   }
-  if (!phone && g?.phone) phone = formatPhoneFr(g.phone);
-  // Coordonnées publiées dans OpenStreetMap (utile quand l'entreprise n'a pas de site retrouvé).
-  if (!email && site.osm?.emails.length) email = site.osm.emails[0];
+  if (!phone && gSure && g?.phone) phone = formatPhoneFr(g.phone);
+  // Coordonnées publiées dans OpenStreetMap (utile quand l'entreprise n'a pas de site retrouvé) : adresse à vérifier.
+  if (!email && site.osm?.emails.length && emailStatus !== 'manuelle') {
+    const st = classifyEmail(site.osm.emails[0], { url: site.url, state }, 'openstreetmap');
+    if (st !== 'tiers') { email = site.osm.emails[0]; emailStatus = st; emailSource = 'openstreetmap'; }
+  }
   if (!phone && site.osm?.phones.length) phone = formatPhoneFr(site.osm.phones[0]);
   if (await findOptout(ctx.db, { siren: c.siren, email, website: site.url })) {
-    await ctx.db.run("UPDATE prospect_candidates SET status = 'oppose', website = ?, website_status = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?", [site.url, site.status, id]);
+    await ctx.db.run("UPDATE prospect_candidates SET status = 'oppose', website = ?, website_status = ?, site_state = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?", [site.url, legacyWebsiteStatus(state), state, id]);
     return { score: 0, status: 'oppose' };
   }
   const score = computeScore({
-    websiteStatus: site.status,
+    websiteStatus: legacyWebsiteStatus(state),
     findings,
     headcount: c.headcount_range,
     createdOn: c.created_on,
@@ -226,26 +269,69 @@ export async function analyseCandidate(ctx: Ctx, id: number, opts: { pagespeed?:
   const status: CandidateStatus = score.total >= s.min_score && hasRequiredContacts(s, { email, phone }) ? 'qualifie' : 'analyse';
   await ctx.db.run(
     `UPDATE prospect_candidates SET website = ?, website_status = ?, email = ?, phone = ?, linkedin_url = ?, score = ?, score_detail = ?, status = ?,
+       site_state = ?, site_source = ?, site_confidence = ?, site_checked_at = ?, no_site_confirmed_at = ?, email_status = ?, email_source = ?, segment = ?,
        analysed_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
-       extra = json_set(extra, '$.website_how', ?) WHERE id = ?`,
-    [site.url, site.status, email, phone, linkedin, score.total, JSON.stringify(score), status, site.how, id],
+       extra = json_set(json_set(extra, '$.website_how', ?), '$.rejected_emails', json(?)) WHERE id = ?`,
+    [site.url, legacyWebsiteStatus(state), email, phone, linkedin, score.total, JSON.stringify(score), status,
+      state, source, confidence, now, keepNoSite ? c.no_site_confirmed_at : null, email ? emailStatus : null, email ? emailSource : null, segmentFor(c.naf_code),
+      humanSite ? `${site.how} — confirmé par vous` : site.how, JSON.stringify(rejectedEmails), id],
   );
   if (g) {
     const google = {
-      place_id: g.place_id, fetched_at: new Date().toISOString(), rating: g.rating, reviews: g.reviews, maps_uri: g.maps_uri,
-      phone_from_google: !c.phone && !!g.phone && phone === formatPhoneFr(g.phone),
-      website_from_google: !c.website && !!g.website && site.url != null,
+      place_id: g.place_id, fetched_at: now, rating: gSure ? g.rating : null, reviews: gSure ? g.reviews : null, maps_uri: g.maps_uri, matched_by: g.matched_by,
+      phone_from_google: gSure && !c.phone && !!g.phone && phone === formatPhoneFr(g.phone),
+      website_from_google: !c.website && !!g.website && site.url != null && sameHost(g.website, site.url),
     };
     await ctx.db.run("UPDATE prospect_candidates SET extra = json_set(extra, '$.google', json(?)) WHERE id = ?", [JSON.stringify(google), id]);
   }
   return { score: score.total, status, google: googleNote };
 }
 
+/** Vous confirmez que le site trouvé est bien celui du prospect (site probable ou contradictoire). */
+export async function confirmCandidateSite(db: Db, id: number): Promise<void> {
+  const c = await getCandidate(db, id);
+  assert(c, 'Prospect introuvable.');
+  if (!c.website) throw new BusinessError('Aucun site à confirmer : indiquez d’abord son adresse.');
+  await db.tx(async (t) => {
+    await t.run(
+      `UPDATE prospect_candidates SET site_state = 'confirme', site_source = CASE WHEN site_source IS NULL OR site_source = 'aucune' THEN 'manuel' ELSE site_source END,
+         site_confidence = 'haute', site_confirmed_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), no_site_confirmed_at = NULL, website_status = 'verifie',
+         email_status = CASE WHEN email_status = 'incertaine' AND email IS NOT NULL AND lower(email) LIKE '%@' || lower(replace(replace(replace(website, 'https://', ''), 'http://', ''), 'www.', '')) || '%' THEN 'confirmee' ELSE email_status END,
+         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?`,
+      [id],
+    );
+    await logEvent(t, { entity: 'prospection', id, action: 'site_confirme', summary: `Site confirmé à la main : ${c.website}` });
+  });
+}
+
+/** Vous confirmez, après vérification, que l'entreprise n'a pas de site (seule condition pour l'écrire au prospect). */
+export async function confirmNoSite(db: Db, id: number): Promise<void> {
+  const c = await getCandidate(db, id);
+  assert(c, 'Prospect introuvable.');
+  if (c.site_state === 'confirme' || c.site_state === 'probable') throw new BusinessError('Un site a été trouvé pour ce prospect : vérifiez-le ou corrigez son adresse.');
+  await db.tx(async (t) => {
+    await t.run("UPDATE prospect_candidates SET no_site_confirmed_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?", [id]);
+    await t.run("UPDATE audit_findings SET confidence = 'confirme' WHERE code = 'no_website' AND audit_id = (SELECT id FROM site_audits WHERE candidate_id = ? ORDER BY id DESC LIMIT 1)", [id]);
+    await logEvent(t, { entity: 'prospection', id, action: 'absence_site_confirmee', summary: 'Absence de site confirmée à la main' });
+  });
+}
+
+/** Vous confirmez que l'adresse email appartient bien au prospect. */
+export async function confirmCandidateEmail(db: Db, id: number): Promise<void> {
+  const c = await getCandidate(db, id);
+  assert(c, 'Prospect introuvable.');
+  if (!c.email) throw new BusinessError('Aucune adresse à confirmer.');
+  await db.tx(async (t) => {
+    await t.run("UPDATE prospect_candidates SET email_status = 'manuelle', email_source = COALESCE(email_source, 'manuel'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?", [id]);
+    await logEvent(t, { entity: 'prospection', id, action: 'email_confirme', summary: `Adresse confirmée à la main : ${c.email}` });
+  });
+}
+
 /** Saisie manuelle du site (ou correction) ; relancer ensuite l'analyse. */
 export async function setCandidateWebsite(db: Db, id: number, url: string): Promise<void> {
   const v = url.trim();
   if (v && !/^(https?:\/\/)?[a-z0-9.-]+\.[a-z]{2,}(\/.*)?$/i.test(v)) throw new BusinessError('Adresse de site invalide.');
-  await db.run("UPDATE prospect_candidates SET website = ?, website_status = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?", [v ? (/^https?:\/\//.test(v) ? v : `https://${v}`) : null, v ? 'a_verifier' : 'inconnu', id]);
+  await db.run("UPDATE prospect_candidates SET website = ?, website_status = ?, site_state = NULL, site_source = ?, site_confidence = NULL, site_confirmed_at = NULL, no_site_confirmed_at = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?", [v ? (/^https?:\/\//.test(v) ? v : `https://${v}`) : null, v ? 'a_verifier' : 'inconnu', v ? 'manuel' : null, id]);
 }
 
 export async function updateCandidateContact(db: Db, id: number, p: { email?: string | null; phone?: string | null; linkedin_url?: string | null }): Promise<void> {
@@ -256,6 +342,8 @@ export async function updateCandidateContact(db: Db, id: number, p: { email?: st
   for (const k of ['email', 'phone', 'linkedin_url'] as const) {
     if (k in p) { sets.push(`${k} = ?`); vals.push(p[k]?.trim() || null); }
   }
+  // Adresse saisie par vous : confirmée.
+  if ('email' in p) { sets.push('email_status = ?', 'email_source = ?'); vals.push(p.email?.trim() ? 'manuelle' : null, p.email?.trim() ? 'manuel' : null); }
   if (!sets.length) return;
   await db.run(`UPDATE prospect_candidates SET ${sets.join(', ')}, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?`, [...vals, id]);
   // Fiche complétée à la main : elle rejoint « À valider » si son score le permet.
@@ -365,6 +453,96 @@ export interface Draft {
   updated_at: string;
   /** Identifiant de l'email envoyé (pour rattacher les relances à la même conversation). */
   message_id?: string | null;
+  // Suivi commercial (NULL pour les messages antérieurs : inconnu).
+  segment?: string | null;
+  campaign?: string | null;
+  variant?: string | null;
+  /** ia, modele, ou modele_secours (texte de l'IA refusé par le validateur). */
+  generator?: string | null;
+  prompt_version?: string | null;
+  sent_via?: string | null;
+  smtp_status?: string | null;
+  smtp_error?: string | null;
+  /** Résultat du validateur (JSON : { errors, fallback }). */
+  guard_errors?: string | null;
+  guard_checked_at?: string | null;
+  replied_at?: string | null;
+  reply_sentiment?: string | null;
+  bounced_at?: string | null;
+  opted_out_at?: string | null;
+  meeting_at?: string | null;
+}
+
+export interface GuardInfo {
+  /** Raisons bloquantes : le message ne peut pas être envoyé. */
+  errors: string[];
+  /** Raisons du refus du texte rédigé par l'IA (remplacé par le modèle de secours). */
+  fallback: string[];
+}
+
+export function guardInfo(d: Pick<Draft, 'guard_errors'>): GuardInfo {
+  if (!d.guard_errors) return { errors: [], fallback: [] };
+  try {
+    const g = JSON.parse(d.guard_errors);
+    return { errors: Array.isArray(g?.errors) ? g.errors : [], fallback: Array.isArray(g?.fallback) ? g.fallback : [] };
+  } catch {
+    return { errors: [], fallback: [] };
+  }
+}
+
+function guardJson(g: GuardInfo): string | null {
+  return g.errors.length || g.fallback.length ? JSON.stringify(g) : null;
+}
+
+/** Faits de référence du validateur pour ce prospect. */
+export function guardFactsFor(m: MessageContext, c: Pick<Candidate, 'address' | 'postal_code'>, channel: GuardChannel, step: number): GuardFacts {
+  return {
+    channel,
+    step,
+    expectedSalutation: salutationFor(m.candidate.executives),
+    site: siteSituation(m.candidate),
+    confirmedCodes: usableFindings(m).map((f) => f.code),
+    allowedNumbers: factNumbers({ facts: factsFor(m, m.google), address: c.address, postal: c.postal_code, sender: [m.company.manager, m.company.trade_name, m.prospecting.sender_title, m.prospecting.pitch] }),
+    optoutEmail: m.company.email,
+  };
+}
+
+/** Vérifie un message enregistré (après modification, et avant tout envoi) et mémorise le résultat. */
+export async function checkDraft(db: Db, draftId: number): Promise<GuardResult> {
+  const d = await db.get<Draft>('SELECT * FROM outreach_drafts WHERE id = ?', [draftId]);
+  assert(d && d.candidate_id, 'Message introuvable.');
+  const c = await getCandidate(db, d.candidate_id);
+  assert(c, 'Prospect introuvable.');
+  const m = await messageContext(db, c);
+  const r = checkMessage({ subject: d.subject, body: d.body }, guardFactsFor(m, c, d.channel, d.step));
+  const prev = guardInfo(d);
+  await db.run("UPDATE outreach_drafts SET guard_errors = ?, guard_checked_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?", [guardJson({ errors: r.errors, fallback: prev.fallback }), draftId]);
+  return r;
+}
+
+/**
+ * Suivi des résultats : réponse, rebond, opposition, rendez-vous, reportés sur le
+ * dernier email de prospection envoyé au prospect. Rien n'est inventé pour le passé.
+ */
+export async function trackOutcome(db: Db, candidateId: number, p: { replied?: boolean; sentiment?: 'positif' | 'negatif' | 'a_qualifier'; humanSentiment?: boolean; bounced?: boolean; optedOut?: boolean; meetingAt?: string }): Promise<void> {
+  const d = await db.get<{ id: number }>(
+    `SELECT id FROM outreach_drafts WHERE candidate_id = ? AND channel = 'email' AND status = 'envoye' AND step < ${CALL_STEP_BASE} ORDER BY sent_at DESC, id DESC LIMIT 1`,
+    [candidateId],
+  );
+  if (!d) return;
+  const now = new Date().toISOString();
+  const sets: string[] = [];
+  const vals: (string | number | null)[] = [];
+  if (p.replied) { sets.push('replied_at = COALESCE(replied_at, ?)'); vals.push(now); }
+  if (p.sentiment) {
+    if (p.humanSentiment) { sets.push('reply_sentiment = ?'); vals.push(p.sentiment); }
+    else { sets.push("reply_sentiment = CASE WHEN reply_sentiment IS NULL OR reply_sentiment = 'a_qualifier' THEN ? ELSE reply_sentiment END"); vals.push(p.sentiment); }
+  }
+  if (p.bounced) { sets.push('bounced_at = COALESCE(bounced_at, ?)'); vals.push(now); }
+  if (p.optedOut) { sets.push('opted_out_at = COALESCE(opted_out_at, ?)'); vals.push(now); }
+  if (p.meetingAt) { sets.push('meeting_at = ?'); vals.push(p.meetingAt); }
+  if (!sets.length) return;
+  await db.run(`UPDATE outreach_drafts SET ${sets.join(', ')} WHERE id = ?`, [...vals, d.id]);
 }
 
 export interface DraftRow extends Draft {
@@ -402,6 +580,7 @@ export async function generateDrafts(db: Db, candidateId: number, opts: { replac
   if (opts.replace) await db.run("DELETE FROM outreach_drafts WHERE candidate_id = ? AND step = 0 AND status IN ('brouillon','approuve','rejete','annule')", [candidateId]);
   else if (existing.some((d) => ['brouillon', 'approuve'].includes(d.status))) return 0;
   const m = await messageContext(db, c);
+  const s = await getSetting(db, 'prospecting');
   // Rédaction par l'IA si elle est activée ; sinon (ou en cas d'échec) modèles intégrés.
   let ai: AiTexts | null = null;
   if (opts.ctx) {
@@ -410,27 +589,46 @@ export async function generateDrafts(db: Db, candidateId: number, opts: { replac
     ai = r.texts;
     if (!ai && r.skipped && r.skipped !== 'IA désactivée') opts.onAiSkip?.(r.skipped);
   }
-  const drafts: (DraftText & { recipient: string | null })[] = [];
+  type Prepared = DraftText & { recipient: string | null; generator: string; promptVersion: string; guard: GuardInfo };
+  const drafts: Prepared[] = [];
+  const facts = (channel: GuardChannel) => guardFactsFor(m, c, channel, 0);
+  /** Texte de l'IA vérifié ; refusé → modèle intégré (vérifié lui aussi). */
+  const pick = (channel: GuardChannel, aiText: DraftText | null, fallback: DraftText, recipient: string | null): Prepared => {
+    let rejected: string[] = [];
+    if (aiText) {
+      const r = checkMessage(aiText, facts(channel));
+      if (r.ok) return { ...aiText, recipient, generator: 'ia', promptVersion: AI_PROMPT_VERSION, guard: { errors: [], fallback: [] } };
+      rejected = r.errors;
+      opts.onAiSkip?.(`texte de l'IA refusé par le validateur (${channel}) : ${r.errors.join(' ')}`);
+    }
+    const r = checkMessage(fallback, facts(channel));
+    return { ...fallback, recipient, generator: aiText ? 'modele_secours' : 'modele', promptVersion: TEMPLATE_VERSION, guard: { errors: r.errors, fallback: rejected } };
+  };
   const optout = optoutMention(m.company.trade_name || m.company.manager, m.company.email);
   if (c.email && !(await findOptout(db, { email: c.email }))) {
-    drafts.push(ai
-      ? { channel: 'email', step: 0, subject: ai.email_subject, body: `${ai.email_body}\n\nBien cordialement,\n${m.signature}\n\n—\n${optout}`, recipient: c.email }
-      : { ...buildEmail(m), recipient: c.email });
+    const aiEmail: DraftText | null = ai ? { channel: 'email', step: 0, subject: ai.email_subject, body: `${ai.email_body}\n\nBien cordialement,\n${m.signature}\n\n—\n${optout}`, variant: 'ia' } : null;
+    drafts.push(pick('email', aiEmail, buildEmail(m), c.email));
   }
-  drafts.push(ai
-    ? { channel: 'linkedin', step: 0, subject: null, body: `INVITATION (à coller dans « Ajouter une note », 300 caractères max) :\n${ai.linkedin_note}\n\nMESSAGE APRÈS ACCEPTATION :\n${ai.linkedin_message}`, recipient: c.linkedin_url }
-    : { ...buildLinkedIn(m), recipient: c.linkedin_url });
+  const aiLinkedIn: DraftText | null = ai ? { channel: 'linkedin', step: 0, subject: null, body: `INVITATION (à coller dans « Ajouter une note », 300 caractères max) :\n${ai.linkedin_note}\n\nMESSAGE APRÈS ACCEPTATION :\n${ai.linkedin_message}`, variant: 'ia' } : null;
+  drafts.push(pick('linkedin', aiLinkedIn, { ...buildLinkedIn(m), variant: 'modele' }, c.linkedin_url));
   if (c.phone) {
     const script = buildCallScript(m);
-    drafts.push({ ...script, body: ai ? `ACCROCHE PERSONNALISÉE\n« ${ai.call_opening} »\n\n${script.body}` : script.body, recipient: c.phone });
+    const aiCall: DraftText | null = ai ? { ...script, body: `ACCROCHE PERSONNALISÉE\n« ${ai.call_opening} »\n\n${script.body}`, variant: 'ia' } : null;
+    drafts.push(pick('appel', aiCall, { ...script, variant: 'modele' }, c.phone));
   }
   // Un canal déjà utilisé (message envoyé) n'est jamais rédigé à nouveau.
   const sentChannels = new Set(existing.filter((d) => d.status === 'envoye').map((d) => d.channel));
   // Relance téléphonique déjà planifiée (séquence mixte) : pas de second script d'appel.
   if (await db.get(`SELECT 1 FROM outreach_drafts WHERE candidate_id = ? AND channel = 'appel' AND step >= ${CALL_STEP_BASE} AND status IN ('planifie','brouillon','approuve','envoye')`, [candidateId])) sentChannels.add('appel');
   const todo = drafts.filter((d) => !sentChannels.has(d.channel));
+  const segment = c.segment ?? segmentFor(c.naf_code);
+  if (!c.segment) await db.run('UPDATE prospect_candidates SET segment = ? WHERE id = ?', [segment, candidateId]);
   for (const d of todo) {
-    await db.run('INSERT INTO outreach_drafts (candidate_id, company_id, channel, step, recipient, subject, body) VALUES (?, ?, ?, ?, ?, ?, ?)', [candidateId, c.company_id, d.channel, d.step, d.recipient, d.subject, d.body]);
+    await db.run(
+      `INSERT INTO outreach_drafts (candidate_id, company_id, channel, step, recipient, subject, body, segment, campaign, variant, generator, prompt_version, guard_errors, guard_checked_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))`,
+      [candidateId, c.company_id, d.channel, d.step, d.recipient, d.subject, d.body, segment, s.campaign.trim() || null, d.variant ?? null, d.generator, d.promptVersion, guardJson(d.guard)],
+    );
   }
   return todo.length;
 }
@@ -461,6 +659,8 @@ export async function updateDraft(db: Db, id: number, p: { subject?: string | nu
     "UPDATE outreach_drafts SET subject = COALESCE(?, subject), body = COALESCE(?, body), recipient = CASE WHEN ? THEN ? ELSE recipient END, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?",
     [p.subject ?? null, p.body ?? null, p.recipient !== undefined ? 1 : 0, p.recipient?.trim() || null, id],
   );
+  // Texte modifié à la main : nouvelle vérification (le résultat s'affiche dans la carte du message).
+  if (d.candidate_id && (p.subject !== undefined || p.body !== undefined)) await checkDraft(db, id);
 }
 
 export async function discardDraft(db: Db, id: number): Promise<void> {
@@ -551,7 +751,7 @@ export async function promoteCandidate(ctx: Ctx, id: number, opts: { attachTo?: 
 // ---------- Envoi (par vous) et suivi ----------
 
 /** Vous avez envoyé le message (messagerie, LinkedIn ou téléphone) : on l'enregistre et on planifie les relances. */
-export async function markDraftSent(ctx: Ctx, draftId: number, opts: { note?: string } = {}): Promise<void> {
+export async function markDraftSent(ctx: Ctx, draftId: number, opts: { note?: string; via?: 'smtp' | 'manuel' } = {}): Promise<void> {
   const db = ctx.db;
   const d = await db.get<Draft>('SELECT * FROM outreach_drafts WHERE id = ?', [draftId]);
   assert(d && d.candidate_id, 'Message introuvable.');
@@ -565,7 +765,13 @@ export async function markDraftSent(ctx: Ctx, draftId: number, opts: { note?: st
   const s = await getSetting(db, 'prospecting');
   const companyId = c.company_id;
   await db.tx(async (t) => {
-    await t.run("UPDATE outreach_drafts SET status = 'envoye', approved_at = COALESCE(approved_at, strftime('%Y-%m-%dT%H:%M:%fZ','now')), sent_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?", [draftId]);
+    const via = opts.via ?? 'manuel';
+    await t.run(
+      `UPDATE outreach_drafts SET status = 'envoye', approved_at = COALESCE(approved_at, strftime('%Y-%m-%dT%H:%M:%fZ','now')), sent_at = ?,
+         sent_via = ?, smtp_status = ?, smtp_error = NULL, segment = COALESCE(segment, ?), campaign = COALESCE(campaign, ?), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?`,
+      // Heure d'envoi prise sur l'horloge de l'application (plafonds du jour et espacement).
+      [new Date().toISOString(), via, via === 'smtp' ? 'accepte' : null, c.segment ?? segmentFor(c.naf_code), s.campaign.trim() || null, draftId],
+    );
     const label = d.channel === 'email'
       ? (d.step === 0 ? 'Email de prospection envoyé' : d.step === RDV_CONFIRM_STEP ? 'Confirmation de rendez-vous envoyée' : d.step === RDV_REMINDER_STEP ? 'Rappel de rendez-vous envoyé' : `Relance n° ${d.step} envoyée`)
       : d.channel === 'linkedin' ? 'Message LinkedIn envoyé' : d.step >= CALL_STEP_BASE ? 'Appel de relance (après email)' : 'Appel de prospection';
@@ -586,9 +792,15 @@ export async function markDraftSent(ctx: Ctx, draftId: number, opts: { note?: st
       const m = await messageContext(t, c);
       const steps = s.followup_days.slice(0, 2);
       for (let i = 0; i < steps.length; i++) {
-        const due = addDays(today(), steps[i]);
+        // Relances les jours ouvrés seulement.
+        const due = workday(addDays(today(), steps[i]));
         const f = buildFollowUp(m, (i + 1) as 1 | 2, d.subject ?? '', today());
-        await t.run("INSERT INTO outreach_drafts (candidate_id, company_id, channel, step, recipient, subject, body, status, scheduled_for) VALUES (?, ?, 'email', ?, ?, ?, ?, 'planifie', ?)", [c.id, companyId, i + 1, d.recipient, f.subject, f.body, due]);
+        const g = checkMessage(f, guardFactsFor(m, c, 'email', i + 1));
+        await t.run(
+          `INSERT INTO outreach_drafts (candidate_id, company_id, channel, step, recipient, subject, body, status, scheduled_for, segment, campaign, variant, generator, prompt_version, guard_errors, guard_checked_at)
+           VALUES (?, ?, 'email', ?, ?, ?, ?, 'planifie', ?, ?, ?, ?, 'modele', ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))`,
+          [c.id, companyId, i + 1, d.recipient, f.subject, f.body, due, c.segment ?? segmentFor(c.naf_code), s.campaign.trim() || null, `relance-${i + 1}`, TEMPLATE_VERSION, guardJson({ errors: g.errors, fallback: [] })],
+        );
         await createActivity(t, { type: 'relance', title: `Relance prospection n° ${i + 1} : ${displayName(c)}`, company_id: companyId, due_at: `${due}T09:00:00`, notes: "Le message de relance est prêt dans l'agent de prospection (onglet Messages)." });
       }
       // Séquence mixte : relances téléphoniques après l'email (si un numéro est connu).
@@ -612,13 +824,21 @@ export async function markDraftSent(ctx: Ctx, draftId: number, opts: { note?: st
   });
 }
 
-/** Relances arrivées à échéance : elles passent dans la file de validation. */
+/**
+ * Relances arrivées à échéance : elles passent dans la file de validation.
+ * Envois suspendus : seuls les messages de rendez-vous passent. Jamais de relance
+ * après une réponse, un rebond ou une opposition reçus dans la boîte mail.
+ */
 export async function releaseDueFollowUps(db: Db, todayIso = today()): Promise<number> {
+  const s = await getSetting(db, 'prospecting');
+  const stepFilter = s.sending_paused ? `AND outreach_drafts.step IN (${RDV_CONFIRM_STEP}, ${RDV_REMINDER_STEP})` : '';
   return (await db.run(
     `UPDATE outreach_drafts SET status = 'brouillon', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-     WHERE status = 'planifie' AND scheduled_for <= ? AND EXISTS (
+     WHERE status = 'planifie' AND scheduled_for <= ? ${stepFilter} AND EXISTS (
        SELECT 1 FROM prospect_candidates c WHERE c.id = outreach_drafts.candidate_id AND c.status = 'ajoute_crm'
-         AND (c.outcome IS NULL OR (outreach_drafts.step IN (${RDV_CONFIRM_STEP}, ${RDV_REMINDER_STEP}) AND c.outcome IN ('rdv','interesse'))))`,
+         AND (c.outcome IS NULL OR (outreach_drafts.step IN (${RDV_CONFIRM_STEP}, ${RDV_REMINDER_STEP}) AND c.outcome IN ('rdv','interesse'))))
+       AND (outreach_drafts.step IN (${RDV_CONFIRM_STEP}, ${RDV_REMINDER_STEP}) OR NOT EXISTS (
+         SELECT 1 FROM inbox_messages im WHERE im.candidate_id = outreach_drafts.candidate_id AND im.kind IN ('reponse','pas_interesse','stop','rebond')))`,
     [todayIso],
   )).changes;
 }
@@ -647,6 +867,13 @@ export async function recordReply(ctx: Ctx, candidateId: number, kind: ReplyKind
   await db.tx(async (t) => {
     await cancelPending(t, candidateId);
     await t.run("UPDATE prospect_candidates SET outcome = ?, outcome_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), last_contact_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?", [kind, candidateId]);
+    await trackOutcome(t, candidateId, {
+      replied: true,
+      sentiment: kind === 'interesse' || kind === 'rdv' ? 'positif' : 'negatif',
+      humanSentiment: true,
+      optedOut: kind === 'stop',
+      meetingAt: kind === 'rdv' ? opts.rdvAt : undefined,
+    });
     if (!companyId) return;
     if (kind === 'interesse') {
       await createActivity(t, { type: 'note', title: 'Réponse positive à la prospection', notes: opts.note ?? null, company_id: companyId });
@@ -787,12 +1014,21 @@ export async function rewritePendingEmails(db: Db, opts: { ctx?: Ctx; onAiSkip?:
         if (ai?.skipped && ai.skipped !== 'IA désactivée') opts.onAiSkip?.(ai.skipped);
         ({ subject, body } = buildEmail(m) as { subject: string; body: string });
       }
-      await db.run("UPDATE outreach_drafts SET subject = ?, body = ?, status = 'brouillon', approved_at = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?", [subject, body, d.id]);
+      await db.run("UPDATE outreach_drafts SET subject = ?, body = ?, status = 'brouillon', approved_at = NULL, generator = ?, prompt_version = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?", [subject, body, ai?.texts ? 'ia' : 'modele', ai?.texts ? AI_PROMPT_VERSION : TEMPLATE_VERSION, d.id]);
+      const g = await checkDraft(db, d.id);
+      if (!g.ok && ai?.texts) {
+        // Texte de l'IA refusé : modèle intégré à la place.
+        const t = buildEmail(m);
+        await db.run("UPDATE outreach_drafts SET subject = ?, body = ?, generator = 'modele_secours', prompt_version = ?, variant = ?, guard_errors = ? WHERE id = ?", [t.subject, t.body, TEMPLATE_VERSION, t.variant ?? null, JSON.stringify({ errors: [], fallback: g.errors }), d.id]);
+        const g2 = await checkDraft(db, d.id);
+        void g2;
+      }
       out.first++;
     } else {
       const first = await db.get<{ subject: string | null }>("SELECT subject FROM outreach_drafts WHERE candidate_id = ? AND channel = 'email' AND step = 0 AND status = 'envoye' ORDER BY sent_at DESC LIMIT 1", [c.id]);
       const f = buildFollowUp(m, d.step as 1 | 2, first?.subject ?? (d.subject ?? '').replace(/^re\s*:\s*/i, ''), today());
       await db.run("UPDATE outreach_drafts SET subject = ?, body = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?", [f.subject, f.body, d.id]);
+      await checkDraft(db, d.id);
       out.followUps++;
     }
   }

@@ -7,7 +7,7 @@
 import type { Ctx } from '../context';
 import { BusinessError, assert } from '../context';
 import { getAllSettings } from '../settings';
-import { FINDINGS, SEVERITY_ORDER, loadAudit, type AuditData, type Finding, type FindingCategory, type Severity } from './audit';
+import { FINDINGS, SEVERITY_ORDER, exploitableFindings, loadAudit, type AuditData, type Finding, type FindingCategory, type Severity } from './audit';
 import { getCandidate } from './candidates';
 import { displayName, titleCase } from './sirene';
 import { bytesToBase64 } from '@/lib/crypto';
@@ -105,16 +105,19 @@ export async function buildAuditReport(ctx: Ctx, candidateId: number): Promise<R
   const s = await getAllSettings(ctx.db);
   let google: { rating?: number | null; reviews?: number | null } | null = null;
   try { google = JSON.parse(c.extra ?? '{}')?.google ?? null; } catch { google = null; }
-  const findings = [...a.findings].sort((x, y) => SEVERITY_ORDER[y.severity] - SEVERITY_ORDER[x.severity]);
+  // Seuls les constats confirmés d'un site confirmé figurent dans un document remis au prospect.
+  if (c.site_state !== 'confirme' && !(c.no_site_confirmed_at && a.findings.some((f) => f.code === 'no_website'))) {
+    throw new BusinessError("Site non confirmé : confirmez d'abord le site (ou l'absence de site) dans la fiche du prospect avant de produire un audit à lui remettre.");
+  }
+  const findings = exploitableFindings(a.findings, c.site_state === 'confirme' ? 'confirme' : c.no_site_confirmed_at ? 'confirme' : null).sort((x, y) => SEVERITY_ORDER[y.severity] - SEVERITY_ORDER[x.severity]);
   const themes = THEMES.map((t) => ({ label: t.label, score: themeScore(findings, t.categories) }));
   const score = Math.round(themes.reduce((n, t) => n + t.score, 0) / themes.length);
-  const verdict = score >= 80 ? 'Bonne base : quelques optimisations suffiront à gagner en visibilité.' : score >= 55 ? 'Des points importants freinent votre visibilité et vos demandes de contact.' : 'Votre présence en ligne vous fait aujourd\'hui perdre des clients : des actions prioritaires s\'imposent.';
+  const verdict = score >= 80 ? 'Bonne base : quelques optimisations suffiront à gagner en visibilité.' : score >= 55 ? 'Des points importants freinent votre visibilité et vos demandes de contact.' : 'Plusieurs améliorations simples peuvent renforcer votre visibilité et faciliter les demandes de contact.';
   const d = a.data;
   const figures: { label: string; value: string }[] = [];
   if (d) {
-    if (d.response_ms) figures.push({ label: 'Temps de réponse du serveur', value: `${Math.round(d.response_ms)} ms` });
     if (d.bytes) figures.push({ label: 'Poids de la page d\'accueil', value: `${(d.bytes / 1024 / 1024).toFixed(1).replace('.', ',')} Mo` });
-    if (d.word_count) figures.push({ label: 'Texte sur la page d\'accueil', value: `${d.word_count} mots` });
+    if (d.word_count && !d.partial) figures.push({ label: 'Texte sur la page d\'accueil', value: `${d.word_count} mots` });
     if (d.pagespeed?.performance != null) figures.push({ label: 'Performance mobile (Google)', value: `${d.pagespeed.performance}/100` });
     if (d.pagespeed?.seo != null) figures.push({ label: 'Référencement de base (Google)', value: `${d.pagespeed.seo}/100` });
     if (d.pagespeed?.lcp_ms != null) figures.push({ label: 'Affichage du contenu principal', value: `${(d.pagespeed.lcp_ms / 1000).toFixed(1).replace('.', ',')} s` });
@@ -129,7 +132,8 @@ export async function buildAuditReport(ctx: Ctx, candidateId: number): Promise<R
     score,
     verdict,
     themes,
-    strengths: strengthsOf(d, findings, google),
+    // Points forts : seulement si rien (même non confirmé) ne les contredit, et jamais sur un audit partiel.
+    strengths: d?.partial ? [] : strengthsOf(d, a.findings, google),
     issues: findings.filter((f) => FINDINGS[f.code]).slice(0, 8).map((f) => ({
       severity: f.severity, title: FINDINGS[f.code].label, why: `${cap(FINDINGS[f.code].pitch)}.`, advice: ADVICE[f.code] ?? '', evidence: f.evidence ?? undefined,
     })),
@@ -165,8 +169,9 @@ export async function hasAudit(ctx: Ctx, candidateId: number): Promise<boolean> 
 
 /** Envoie le premier email avec l'audit PDF en pièce jointe et le range dans les documents du client. */
 export async function sendDraftWithAudit(ctx: Ctx, draftId: number): Promise<import('./smtp').SendResult> {
-  const d = await ctx.db.get<{ candidate_id: number }>('SELECT candidate_id FROM outreach_drafts WHERE id = ?', [draftId]);
+  const d = await ctx.db.get<{ candidate_id: number; step: number }>('SELECT candidate_id, step FROM outreach_drafts WHERE id = ?', [draftId]);
   assert(d, 'Message introuvable.');
+  if (d.step === 0) throw new BusinessError("Pas de pièce jointe dans un premier email : l'audit peut être envoyé plus tard, à la demande du prospect.");
   const { bytes, filename, model } = await renderAuditPdf(ctx, d.candidate_id);
   const { sendDraftBySmtp } = await import('./smtp');
   const res = await sendDraftBySmtp(ctx, draftId, { attachments: [{ filename, content_b64: bytesToBase64(bytes), mime: 'application/pdf' }] });

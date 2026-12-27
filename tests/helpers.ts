@@ -29,3 +29,16 @@ export const clientInput = {
   phone: '04 78 00 00 00',
   siren: '552100554',
 };
+
+/**
+ * Tests d'envoi (services simulés, aucun email réel) : envois réactivés, sans
+ * espacement, horloge fixée un mercredi à 10 h (jours ouvrés), lecture IMAP
+ * simulée configurée (vérification des réponses avant relance).
+ */
+export async function allowTestSending(db: Db, opts: { imap?: boolean; at?: string } = {}): Promise<void> {
+  const { vi } = await import('vitest');
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date(opts.at ?? '2026-12-23T10:00:00'));
+  await patchSetting(db, 'prospecting', { sending_paused: false, send_spacing_seconds: 0 });
+  if (opts.imap !== false) await patchSetting(db, 'email', { imap_enabled: true, imap_host: 'imap.ionos.fr' });
+}

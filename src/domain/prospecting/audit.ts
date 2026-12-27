@@ -8,7 +8,7 @@ import type { Db } from '@/lib/db';
 import type { Ctx } from '../context';
 import type { ProspectingSettings } from '../settings';
 import { agentFetch } from './net';
-import { detectCms, outdatedCms, parseRobots, robotsAllows, parseHtml } from './html';
+import { detectCms, jsDependence, outdatedCms, parseRobots, robotsAllows, parseHtml } from './html';
 import type { FetchedPage } from './website';
 
 export type FindingCategory = 'seo' | 'technique' | 'performance' | 'mobile' | 'securite' | 'legal' | 'contenu';
@@ -47,7 +47,7 @@ export const FINDINGS: Record<string, FindingDef> = {
   no_structured_data: { category: 'seo', severity: 'info', label: 'Pas de données structurées', pitch: 'vos informations (adresse, horaires, avis) ne sont pas balisées pour Google', service: 'Optimisation SEO' },
   no_canonical: { category: 'seo', severity: 'info', label: 'Balise canonical absente', pitch: 'des doublons de pages peuvent gêner votre référencement', service: 'Optimisation SEO' },
   no_lang: { category: 'seo', severity: 'info', label: 'Langue de la page non déclarée', pitch: 'la langue de votre site n\'est pas déclarée', service: 'Optimisation SEO' },
-  old_copyright: { category: 'contenu', severity: 'important', label: 'Site visiblement non mis à jour', pitch: 'votre site semble ne plus avoir été mis à jour depuis plusieurs années', service: 'Refonte du site' },
+  old_copyright: { category: 'contenu', severity: 'info', label: 'Mention de copyright ancienne', pitch: "la mention de copyright de votre site indique une année ancienne (simple détail à actualiser)", service: 'Refonte du site' },
   outdated_cms: { category: 'securite', severity: 'important', label: 'CMS ancien (failles de sécurité possibles)', pitch: 'votre site tourne sur une version ancienne de son logiciel, exposée aux failles de sécurité', service: 'Maintenance et sécurité' },
   site_builder: { category: 'technique', severity: 'info', label: 'Site réalisé avec un outil en ligne', pitch: 'votre site est construit avec un outil en ligne qui limite le référencement et les évolutions', service: 'Refonte du site' },
   no_contact: { category: 'contenu', severity: 'important', label: 'Ni formulaire ni email de contact', pitch: "il n'est pas simple de vous contacter depuis votre site (ni formulaire ni email visible)", service: 'Refonte du site' },
@@ -61,6 +61,18 @@ export const FINDINGS: Record<string, FindingDef> = {
 
 export const SEVERITY_ORDER: Record<Severity, number> = { critique: 4, important: 3, mineur: 2, info: 1 };
 
+/**
+ * Fiabilité d'un constat :
+ * - confirme : mesuré ou lu directement (balise présente ou absente du HTML servi, PageSpeed mobile…) ;
+ * - probable : déduit (texte, ville du siège…) ;
+ * - non_confirme : mesure inadaptée (lenteur mesurée une fois depuis votre connexion), indice faible
+ *   (année de copyright) ou audit partiel (site affiché par JavaScript).
+ * Seuls les constats « confirme » d'un site confirmé peuvent servir dans un message commercial.
+ */
+export type FindingConfidence = 'confirme' | 'probable' | 'non_confirme';
+
+export const CONFIDENCE_LABELS: Record<FindingConfidence, string> = { confirme: 'confirmé', probable: 'probable', non_confirme: 'non confirmé' };
+
 export interface Finding {
   code: string;
   category: FindingCategory;
@@ -68,6 +80,36 @@ export interface Finding {
   message: string;
   evidence?: string;
   service: string;
+  /** Page où le constat a été fait. */
+  url?: string | null;
+  /** Date du constat (ISO). */
+  observed_at?: string | null;
+  /** NULL pour les constats antérieurs à cette information : inconnue, donc non exploitable. */
+  confidence?: FindingConfidence | null;
+}
+
+/** Constats dont la mesure ne permet jamais d'affirmer quoi que ce soit au prospect. */
+const NEVER_CONFIRMED = new Set(['slow_server', 'heavy_page', 'old_copyright']);
+/** Constats déduits (indices), jamais certains. */
+const INFERRED = new Set(['no_local_signal', 'no_legal', 'no_contact', 'no_cookie_consent', 'thin_content', 'img_alt']);
+/** Constats qui portent sur le contenu affiché : faux si la page est construite par JavaScript. */
+const RENDERED_CONTENT = new Set(['thin_content', 'no_h1', 'many_h1', 'no_contact', 'no_legal', 'img_alt', 'no_local_signal', 'no_structured_data', 'no_og', 'no_canonical', 'no_cookie_consent']);
+
+/** Fiabilité d'un constat d'audit selon sa nature et l'état de l'audit. */
+export function findingConfidence(code: string, opts: { partial: boolean }): FindingConfidence {
+  if (NEVER_CONFIRMED.has(code)) return 'non_confirme';
+  if (opts.partial && RENDERED_CONTENT.has(code)) return 'non_confirme';
+  if (INFERRED.has(code)) return 'probable';
+  return 'confirme';
+}
+
+/**
+ * Constats utilisables dans un message commercial : confirmés, sur un site confirmé.
+ * Les constats sans niveau de confiance connu (audits antérieurs) ne sont jamais utilisés.
+ */
+export function exploitableFindings<T extends Pick<Finding, 'confidence'>>(findings: T[], siteState: string | null | undefined): T[] {
+  if (siteState !== 'confirme') return [];
+  return findings.filter((f) => f.confidence === 'confirme');
 }
 
 export interface AuditData {
@@ -90,6 +132,8 @@ export interface AuditData {
   robots: boolean | null;
   pagespeed: { performance: number | null; seo: number | null; accessibility: number | null; lcp_ms: number | null; cls: number | null } | null;
   pagespeed_error?: string;
+  /** Audit partiel (contenu affiché par JavaScript, non lu) : raison. */
+  partial?: string | null;
   social: { facebook?: string; instagram?: string; linkedin?: string };
 }
 
@@ -102,10 +146,11 @@ const ANALYTICS = /googletagmanager\.com|google-analytics\.com|gtag\(|analytics\
 const CONSENT = /tarteaucitron|cookiebot|axeptio|didomi|onetrust|cookieyes|complianz|cookie-law-info|cookie-notice|iubenda|quantcast|klaro|orejime|cmplz|cookie_consent|consentmanager|termly|usercentrics|borlabs|moove_gdpr|gdpr-cookie|rgpd/i;
 
 /** Analyse la page d'accueil (et pages complémentaires) déjà téléchargées. Pure : sans réseau. */
-export function analysePages(home: FetchedPage, extra: FetchedPage[], ctx: { city: string | null; todayYear: number; httpsRedirect: boolean | null; sitemap: boolean | null }): { findings: Finding[]; data: Omit<AuditData, 'pagespeed' | 'sitemap' | 'robots'> } {
+export function analysePages(home: FetchedPage, extra: FetchedPage[], ctx: { city: string | null; todayYear: number; httpsRedirect: boolean | null; sitemap: boolean | null; now?: string }): { findings: Finding[]; data: Omit<AuditData, 'pagespeed' | 'sitemap' | 'robots'>; partial: string | null } {
   const p = home.page;
   const f: Finding[] = [];
   const url = home.res.url;
+  const partial = jsDependence(p);
   const https = url.startsWith('https://');
   if (home.res.status >= 400) f.push(finding('site_down', `code ${home.res.status}`));
   if (!https) f.push(finding('no_https', url));
@@ -151,7 +196,14 @@ export function analysePages(home: FetchedPage, extra: FetchedPage[], ctx: { cit
     if (!social.instagram && /instagram\.com\//i.test(l.href)) social.instagram = l.href;
     if (!social.linkedin && /linkedin\.com\/(company|in)\//i.test(l.href)) social.linkedin = l.href;
   }
+  const at = ctx.now ?? new Date().toISOString();
+  for (const x of f) {
+    x.url = x.url ?? url;
+    x.observed_at = at;
+    x.confidence = findingConfidence(x.code, { partial: !!partial });
+  }
   return {
+    partial,
     findings: f,
     data: {
       url: home.url,
@@ -283,11 +335,13 @@ export async function auditSite(ctx: Ctx, home: FetchedPage, legal: FetchedPage 
     const r = await pageSpeed(ctx, home.res.url, s.pagespeed_api_key.trim());
     ps = r.data;
     psErr = r.error;
-    if (ps?.performance != null && ps.performance < 50) findings.push(finding('psi_perf_low', `${ps.performance}/100 sur mobile`));
-    if (ps?.seo != null && ps.seo < 80) findings.push(finding('psi_seo_low', `${ps.seo}/100`));
+    const at = new Date().toISOString();
+    const psi = (code: string, evidence: string): Finding => ({ ...finding(code, evidence), url: home.res.url, observed_at: at, confidence: 'confirme' });
+    if (ps?.performance != null && ps.performance < 50) findings.push(psi('psi_perf_low', `${ps.performance}/100 sur mobile (PageSpeed)${ps.lcp_ms != null ? `, affichage principal en ${(ps.lcp_ms / 1000).toFixed(1)} s` : ''}`));
+    if (ps?.seo != null && ps.seo < 80) findings.push(psi('psi_seo_low', `${ps.seo}/100 (PageSpeed)`));
   }
   findings.sort((a, b) => SEVERITY_ORDER[b.severity] - SEVERITY_ORDER[a.severity]);
-  return { findings, data: { ...base.data, sitemap, robots: robotsRes ? robotsRes.status === 200 : null, pagespeed: ps, pagespeed_error: psErr } };
+  return { findings, data: { ...base.data, sitemap, robots: robotsRes ? robotsRes.status === 200 : null, pagespeed: ps, pagespeed_error: psErr, partial: base.partial } };
 }
 
 export async function saveAudit(db: Db, candidateId: number, a: AuditResult | null, noSiteUrl?: string): Promise<number> {
@@ -297,12 +351,10 @@ export async function saveAudit(db: Db, candidateId: number, a: AuditResult | nu
     const findings = a?.findings ?? [finding('no_website')];
     const d = a?.data;
     const r = await t.run(
-      'INSERT INTO site_audits (candidate_id, url, final_url, http_status, https, response_ms, cms, mobile_viewport, data, pagespeed) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-      [candidateId, d?.url ?? noSiteUrl ?? '', d?.final_url ?? null, d?.http_status ?? null, d ? (d.https ? 1 : 0) : null, d?.response_ms ?? null, d?.cms ?? null, d ? (d.mobile_viewport ? 1 : 0) : null, JSON.stringify(d ?? {}), d?.pagespeed ? JSON.stringify(d.pagespeed) : null],
+      'INSERT INTO site_audits (candidate_id, url, final_url, http_status, https, response_ms, cms, mobile_viewport, data, pagespeed, partial, partial_reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      [candidateId, d?.url ?? noSiteUrl ?? '', d?.final_url ?? null, d?.http_status ?? null, d ? (d.https ? 1 : 0) : null, d?.response_ms ?? null, d?.cms ?? null, d ? (d.mobile_viewport ? 1 : 0) : null, JSON.stringify(d ?? {}), d?.pagespeed ? JSON.stringify(d.pagespeed) : null, d ? (d.partial ? 1 : 0) : null, d?.partial ?? null],
     );
-    for (const f of findings) {
-      await t.run('INSERT INTO audit_findings (audit_id, code, category, severity, message, evidence, service) VALUES (?, ?, ?, ?, ?, ?, ?)', [r.lastInsertId, f.code, f.category, f.severity, f.message, f.evidence ?? null, f.service]);
-    }
+    for (const f of findings) await insertFinding(t, r.lastInsertId, f);
     return r.lastInsertId;
   });
 }
@@ -311,15 +363,20 @@ export async function saveAudit(db: Db, candidateId: number, a: AuditResult | nu
 export async function addFindings(db: Db, candidateId: number, findings: Finding[]): Promise<void> {
   const a = await db.get<{ id: number }>('SELECT id FROM site_audits WHERE candidate_id = ? ORDER BY id DESC LIMIT 1', [candidateId]);
   if (!a) return;
-  for (const f of findings) {
-    await db.run('INSERT INTO audit_findings (audit_id, code, category, severity, message, evidence, service) VALUES (?, ?, ?, ?, ?, ?, ?)', [a.id, f.code, f.category, f.severity, f.message, f.evidence ?? null, f.service]);
-  }
+  for (const f of findings) await insertFinding(db, a.id, f);
+}
+
+async function insertFinding(db: Db, auditId: number, f: Finding): Promise<void> {
+  await db.run(
+    'INSERT INTO audit_findings (audit_id, code, category, severity, message, evidence, service, url, observed_at, confidence) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    [auditId, f.code, f.category, f.severity, f.message, f.evidence ?? null, f.service, f.url ?? null, f.observed_at ?? null, f.confidence ?? null],
+  );
 }
 
 export async function loadAudit(db: Db, candidateId: number): Promise<{ audit: any; data: AuditData | null; findings: Finding[] } | null> {
   const audit = await db.get<any>('SELECT * FROM site_audits WHERE candidate_id = ? ORDER BY id DESC LIMIT 1', [candidateId]);
   if (!audit) return null;
-  const findings = await db.all<Finding>('SELECT code, category, severity, message, evidence, service FROM audit_findings WHERE audit_id = ? ORDER BY id', [audit.id]);
+  const findings = await db.all<Finding>('SELECT code, category, severity, message, evidence, service, url, observed_at, confidence FROM audit_findings WHERE audit_id = ? ORDER BY id', [audit.id]);
   let data: AuditData | null = null;
   try {
     const d = JSON.parse(audit.data);
