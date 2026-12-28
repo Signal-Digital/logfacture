@@ -288,6 +288,8 @@ export interface ThreadDetail {
   /** Messages préparés non envoyés (hors réponse), le plus ancien d'abord. */
   pending: Draft[];
   call: Draft | null;
+  /** Relances, appels et emails à faire (activités dues aujourd'hui ou en retard). */
+  tasks: { id: number; type: string; title: string; dueAt: string | null; notes: string | null }[];
   rdvProposal: RdvProposal | null;
   stopped: boolean;
   snoozedUntil: string | null;
@@ -358,6 +360,14 @@ export async function threadDetail(db: Db, key: string, opts: { now?: Date } = {
     ? await db.all<Draft>("SELECT * FROM outreach_drafts WHERE candidate_id = ? AND channel <> 'appel' AND status IN ('brouillon','approuve') AND step <> 30 ORDER BY step = 0 DESC, id", [id])
     : [];
   const call = isCand ? (await db.get<Draft>("SELECT * FROM outreach_drafts WHERE candidate_id = ? AND channel = 'appel' AND status IN ('brouillon','approuve','planifie') ORDER BY CASE status WHEN 'planifie' THEN 1 ELSE 0 END, scheduled_for, id LIMIT 1", [id])) ?? null : null;
+  const nowD = opts.now ?? new Date();
+  const tasks = companyId
+    ? (await db.all<{ id: number; type: string; title: string; due_at: string | null; notes: string | null }>(
+      `SELECT id, type, title, due_at, notes FROM activities WHERE company_id = ? AND type IN ('relance','appel','email') AND status IN ('a_faire','en_cours')
+          AND due_at IS NOT NULL AND substr(due_at, 1, 10) <= ? AND title NOT LIKE 'Relance prospection%' ORDER BY due_at, id`,
+      [companyId, toLocalIsoDate(nowD)],
+    )).map((t) => ({ id: t.id, type: t.type, title: t.title, dueAt: t.due_at, notes: t.notes }))
+    : [];
   const opportunities = companyId
     ? (await db.all<{ id: number; title: string; amount_cents: number; amount_known: number | null; stage: string }>(
       "SELECT o.id, o.title, o.amount_cents, o.amount_known, s.name AS stage FROM opportunities o JOIN pipeline_stages s ON s.id = o.stage_id WHERE o.company_id = ? AND o.status = 'open' AND o.archived_at IS NULL ORDER BY o.id DESC",
@@ -376,7 +386,7 @@ export async function threadDetail(db: Db, key: string, opts: { now?: Date } = {
     phone: cand?.phone ?? primary?.phone ?? company?.phone ?? null,
     score: cand ? cand.score_v2 ?? cand.score : null,
     campaign: camp?.name ?? null, campaignId: cand?.campaign_id ?? null,
-    inCrm: !!companyId, optedOut, opportunities, timeline, reply, replyDraft, pending, call, rdvProposal,
+    inCrm: !!companyId, optedOut, opportunities, timeline, reply, replyDraft, pending, call, tasks, rdvProposal,
     stopped: !!reply && hasPlanned,
     snoozedUntil: st?.snoozed_until ?? null, doneAt: st?.done_at ?? null,
   };
