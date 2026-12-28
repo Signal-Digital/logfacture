@@ -30,6 +30,7 @@ import { CALL_OUTCOMES, logCall, type CallOutcome } from '@/domain/prospecting/c
 import { setActivityStatus } from '@/domain/activities';
 import { mailtoLink } from '@/domain/emails';
 import { formatEuro } from '@/lib/format';
+import { TEMPLATE_VARS, emailSignature, fillTemplate, listMessageTemplates, removeMessageTemplate, restoreDefaultTemplates, saveMessageTemplate, type MessageTemplate } from '@/domain/v2/messageTemplates';
 import { MOD_LABEL } from '../../../shell/modules';
 import './messagerie.css';
 
@@ -113,7 +114,7 @@ export function MessageriePage({ defaultQueue = 'prioritaires' }: { defaultQueue
                   );
                 })}
                 <div className="v-nav-g msg-nav-g msg-nav-tools">Outils</div>
-                <Link className="v-nav-i" to="/parametres/email" title="Modèles et signature des emails"><StickyNote size={16} aria-hidden="true" /><span>Modèles et signature</span></Link>
+                <TemplatesNavItem />
                 <Link className="v-nav-i" to="/messagerie/ancienne" title="Interface précédente de la messagerie (ancienne interface)"><History size={16} aria-hidden="true" /><span>Interface précédente</span></Link>
               </nav>
 
@@ -531,6 +532,8 @@ function ReplyComposer({ d }: { d: ThreadDetail }) {
   const ed = useDraftEditor(draft);
   const [rdvOpen, setRdvOpen] = useState(false);
   const [rdvHidden, setRdvHidden] = useState(false);
+  const [tplName, setTplName] = useState<string | null>(null);
+  useEffect(() => setTplName(null), [draft?.id, draft?.updated_at]);
   const aiOn = !!settings.ai?.enabled && !!ctx.services;
   const prepare = async (fresh: boolean) => {
     const skips: string[] = [];
@@ -556,7 +559,9 @@ function ReplyComposer({ d }: { d: ThreadDetail }) {
         <b className="v-sm v-nw">Votre réponse</b>
         {draft && <Pill tone={draft.generator === 'ia' ? 'acc' : undefined}>{GENERATOR[draft.generator ?? 'modele'] ?? 'Modèle'}</Pill>}
         {cat && <span className="v-cap v-faint v-ell">· {cat.label}</span>}
+        {tplName && <Pill>Modèle : {tplName} · sans IA</Pill>}
         <span className="v-sp" />
+        {draft && <TemplateMenus d={d} ed={ed} onApplied={setTplName} />}
         {!rdvOpen && d.candidateId && !(d.rdvProposal && !rdvHidden) && <Button size="sm" variant="ghost" icon={<CalendarPlus size={14} aria-hidden="true" />} onClick={() => setRdvOpen(true)}>Créer un rendez-vous</Button>}
       </div>
       {!draft ? (
@@ -791,5 +796,111 @@ export function LegacyMessagerieHub({ children, current }: { children: ReactNode
       </nav>
       {children}
     </>
+  );
+}
+
+// ---------------------------------------------------------------- Modèles et signature (S-30)
+
+type Editor = ReturnType<typeof useDraftEditor>;
+
+/** Menus « Modèles » et « Signature » du compositeur : ne font que pré-remplir l'éditeur, rien n'est envoyé. */
+function TemplateMenus({ d, ed, onApplied }: { d: ThreadDetail; ed: Editor; onApplied: (name: string) => void }) {
+  const { confirm, toast } = useApp();
+  const nav = useNavigate();
+  const tpls = useQ('messagerie', ['modeles'], (c) => listMessageTemplates(c.db));
+  const sig = useQ('messagerie', ['signature'], (c) => emailSignature(c.db));
+  const subjectIn = d.reply?.subject ?? [...d.timeline].reverse().find((t) => t.dir === 'in')?.title ?? '';
+  const apply = async (t: MessageTemplate) => {
+    if (ed.body.trim() && !(await confirm({ title: 'Remplacer le texte ?', message: `Le texte actuel de la réponse sera remplacé par le modèle « ${t.name} ». Il n’est pas encore enregistré.`, confirmLabel: 'Remplacer' }))) return;
+    const ctx = { contact: d.contact, entreprise: d.name, sujet: subjectIn, signature: sig.data ?? '' };
+    const subj = fillTemplate(t.subject, ctx);
+    ed.setSubject(subj || ed.subject);
+    ed.setBody(fillTemplate(t.body, ctx));
+    onApplied(t.name);
+  };
+  const insertSig = () => {
+    const s = (sig.data ?? '').trim();
+    if (!s) { toast('Aucune signature : renseignez-la dans Paramètres › Email.', 'info'); return; }
+    if (ed.body.includes(s)) { toast('La signature est déjà dans le texte.', 'info'); return; }
+    ed.setBody(`${ed.body.trimEnd()}\n\n${s}`);
+  };
+  return (
+    <>
+      <Menu label="Modèles de réponse" width={280} trigger={(p) => <Button size="sm" variant="ghost" icon={<StickyNote size={14} aria-hidden="true" />} {...p}>Modèles</Button>}>
+        {(close) => (<>
+          <div className="v-pop-h">Pré-remplir avec un modèle (sans IA)</div>
+          {(tpls.data ?? []).map((t) => <MenuItem key={t.id} onSelect={() => { close(); void apply(t); }}>{t.name}</MenuItem>)}
+          {tpls.data && !tpls.data.length && <div className="v-pop-h v-faint">Aucun modèle : ajoutez-en dans « Modèles et signature ».</div>}
+        </>)}
+      </Menu>
+      <Menu label="Signature" width={240} trigger={(p) => <Button size="sm" variant="ghost" {...p}>Signature</Button>}>
+        {(close) => (<>
+          <MenuItem onSelect={() => { close(); insertSig(); }}>Insérer la signature</MenuItem>
+          <MenuItem onSelect={() => { close(); nav('/parametres/email'); }}>Modifier la signature…</MenuItem>
+        </>)}
+      </Menu>
+    </>
+  );
+}
+
+function TemplatesNavItem() {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" className="v-nav-i" title="Modèles de réponse et signature des emails" onClick={() => setOpen(true)}><StickyNote size={16} aria-hidden="true" /><span>Modèles et signature</span></button>
+      {open && <TemplatesDialog onClose={() => setOpen(false)} />}
+    </>
+  );
+}
+
+function TemplatesDialog({ onClose }: { onClose: () => void }) {
+  const { ctx, run, confirm } = useApp();
+  const tpls = useQ('messagerie', ['modeles'], (c) => listMessageTemplates(c.db));
+  const sig = useQ('messagerie', ['signature'], (c) => emailSignature(c.db));
+  const [edit, setEdit] = useState<{ id?: string; name: string; subject: string; body: string } | null>(null);
+  const INVT = { invalidate: ['messagerie'] as 'messagerie'[] };
+  const save = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!edit) return;
+    const ok = await run(() => saveMessageTemplate(ctx.db, edit), 'Modèle enregistré', INVT);
+    if (ok) setEdit(null);
+  };
+  return (
+    <Dialog title="Modèles et signature" onClose={onClose} size="lg" footer={<Button onClick={onClose}>Fermer</Button>}>
+      {edit ? (
+        <form onSubmit={save} aria-label={edit.id ? 'Modifier le modèle' : 'Nouveau modèle'}>
+          <div className="v-field"><label htmlFor="tpl-n">Nom du modèle</label><input id="tpl-n" className="v-input" value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} required maxLength={80} /></div>
+          <div className="v-field"><label htmlFor="tpl-s">Objet</label><input id="tpl-s" className="v-input" value={edit.subject} onChange={(e) => setEdit({ ...edit, subject: e.target.value })} maxLength={200} /></div>
+          <div className="v-field"><label htmlFor="tpl-b">Texte</label><textarea id="tpl-b" className="v-textarea" rows={8} value={edit.body} onChange={(e) => setEdit({ ...edit, body: e.target.value })} required maxLength={5000} /></div>
+          <p className="v-sm v-faint">Variables : {TEMPLATE_VARS.map((v) => `{${v}}`).join(', ')}. Une variable sans valeur est retirée du texte.</p>
+          <div className="v-row" style={{ gap: 8, justifyContent: 'flex-end' }}>
+            <Button onClick={() => setEdit(null)}>Annuler</Button>
+            <Button type="submit" variant="primary">Enregistrer le modèle</Button>
+          </div>
+        </form>
+      ) : (
+        <>
+          <ul className="msg-tpl-list" aria-label="Modèles de réponse">
+            {(tpls.data ?? []).map((t) => (
+              <li key={t.id} className="v-row" style={{ gap: 8 }}>
+                <span className="v-sp" style={{ flex: 1 }}><b>{t.name}</b>{t.builtin && <span className="v-faint v-sm"> · fourni</span>}<br /><span className="v-faint v-sm">{t.body.slice(0, 90)}{t.body.length > 90 ? '…' : ''}</span></span>
+                <Button size="sm" onClick={() => setEdit({ id: t.id, name: t.name, subject: t.subject, body: t.body })} aria-label={`Modifier le modèle « ${t.name} »`}>Modifier</Button>
+                <Button size="sm" variant="ghost" aria-label={`Retirer le modèle « ${t.name} »`} onClick={async () => {
+                  if (await confirm({ title: 'Retirer ce modèle ?', message: `« ${t.name} » ne sera plus proposé. Les réponses déjà rédigées ou envoyées ne changent pas.${t.builtin ? ' Un modèle fourni peut être rétabli.' : ''}`, confirmLabel: 'Retirer', danger: true }))
+                    await run(() => removeMessageTemplate(ctx.db, t.id), 'Modèle retiré', INVT);
+                }}>Retirer</Button>
+              </li>
+            ))}
+          </ul>
+          <div className="v-row" style={{ gap: 8, marginTop: 12 }}>
+            <Button variant="primary" onClick={() => setEdit({ name: '', subject: 'Re : {sujet}', body: 'Bonjour {prenom},\n\n\n\n{signature}' })}>Nouveau modèle</Button>
+            <Button variant="ghost" onClick={() => void run(() => restoreDefaultTemplates(ctx.db), 'Modèles fournis rétablis', INVT)}>Rétablir les modèles fournis</Button>
+          </div>
+          <h3 className="v-sm" style={{ marginTop: 16 }}>Signature</h3>
+          <pre className="v-sm msg-sig-prev">{sig.data?.trim() || 'Aucune signature.'}</pre>
+          <Link to="/parametres/email" onClick={onClose}>Modifier la signature dans Paramètres › Email</Link>
+        </>
+      )}
+    </Dialog>
   );
 }

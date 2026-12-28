@@ -7,8 +7,13 @@
  */
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { History, MoreHorizontal, Plus } from 'lucide-react';
-import { useQ } from '../../../core/app';
+import { Ban, History, MoreHorizontal, Plus, Presentation } from 'lucide-react';
+import { useApp, useQ } from '../../../core/app';
+import { markOpposition } from '@/domain/v2/messagerie';
+import { listDeals } from '@/domain/v2/opportunities';
+import { startSession } from '@/domain/v2/studio';
+import { studioPath } from '../studio/shared';
+import { StudioEntryButton } from '../studio/StudioEntryButton';
 import { Button, EmptyState, IconButton, Menu, MenuItem, PageHeader, Pill, QueryView, Tabs } from '../../../ds/components';
 import { formatDate, formatDateTime, formatEuro } from '@/lib/format';
 import {
@@ -32,7 +37,19 @@ export function RelationRecord() {
   const nav = useNavigate();
   const [tab, setTab] = useState<TabKey>('vue');
   const [creating, setCreating] = useState(false);
+  const { ctx, run, toast, confirm } = useApp();
   const head = useQ('clients', ['fiche', id], (c) => getRelation(c.db, id));
+  /** Opposition depuis la fiche : même mécanisme que l'agent et la Messagerie (registre, annulation des relances, garde-fou d'envoi). */
+  const oppose = async (name: string) => {
+    const ok = await confirm({
+      title: 'Ne plus contacter cette entreprise ?',
+      message: `${name} est inscrite au registre d’opposition : l’agent de prospection ne pourra plus lui écrire, et les relances, appels et messages prévus sont annulés. Les devis, factures et l’historique sont conservés. Cette action ne peut pas être annulée ici.`,
+      confirmLabel: 'Enregistrer l’opposition', danger: true,
+    });
+    if (!ok) return;
+    const r = await run(() => markOpposition(ctx, `e${id}`, 'Opposition signalée depuis la fiche entreprise'), undefined, { invalidate: ['clients', 'messagerie', 'accueil', 'prospection', 'opportunites'] });
+    if (r) toast(`Opposition enregistrée · ${r.cancelled} élément${r.cancelled > 1 ? 's' : ''} prévu${r.cancelled > 1 ? 's' : ''} annulé${r.cancelled > 1 ? 's' : ''}`, 'success');
+  };
   return (
     <QueryView q={head} empty={(h) => (h ? null : <EmptyState title="Fiche introuvable" action={<Link className="v-btn v-btn-secondary" to="/clients">Retour aux clients</Link>}>Elle a peut-être été fusionnée ou supprimée.</EmptyState>)}>
       {(h) => {
@@ -51,8 +68,12 @@ export function RelationRecord() {
               </span>}
               actions={<>
                 <Menu label="Plus d’actions" width={260} trigger={(p) => <IconButton label="Plus d’actions" {...p}><MoreHorizontal size={16} aria-hidden="true" /></IconButton>}>
-                  {(close) => <MenuItem onSelect={() => { close(); nav(`/clients/${r.id}/ancienne`); }}><History size={14} aria-hidden="true" />Ancienne interface (modifier, contacts, import…)</MenuItem>}
+                  {(close) => <>
+                    <MenuItem onSelect={() => { close(); nav(`/clients/${r.id}/ancienne`); }}><History size={14} aria-hidden="true" />Ancienne interface (modifier, contacts, import…)</MenuItem>
+                    {!r.do_not_contact && <MenuItem onSelect={() => { close(); void oppose(r.name); }}><Ban size={14} aria-hidden="true" />Ne plus contacter…</MenuItem>}
+                  </>}
                 </Menu>
+                <StudioFromRelation companyId={r.id} />
                 <Button variant="primary" icon={<Plus size={16} aria-hidden="true" />} onClick={() => setCreating(true)}>Nouvelle opportunité</Button>
               </>}
             />
@@ -277,5 +298,26 @@ function BillingTab({ id }: { id: number }) {
         </>
       )}
     </QueryView>
+  );
+}
+
+/** Accès direct au Sales Studio quand une opportunité ouverte est associée à l'entreprise (AC-SS-01). */
+function StudioFromRelation({ companyId }: { companyId: number }) {
+  const { ctx, run } = useApp();
+  const nav = useNavigate();
+  const q = useQ('opportunites', ['entreprise', companyId, 'ouvertes'], (c) => listDeals(c.db, { companyId, includeHidden: true }));
+  const open = (q.data ?? []).filter((d) => d.stage_kind === 'open');
+  if (!open.length) return null;
+  if (open.length === 1) return <StudioEntryButton opportunityId={open[0].id} variant="secondary" />;
+  return (
+    <Menu label="Sales Studio" width={300} trigger={(p) => <Button variant="secondary" icon={<Presentation size={16} aria-hidden="true" />} {...p}>Sales Studio</Button>}>
+      {(close) => open.map((d) => (
+        <MenuItem key={d.id} onSelect={async () => {
+          close();
+          const s = await run(() => startSession(ctx.db, d.id), undefined, { invalidate: ['opportunites'] });
+          if (s) nav(studioPath(d.id, s.current_step ?? 'preparation'));
+        }}>{d.title}</MenuItem>
+      ))}
+    </Menu>
   );
 }

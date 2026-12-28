@@ -228,20 +228,77 @@ export function totalsOf(deals: Pick<Deal, 'known' | 'amount_cents' | 'stage_pro
   return { count: deals.length, knownCount, knownCents, weightedCents: Math.round(raw / 100), unknownCount: deals.length - knownCount };
 }
 
-export interface BoardColumn { stage: Stage; deals: Deal[]; totals: Totals }
+/**
+ * Les 7 étapes d'affaire validées (FUNCTIONAL_ARCHITECTURE § 3.2) : 5 ouvertes,
+ * puis Gagnée et Perdue. « À qualifier » n'apparaît que si d'anciennes
+ * affaires de la 0.13 sont encore à une étape « avant tout contact ».
+ *
+ * Il s'agit d'un REGROUPEMENT À L'AFFICHAGE : les étapes enregistrées
+ * (`pipeline_stages`, `opportunities.stage_id`) ne sont ni modifiées ni
+ * supprimées. Déplacer une affaire vers une colonne l'affecte à l'étape
+ * existante qui représente ce groupe, comme un déplacement ordinaire.
+ */
+export type StageGroup = 'a_qualifier' | 'contact' | 'rdv' | 'besoin' | 'offre' | 'negociation' | 'gagnee' | 'perdue';
+export const STAGE_GROUPS: { key: StageGroup; label: string }[] = [
+  { key: 'a_qualifier', label: 'À qualifier' },
+  { key: 'contact', label: 'Contact établi' },
+  { key: 'rdv', label: 'RDV planifié' },
+  { key: 'besoin', label: 'Besoin qualifié' },
+  { key: 'offre', label: 'Offre envoyée' },
+  { key: 'negociation', label: 'Négociation' },
+  { key: 'gagnee', label: 'Gagnée' },
+  { key: 'perdue', label: 'Perdue' },
+];
+export const groupLabel = (g: StageGroup) => STAGE_GROUPS.find((x) => x.key === g)!.label;
+
+/** Groupe d'une étape existante, d'après son type, sa clé de statut et, à défaut, son nom. */
+export function stageGroup(st: { name: string; kind: string; status_key?: string | null }): StageGroup {
+  if (st.kind === 'won') return 'gagnee';
+  if (st.kind === 'lost') return 'perdue';
+  const n = st.name.toLowerCase();
+  if (/n[ée]go/.test(n)) return 'negociation';
+  switch (st.status_key) {
+    case 'nouveau': case 'a_contacter': return 'a_qualifier';
+    case 'contacte': case 'a_recontacter': return 'contact';
+    case 'rdv': return 'rdv';
+    case 'devis_en_cours': return 'besoin';
+    case 'devis_envoye': return 'offre';
+    case 'client': return 'gagnee';
+    case 'perdu': return 'perdue';
+  }
+  if (/(rdv|rendez|audit)/.test(n)) return 'rdv';
+  if (/(devis|offre)/.test(n)) return 'offre';
+  if (/(besoin|proposition|qualifi[ée] )/.test(n)) return 'besoin';
+  if (/(qualifier|contacter|nouveau)/.test(n)) return 'a_qualifier';
+  return 'contact';
+}
+
+/** Étape existante qui reçoit une affaire déplacée vers un groupe (nom canonique de la 0.13 en priorité). */
+const PREFERRED: Partial<Record<StageGroup, RegExp>> = { rdv: /^rendez-vous/i, offre: /^devis envoy/i, besoin: /^proposition/i, a_qualifier: /^à qualifier/i, contact: /^contact/i };
+export function groupTarget(stages: Stage[], g: StageGroup): Stage | undefined {
+  const inG = stages.filter((s) => !s.archived_at && stageGroup(s) === g);
+  const pref = PREFERRED[g];
+  return (pref && inG.find((s) => pref.test(s.name))) ?? inG[0];
+}
+
+export interface BoardColumn { group: StageGroup; label: string; stage: Stage; deals: Deal[]; totals: Totals }
 
 /**
- * Colonnes du pipeline : étapes ouvertes, dans l'ordre. Les étapes « avant
- * tout contact » de la 0.13 ne s'affichent que si elles contiennent une affaire.
+ * Colonnes du pipeline : les 5 étapes ouvertes validées, dans l'ordre
+ * (Gagnée et Perdue sont des zones de dépôt). « À qualifier » ne s'affiche
+ * que si elle contient une affaire.
  */
 export function buildBoard(stages: Stage[], deals: Deal[]): BoardColumn[] {
-  return stages
-    .filter((s) => s.kind === 'open' && !s.archived_at)
-    .map((stage) => {
-      const ds = deals.filter((d) => d.stage_id === stage.id && d.status === 'open');
-      return { stage, deals: ds, totals: totalsOf(ds) };
-    })
-    .filter((c) => c.deals.length > 0 || !PRE_CONTACT_KEYS.includes(c.stage.status_key ?? ''));
+  const out: BoardColumn[] = [];
+  for (const { key, label } of STAGE_GROUPS) {
+    if (key === 'gagnee' || key === 'perdue') continue;
+    const stage = groupTarget(stages, key);
+    const ds = deals.filter((d) => d.status === 'open' && stageGroup({ name: d.stage_name, kind: d.stage_kind, status_key: d.stage_status_key }) === key);
+    if (!stage && !ds.length) continue;
+    if (key === 'a_qualifier' && !ds.length) continue;
+    out.push({ group: key, label, stage: stage ?? stages.find((s) => s.id === ds[0].stage_id) ?? ({ id: ds[0].stage_id, name: ds[0].stage_name, kind: 'open', default_probability: ds[0].stage_probability, position: 0, color: '#64748b', status_key: ds[0].stage_status_key, archived_at: null } as Stage), deals: ds, totals: totalsOf(ds) });
+  }
+  return out;
 }
 
 export interface ForecastRow extends Totals {

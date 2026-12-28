@@ -8,6 +8,7 @@
  */
 import type { Db } from '@/lib/db';
 import { DEFAULT_OFFER } from './contractTemplate';
+import { DEFAULT_MESSAGE_TEMPLATES } from './v2/messageTemplateDefaults';
 
 export interface CompanySettings {
   trade_name: string;
@@ -317,9 +318,12 @@ export interface AllSettings {
   goals: GoalSettings;
   ai: AiSettings;
   places: PlacesSettings;
+  /** Modèles de réponse de la Messagerie (V2) ; ne passent jamais par l'IA. */
+  message_templates: import('./v2/messageTemplates').MessageTemplate[];
 }
 
 export const DEFAULT_SETTINGS: AllSettings = {
+  message_templates: DEFAULT_MESSAGE_TEMPLATES,
   // Valeurs de référence 2026 (à vérifier chaque année) — cf. micro.ts.
   micro: { activity: '', periodicity: 'trimestrielle', contribution_rate: 26.1, cfp_rate: 0.2, versement_liberatoire: false, vl_rate: 2.2, acre_until: '', micro_ceiling_cents: 7_770_000, vat_threshold_cents: 3_750_000, vat_threshold_major_cents: 4_125_000, rates_year: 2026 },
   company: {

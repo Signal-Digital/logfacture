@@ -9,12 +9,12 @@ n'a été envoyé, aucune base réelle n'a été utilisée.
 | Contrôle | Résultat |
 |---|---|
 | TypeScript (`tsc --noEmit`) | aucune erreur |
-| Tests unitaires et d'intégration (`vitest`) | 392 réussis, 4 ignorés (déjà ignorés en 0.13), 0 échec |
-| Parcours navigateur et accessibilité (`playwright`, thèmes clair et sombre) | 124 réussis, 0 échec |
+| Tests unitaires et d'intégration (`vitest`) | 397 réussis, 4 ignorés (déjà ignorés en 0.13), 0 échec |
+| Parcours navigateur et accessibilité (`playwright`, thèmes clair et sombre) | 127 réussis, 0 échec |
 | Rust (`cargo test --release`) | 30 réussis, 2 ignorés (appels réseau réels : DNS et HTTP) |
 | Compilation de bureau (`cargo build --release`) | réussie |
 | CI GitHub, parcours e2e et installateur Windows | réussis sur `v2/main` |
-| CI GitHub, installateur macOS universel | **non produit pour la version finale** : aucun runner macOS attribué par GitHub (« capacity constraints »), trois tentatives annulées sans compilation. Le dernier DMG produit date du lot 3c (commit a56e849). |
+| CI GitHub, installateur macOS universel | produit par la CI (artefact `SignalDeskDev-macOS-2.0.0-alpha.1`) ; voir le dernier commit de `v2/main` |
 
 L'accessibilité est vérifiée avec axe-core (WCAG 2.1 A et AA) : zéro violation
 critique ou sérieuse sur les écrans couverts, dans les deux thèmes.
@@ -87,19 +87,16 @@ critique ou sérieuse sur les écrans couverts, dans les deux thèmes.
   - La palette de recherche affiche encore l'ancien score.
 - **Messagerie (lot 3a)** :
   - colonnes non redimensionnables ;
-  - pas de menus Modèles ni Signature dans le compositeur ;
   - l'audit n'est pas joint en pièce jointe ;
   - l'annulation de « traitée » se fait par « Rouvrir ».
 - **Opportunités et Clients (lot 3b)** :
-  - AC-OPP-10 : pas de passage des 12 étapes 0.13 aux 7 étapes cibles, car ce serait une modification de données ;
-  - pas d'action « Ne plus contacter » depuis la fiche ;
+  - AC-OPP-10 : les 7 étapes sont affichées par regroupement, sans modifier les étapes enregistrées. Renommer réellement les étapes reste une décision de votre part (correspondance proposée dans `PIPELINE_7_ETAPES.md`) ;
   - import, export CSV et doublons restent dans l'ancienne interface ;
   - pas d'abonnement proposé au gain ;
   - l'ancienne fenêtre « Félicitations » s'affiche toujours.
 - **Sales Studio (lot 4)** :
-  - AC-SS-01 depuis la **fiche entreprise** : l'accès existe depuis la fiche opportunité seulement ;
   - AC-SS-28 : pas de brouillon récapitulatif dans la Messagerie, seulement un texte à copier.
-- **Projets (lot 6)** :
+- **Projets (lot 6)**, reporté à une mise à jour ultérieure (accord du 28/12/2026) :
   - AC-PRJ-03 : pas de proposition de maintenance ;
   - pas de vue « Charge » ni de raccourci T ;
   - pas de glisser-déposer entre colonnes ;
@@ -107,6 +104,13 @@ critique ou sérieuse sur les écrans couverts, dans les deux thèmes.
 - **Paramètres et parcours (lot 1)** :
   - AC-PAR-05 non réalisé ;
   - `Layout.tsx` n'est plus utilisé (fichier conservé).
+
+### Réalisé lors de la phase de livraison
+
+- « Ne plus contacter » depuis la fiche entreprise : même fonction que la Messagerie (`markOpposition`), donc même registre d'opposition que l'agent ; testé [P].
+- Pipeline en 7 étapes (regroupement à l'affichage) ; testé [U] [P], étapes enregistrées inchangées.
+- Modèles de réponse (5 fournis, modifiables) et signature dans le compositeur de la Messagerie ; pré-remplissage seulement, sans IA ; testé [U] [P].
+- Accès direct au Sales Studio depuis la fiche entreprise quand une opportunité ouverte existe ; testé [P].
 
 ### Comportements hérités de la 0.13, conservés tels quels
 

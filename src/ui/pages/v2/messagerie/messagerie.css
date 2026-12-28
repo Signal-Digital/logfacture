@@ -60,3 +60,10 @@
 .msg-page a.v-btn-primary, .msg-page a.v-btn-primary:hover { color: var(--on-accent); }
 .msg-page a.v-btn-secondary, .msg-page a.v-btn-ghost { color: var(--text); }
 .msg-snooze { gap: 12px; align-items: flex-end; }
+
+/* Modèles et signature */
+.msg-tpl-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.msg-tpl-list li { padding: 8px 0; border-bottom: 1px solid var(--v-line, rgba(0,0,0,.08)); }
+.msg-sig-prev { white-space: pre-wrap; font-family: inherit; margin: 4px 0 8px; }
+button.v-nav-i { background: none; border: 0; font: inherit; width: 100%; text-align: left; }
+button.v-nav-i:hover { background: var(--hover); }

@@ -10,7 +10,7 @@ import { formatEuro, today } from '@/lib/format';
 import { LOST_REASONS } from '@/domain/prospectStatus';
 import { listStages } from '@/domain/pipeline';
 import {
-  PRE_CONTACT_KEYS, createDeal, markLost, markWon, updateDeal, weightedOf, wonPrefill, type Deal, type Totals,
+  STAGE_GROUPS, groupTarget, createDeal, markLost, markWon, updateDeal, weightedOf, wonPrefill, type Deal, type Totals,
 } from '@/domain/v2/opportunities';
 import './opportunites.css';
 
@@ -63,9 +63,14 @@ export function centsToInput(c: number | null): string {
   return c == null ? '' : (c / 100).toFixed(2).replace('.', ',').replace(/,00$/, '');
 }
 
-/** Étapes d'affaire proposées (hors étapes « avant tout contact » de la 0.13). */
+/** Étapes d'affaire proposées : les 5 étapes ouvertes validées, chacune portée par une étape existante (rien n'est renommé). */
 export function useBusinessStages() {
-  return useQ('opportunites', ['etapes'], async (c) => (await listStages(c.db)).filter((s) => s.kind === 'open' && !PRE_CONTACT_KEYS.includes(s.status_key ?? '')));
+  return useQ('opportunites', ['etapes'], async (c) => {
+    const all = await listStages(c.db);
+    return STAGE_GROUPS.filter((g) => !['a_qualifier', 'gagnee', 'perdue'].includes(g.key))
+      .map((g) => { const t = groupTarget(all, g.key); return t ? { ...t, name: g.label } : null; })
+      .filter((x): x is NonNullable<typeof x> => !!x);
+  });
 }
 
 // ---------------------------------------------------------------- Création et modification

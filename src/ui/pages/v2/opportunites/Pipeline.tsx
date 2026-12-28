@@ -12,7 +12,7 @@ import { Button, EmptyState, IconButton, Kbd, Menu, MenuItem, PageHeader, Pill, 
 import { formatDate, formatEuro } from '@/lib/format';
 import { listStages } from '@/domain/pipeline';
 import {
-  buildBoard, idleDays, isStale, listDeals, moveDeal, noRealDealReport, patchOpportunitySettings, restoreDeal, totalsOf, type Deal,
+  buildBoard, groupLabel, stageGroup, idleDays, isStale, listDeals, moveDeal, noRealDealReport, patchOpportunitySettings, restoreDeal, totalsOf, type Deal,
 } from '@/domain/v2/opportunities';
 import { DealAmount, DealFormDialog, LostDialog, OPP_DOMAINS, UnknownCount, WonDialog } from './shared';
 
@@ -82,9 +82,11 @@ export function OpportunitiesPipeline() {
     if (stageId === d.stage_id) return;
     const target = q.data?.stages.find((s) => s.id === stageId);
     if (!target) return;
-    if (ask && !(await confirm({ title: 'Changer d’étape ?', message: `Déplacer « ${d.title} » de « ${d.stage_name} » vers « ${target.name} » (${target.default_probability} %) ?`, confirmLabel: 'Déplacer' }))) return;
+    const from = groupLabel(stageGroup({ name: d.stage_name, kind: d.stage_kind, status_key: d.stage_status_key }));
+    const to = groupLabel(stageGroup(target));
+    if (ask && !(await confirm({ title: 'Changer d’étape ?', message: `Déplacer « ${d.title} » de « ${from} » vers « ${to} » (${target.default_probability} %) ?`, confirmLabel: 'Déplacer' }))) return;
     focusId.current = d.id;
-    await run(() => moveDeal(ctx.db, d.id, stageId), `« ${d.title} » déplacée vers « ${target.name} »`, { invalidate: OPP_DOMAINS });
+    await run(() => moveDeal(ctx.db, d.id, stageId), `« ${d.title} » déplacée vers « ${to} »`, { invalidate: OPP_DOMAINS });
   };
 
   const onCardKey = (e: React.KeyboardEvent, d: Deal, ci: number, di: number) => {
@@ -155,14 +157,14 @@ export function OpportunitiesPipeline() {
         {(data) => (
           <div className="v-board opp-board" ref={boardRef}>
             {cols.map((c, ci) => (
-              <section key={c.stage.id} className={`v-col opp-col ${over === c.stage.id ? 'over' : ''}`} aria-labelledby={`opp-col-${c.stage.id}`}
+              <section key={c.group} className={`v-col opp-col ${over === c.stage.id ? 'over' : ''}`} aria-labelledby={`opp-col-${c.stage.id}`}
                 onDragOver={(e) => { if (dragId) { e.preventDefault(); setOver(c.stage.id); } }}
                 onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setOver(null); }}
                 onDrop={(e) => { e.preventDefault(); void onDrop(c.stage.id); }}>
                 <div className="v-col-h opp-col-h">
-                  <h2 id={`opp-col-${c.stage.id}`}>{c.stage.name}</h2>
+                  <h2 id={`opp-col-${c.stage.id}`}>{c.label}</h2>
                   <span className="v-n">{c.deals.length}</span>
-                  <span className="v-tot" title="Probabilité de l’étape (seule probabilité utilisée)">{c.stage.default_probability} %</span>
+                  <span className="v-tot" title="Probabilité de l’étape (seule probabilité utilisée)">{probRange(c)}</span>
                 </div>
                 <div className="opp-col-s">
                   {c.totals.knownCount ? (
@@ -183,14 +185,15 @@ export function OpportunitiesPipeline() {
                           onKeyDown={(e) => onCardKey(e, d, ci, di)}>
                           <span className="v-card-t">{d.title}</span>
                           <span className="v-card-c">{d.company_name}</span>
+                          {d.stage_name !== c.label && <span className="v-faint v-sm opp-card-stage">étape enregistrée : {d.stage_name} · {d.stage_probability} %</span>}
                         </Link>
                         <div className="opp-card-menu">
                           <Menu label={`Déplacer « ${d.title} » vers…`} width={260} open={menuFor === d.id} onOpenChange={(o) => setMenuFor(o ? d.id : null)}
                             trigger={(p) => <IconButton label={`Déplacer « ${d.title} » vers…`} {...p}><MoreHorizontal size={14} aria-hidden="true" /></IconButton>}>
                             {(close) => (<>
                               <div className="v-pop-h">Déplacer « {d.title} » vers…</div>
-                              {cols.filter((x) => x.stage.id !== d.stage_id).map((x) => (
-                                <MenuItem key={x.stage.id} onSelect={() => { close(); void move(d, x.stage.id, true); }}>{x.stage.name}<span className="v-faint">{x.stage.default_probability} %</span></MenuItem>
+                              {cols.filter((x) => x.group !== c.group).map((x) => (
+                                <MenuItem key={x.group} onSelect={() => { close(); void move(d, x.stage.id, true); }}>{x.label}<span className="v-faint">{x.stage.default_probability} %</span></MenuItem>
                               ))}
                               <MenuItem onSelect={() => { close(); setWon(d); }}><Trophy size={14} aria-hidden="true" />Gagnée…</MenuItem>
                               <MenuItem onSelect={() => { close(); setLost(d); }}><CircleX size={14} aria-hidden="true" />Perdue… <span className="v-faint">motif demandé</span></MenuItem>
@@ -231,4 +234,10 @@ export function OpportunitiesPipeline() {
       {lost && <LostDialog deal={lost} onClose={() => setLost(null)} />}
     </>
   );
+}
+
+/** Probabilité affichée en tête de colonne : celle des étapes réellement présentes (plage si elles diffèrent). */
+function probRange(c: { stage: { default_probability: number }; deals: { stage_probability: number }[] }): string {
+  const ps = [...new Set(c.deals.length ? c.deals.map((d) => d.stage_probability) : [c.stage.default_probability])].sort((a, b) => a - b);
+  return ps.length > 1 ? `${ps[0]}–${ps[ps.length - 1]} %` : `${ps[0]} %`;
 }

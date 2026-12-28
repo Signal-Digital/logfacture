@@ -14,7 +14,7 @@ import { formatDate, formatDateTime, formatEuro } from '@/lib/format';
 import { listStages } from '@/domain/pipeline';
 import { createActivity, ACTIVITY_TYPES, type ActivityType } from '@/domain/activities';
 import { RELATIONSHIP_LABELS, relationshipOf } from '@/domain/v2/model';
-import { PRE_CONTACT_KEYS, dealQuotes, dealTimeline, getDeal, idleDays, isStale, moveDeal, restoreDeal, weightedOf, type Deal, type DealEvent } from '@/domain/v2/opportunities';
+import { STAGE_GROUPS, groupLabel, groupTarget, stageGroup, dealQuotes, dealTimeline, getDeal, idleDays, isStale, moveDeal, restoreDeal, weightedOf, type Deal, type DealEvent } from '@/domain/v2/opportunities';
 import { DealAmount, DealFormDialog, LostDialog, OPP_DOMAINS, Unknown, WonDialog } from './shared';
 import { nextActionLabel } from './Pipeline';
 
@@ -75,12 +75,16 @@ export function OpportunityRecord() {
       {(data) => {
         const { deal: d, stages, quotes, timeline, contact, company, project } = data!;
         const open = d.status === 'open';
-        const shown = stages.filter((s) => s.kind === 'open' && (!PRE_CONTACT_KEYS.includes(s.status_key ?? '') || s.id === d.stage_id));
-        const curIdx = shown.findIndex((s) => s.id === d.stage_id);
+        // Les 5 étapes ouvertes validées (« À qualifier » seulement si l'affaire y est encore) ; l'étape enregistrée reste inchangée.
+        const curGroup = stageGroup({ name: d.stage_name, kind: d.stage_kind, status_key: d.stage_status_key });
+        const shown = STAGE_GROUPS.filter((g) => g.key !== 'gagnee' && g.key !== 'perdue' && (g.key !== 'a_qualifier' || curGroup === 'a_qualifier'))
+          .map((g) => ({ key: g.key, name: g.label, target: groupTarget(stages, g.key) }))
+          .filter((g) => g.target || g.key === curGroup);
+        const curIdx = shown.findIndex((g) => g.key === curGroup);
         const w = weightedOf(d);
         const nx = nextActionLabel(d);
         const move = async (stageId: number, name: string) => {
-          if (await confirm({ title: 'Changer d’étape ?', message: `Déplacer « ${d.title} » de « ${d.stage_name} » vers « ${name} » ?`, confirmLabel: 'Déplacer' }))
+          if (await confirm({ title: 'Changer d’étape ?', message: `Déplacer « ${d.title} » de « ${groupLabel(curGroup)} » vers « ${name} » ?`, confirmLabel: 'Déplacer' }))
             await run(() => moveDeal(ctx.db, d.id, stageId), `Étape : ${name}`, { invalidate: OPP_DOMAINS });
         };
         return (
@@ -116,8 +120,8 @@ export function OpportunityRecord() {
               {shown.map((s, i) => {
                 const cls = d.status === 'won' || (curIdx >= 0 && i < curIdx) ? 'done' : open && i === curIdx ? 'cur' : '';
                 return (
-                  <li key={s.id} className={`v-stg ${cls}`} aria-current={open && i === curIdx ? 'step' : undefined}>
-                    {open && i !== curIdx ? <button type="button" onClick={() => move(s.id, s.name)} aria-label={`Déplacer vers « ${s.name} »`}>{s.name}</button> : s.name}
+                  <li key={s.key} className={`v-stg ${cls}`} aria-current={open && i === curIdx ? 'step' : undefined}>
+                    {open && i !== curIdx && s.target ? <button type="button" onClick={() => move(s.target!.id, s.name)} aria-label={`Déplacer vers « ${s.name} »`}>{s.name}</button> : s.name}
                   </li>
                 );
               })}

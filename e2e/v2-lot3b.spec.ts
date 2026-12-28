@@ -38,7 +38,7 @@ test.describe('Opportunités (V2)', () => {
     await expect(page.getByText(/déplacée vers/)).toBeVisible();
     const stage = await inPage<{ status_key: string }>(page, 'return ctx.db.get("SELECT s.status_key FROM opportunities o JOIN pipeline_stages s ON s.id = o.stage_id WHERE o.id = ?", [arg])', ids.known);
     expect(stage.status_key).toBe('rdv');
-    const col = page.locator('section', { has: page.getByRole('heading', { name: 'Audit gratuit proposé' }) });
+    const col = page.locator('section', { has: page.getByRole('heading', { name: 'RDV planifié' }) });
     await expect(col.getByRole('link', { name: /Refonte vitrine/ })).toBeVisible();
     await expect(page.getByRole('link', { name: /Refonte vitrine/ })).toBeFocused();
     const hist = await inPage<number>(page, "return (await ctx.db.get(\"SELECT COUNT(*) AS n FROM audit_log WHERE entity_type = 'opportunite' AND entity_id = ? AND action = 'changement_etape'\", [arg])).n", ids.known);
