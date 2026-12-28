@@ -100,9 +100,9 @@ test.describe('Lot 3a — Messagerie et Accueil', () => {
     await expect(page.getByRole('navigation', { name: 'Files de travail' }).getByRole('link', { name: /^Appels/ })).toHaveAttribute('aria-current', 'page');
     await page.goto('/#/activites');
     await expect(page.getByRole('navigation', { name: 'Files de travail' }).getByRole('link', { name: /^Relances/ })).toHaveAttribute('aria-current', 'page');
-    await page.getByRole('navigation', { name: 'Files de travail' }).getByRole('link', { name: 'Ancienne interface' }).click();
+    await page.getByRole('navigation', { name: 'Files de travail' }).getByRole('link', { name: 'Interface précédente' }).click();
     await expect(page).toHaveURL(/#\/messagerie\/ancienne$/);
-    await expect(page.getByText('Ancienne interface').first()).toBeVisible();
+    await expect(page.locator('.v-legacy')).toContainText('Ancienne interface');
     await page.goto('/#/accueil/ancienne');
     await expect(page.locator('.v-legacy')).toBeVisible();
   });

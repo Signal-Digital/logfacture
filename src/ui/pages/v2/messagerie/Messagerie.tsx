@@ -114,7 +114,7 @@ export function MessageriePage({ defaultQueue = 'prioritaires' }: { defaultQueue
                 })}
                 <div className="v-nav-g msg-nav-g msg-nav-tools">Outils</div>
                 <Link className="v-nav-i" to="/parametres/email" title="Modèles et signature des emails"><StickyNote size={16} aria-hidden="true" /><span>Modèles et signature</span></Link>
-                <Link className="v-nav-i" to="/messagerie/ancienne" title="Ancienne interface de la messagerie"><History size={16} aria-hidden="true" /><span>Ancienne interface</span></Link>
+                <Link className="v-nav-i" to="/messagerie/ancienne" title="Interface précédente de la messagerie (ancienne interface)"><History size={16} aria-hidden="true" /><span>Interface précédente</span></Link>
               </nav>
 
               <section className="v-mail-l" aria-label="Conversations">
@@ -128,7 +128,7 @@ export function MessageriePage({ defaultQueue = 'prioritaires' }: { defaultQueue
                 <div className="v-mail-sub"><b>{meta.label}</b><span className="v-faint">{rows.length}{queue === 'prioritaires' ? ' · urgence puis valeur' : ''}</span></div>
                 <p className="msg-help v-cap v-faint">{meta.help}</p>
                 {queue === 'appels' && <CallsCapForm cap={o.callsCap} />}
-                {queue === 'relances' && <p className="msg-help v-cap"><Link to="/messagerie/ancienne/activites">Toutes les tâches et activités (ancienne interface)</Link></p>}
+                {queue === 'relances' && <p className="msg-help v-cap"><Link to="/messagerie/ancienne/activites">Toutes les tâches et activités (interface précédente)</Link></p>}
                 {rows.length === 0 ? (
                   <div className="msg-empty">
                     <EmptyState title={search ? 'Aucune conversation ne correspond' : 'Rien dans cette file'}>
@@ -786,7 +786,7 @@ export function LegacyMessagerieHub({ children, current }: { children: ReactNode
   ], []);
   return (
     <>
-      <nav className="v-tabs msg-legacy-tabs" aria-label="Ancienne interface de la messagerie">
+      <nav className="v-tabs msg-legacy-tabs" aria-label="Interface précédente de la messagerie">
         {tabs.map((t) => <Link key={t.to} to={t.to} aria-current={current === t.to ? 'page' : undefined}>{t.label}</Link>)}
       </nav>
       {children}

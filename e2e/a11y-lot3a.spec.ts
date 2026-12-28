@@ -36,7 +36,7 @@ test.describe('Lot 3a — accessibilité (aucune violation critique ou sérieuse
 
       await page.goto('/#/messagerie');
       await page.getByRole('navigation', { name: 'Modules' }).getByRole('link', { name: 'Accueil' }).click();
-      await expect(page.getByTestId('accueil-priorites')).toBeVisible();
+      await expect(page.getByTestId('accueil-priorites')).toBeVisible({ timeout: 30_000 }); // premier chargement des modules (serveur de développement)
       await expectNoSeriousViolations(page, `accueil@${theme}`);
 
       await page.goto(`/#/messagerie?file=reponses&fil=p${ids.reply}`);
