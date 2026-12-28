@@ -2,13 +2,13 @@
  * Agent de prospection : tournée quotidienne, prospects détectés, messages
  * à valider, rapports, réglages, opposition RGPD et journal réseau.
  */
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Globe, ShieldBan, ShieldCheck, Trash2 } from 'lucide-react';
 import { useApp, useData } from '../../core/app';
 import { useLeaveGuard } from '../../core/guard';
 import { Alert, Badge, Button, Card, Checkbox, Empty, Field, Loading, PageHead, Switch, Tabs } from '../../components/ui';
-import { HEADCOUNT_RANGES, DEFAULT_EXCLUDED_NAF, setSetting, type ProspectingSettings } from '@/domain/settings';
+import { HEADCOUNT_RANGES, DEFAULT_EXCLUDED_NAF, getSetting, setSetting, type ProspectingSettings } from '@/domain/settings';
 import { logEvent } from '@/domain/audit';
 import { listHttpLog, purgeHttpLog } from '@/domain/prospecting/net';
 import {
@@ -106,6 +106,10 @@ const textToList = (t: string) => t.split(/[\s,;]+/).map((x) => x.trim()).filter
 export function SettingsTab() {
   const { settings, ctx, run, reloadSettings } = useApp();
   const [v, setV] = useState<ProspectingSettings>(settings.prospecting);
+  // V2 (lot 2) : valeurs au moment de l'ouverture ; seuls les champs modifiés ici sont réécrits
+  // (la suspension ou l'activation changées entre-temps ailleurs ne sont jamais écrasées).
+  const initial = useRef(settings.prospecting);
+  const keychain = !!ctx.services?.secretVerify;
   const [deps, setDeps] = useState(listToText(settings.prospecting.departments));
   const [naf, setNaf] = useState(settings.prospecting.excluded_naf.join('\n'));
   const [follow, setFollow] = useState(listToText(settings.prospecting.followup_days));
@@ -152,11 +156,18 @@ export function SettingsTab() {
       campaign: v.campaign.trim().slice(0, 60),
     };
     const ok = await run(async () => {
+      const fresh = await getSetting(ctx.db, 'prospecting');
+      const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+      for (const k of Object.keys(next) as (keyof ProspectingSettings)[]) {
+        if (same(next[k], initial.current[k]) && !same(next[k], fresh[k])) (next as any)[k] = fresh[k];
+      }
+      if (keychain) next.pagespeed_api_key = fresh.pagespeed_api_key;
       await setSetting(ctx.db, 'prospecting', next);
-      if (next.sending_paused !== settings.prospecting.sending_paused) {
+      initial.current = next;
+      if (next.sending_paused !== fresh.sending_paused) {
         await logEvent(ctx.db, { entity: 'prospection', action: next.sending_paused ? 'suspension_envois' : 'reprise_envois', summary: next.sending_paused ? 'Envois de prospection suspendus' : 'Envois de prospection réactivés' });
       }
-      if (next.enabled !== settings.prospecting.enabled) {
+      if (next.enabled !== fresh.enabled) {
         await logEvent(ctx.db, { entity: 'prospection', action: next.enabled ? 'activation' : 'desactivation', summary: next.enabled ? 'Agent de prospection activé (accès réseau autorisé)' : 'Agent de prospection désactivé (accès réseau coupé)' });
       }
       await logEvent(ctx.db, { entity: 'parametres', action: 'modification', summary: "Paramètres modifiés : agent de prospection" });
@@ -339,7 +350,9 @@ export function SettingsTab() {
         {v.pagespeed_enabled && (
           <div style={{ marginTop: 12 }}>
             <Field label="Clé PageSpeed (facultative, gratuite)" help="Sans clé, le quota gratuit est vite atteint. Créez une clé gratuite : console.cloud.google.com → API et services → Identifiants → Créer une clé API, puis activez « PageSpeed Insights API ». Cette API est gratuite (quota quotidien) ; Google ne demande normalement pas de moyen de paiement pour elle.">
-              <input className="input" value={v.pagespeed_api_key} onChange={(e) => set({ pagespeed_api_key: e.target.value.trim() })} placeholder="AIza…" autoComplete="off" />
+              {/* V2 (lot 2) : dans l'application de bureau, la clé vit dans le trousseau du système (Paramètres → Prospection et IA). */}
+              {keychain ? <span className="small muted">Clé gérée dans le trousseau du système : Paramètres → Prospection et IA → Clé PageSpeed Insights.</span>
+                : <input className="input" value={v.pagespeed_api_key} onChange={(e) => set({ pagespeed_api_key: e.target.value.trim() })} placeholder="AIza…" autoComplete="off" />}
             </Field>
           </div>
         )}

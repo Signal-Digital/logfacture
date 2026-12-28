@@ -274,3 +274,29 @@ describe('recherche générale (AC-PRO-02)', () => {
     expect(sirene(calls)).toBeGreaterThan(0);
   });
 });
+
+describe('navigation du module Prospection (AC-PRO-01, anciennes adresses)', () => {
+  it('3 vues au plus ; anciennes adresses de l’agent redirigées', async () => {
+    const { MODULES, legacyTarget, activeTab } = await import('@/ui/shell/modules');
+    const mod = MODULES.find((m) => m.id === 'prospection')!;
+    expect(mod.tabs!.map((t) => t.label)).toEqual(['Campagnes', 'Pistes', 'Performances']);
+    expect(activeTab(mod, '/prospection/pistes/4')!.label).toBe('Pistes');
+    expect(activeTab(mod, '/prospection/campagnes/2')!.label).toBe('Campagnes');
+    expect(legacyTarget('/agent', '')).toBe('/prospection');
+    expect(legacyTarget('/agent', '?onglet=prospects')).toBe('/prospection/pistes');
+    expect(legacyTarget('/agent', '?onglet=campagnes&campagne=7')).toBe('/prospection/campagnes/7');
+    expect(legacyTarget('/agent', '?onglet=campagnes')).toBe('/prospection');
+    expect(legacyTarget('/agent', '?onglet=rapports')).toBe('/prospection/performances');
+    expect(legacyTarget('/agent', '?onglet=reglages')).toBe('/parametres/prospection');
+    expect(legacyTarget('/agent', '?onglet=journal')).toBe('/parametres/diagnostics');
+    expect(legacyTarget('/agent', '?onglet=messages')).toBe('/messagerie');
+    expect(legacyTarget('/agent/prospects/4', '')).toBe('/prospection/pistes/4');
+  });
+
+  it('le mot « tournée » n’apparaît dans aucun nouvel écran', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const dir = path.resolve(__dirname, '../src/ui/pages/v2/prospection');
+    for (const f of fs.readdirSync(dir)) expect(fs.readFileSync(path.join(dir, f), 'utf8')).not.toMatch(/tourn[ée]e/i);
+  });
+});

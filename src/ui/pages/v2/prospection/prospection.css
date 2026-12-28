@@ -1,0 +1,65 @@
+/* Prospection V2 (lot 2) : styles propres au module (maquette validée : prosHead, prosTable, prospect, campagne). */
+
+.pro-banner { align-items: flex-start; }
+.pro-banner .v-i { flex: none; margin-top: 2px; }
+
+/* File des pistes et panneau latéral (non modal, à droite de la liste) */
+.pro-split { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s5); align-items: start; }
+.pro-split.open { grid-template-columns: minmax(0, 1fr) var(--sheet-w); }
+.pro-left { min-width: 0; }
+.pro-sheet { position: sticky; top: 0; max-height: calc(100vh - var(--topbar, 52px) - 24px); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); display: flex; flex-direction: column; min-height: 0; }
+.pro-sheet .v-sheet-b { overflow: auto; }
+.pro-sheet .v-tabs { margin: 12px 0 0; }
+.pro-sheet h3 { font-size: var(--fs-h3); margin: 20px 0 6px; }
+.pro-sheet-meta { display: flex; align-items: center; gap: var(--s2); }
+@media (max-width: 1280px) { .pro-split.open { grid-template-columns: minmax(0, 1fr) 420px; } }
+
+.pro-tbl td.pro-sel { width: 36px; }
+.pro-tbl td.pro-sel input { width: 16px; height: 16px; accent-color: var(--accent); }
+.pro-tbl .pro-open { background: none; border: 0; padding: 0; font: inherit; color: var(--text); font-weight: 500; text-align: left; cursor: pointer; }
+.pro-tbl .pro-open:hover { text-decoration: underline; }
+.pro-tbl tr.sel td { background: var(--selected); }
+.pro-tbl tr.sel td:first-child { box-shadow: inset 2px 0 0 var(--accent); }
+.pro-lock { color: var(--text-3); display: inline-grid; place-items: center; width: 16px; height: 16px; }
+.pro-filters select.v-select { height: 30px; width: auto; }
+.pro-filters .v-fsearch, .pro-filters input[type='search'] { width: 240px; height: 30px; }
+.pro-count { color: var(--text-3); font-size: var(--fs-sm); margin-left: auto; }
+
+.pro-dup { margin-bottom: var(--s4); }
+.pro-dup ul { margin: 6px 0 10px; padding-left: 18px; }
+.pro-blockers { border: 1px solid var(--danger); background: var(--danger-soft); border-radius: var(--r-md); padding: 10px 12px; font-size: var(--fs-sm); margin-bottom: var(--s4); }
+.pro-blockers ul { margin: 6px 0 0; padding-left: 18px; }
+.pro-ok-line { display: flex; gap: 8px; align-items: center; padding: 8px 12px; border-radius: var(--r-md); background: var(--success-soft); font-size: var(--fs-sm); margin-bottom: var(--s3); }
+.pro-ev .v-e { grid-template-columns: 96px 1fr; }
+.pro-why { padding: 0 var(--s5) var(--s3); color: var(--text-2); font-size: var(--fs-cap); }
+.pro-why ul { margin: 2px 0 0; padding-left: 16px; }
+.pro-msg-field + .pro-msg-field { margin-top: 12px; }
+.pro-guard-ko { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: var(--r-md); background: var(--danger-soft); margin-top: 10px; font-size: var(--fs-sm); }
+.pro-guard-ko ul { margin: 4px 0 0; padding-left: 18px; }
+.pro-hist { list-style: none; margin: 0; padding: 0; font-size: var(--fs-sm); }
+.pro-hist li { display: grid; grid-template-columns: 120px 1fr; gap: var(--s3); padding: 6px 0; border-bottom: 1px solid var(--border); }
+.pro-hist time { color: var(--text-3); font-variant-numeric: tabular-nums; }
+
+/* Fiche campagne et performances */
+.pro-funnel { grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); }
+.pro-funnel .v-kpi { padding: 12px 14px; border-top: 1px solid var(--border); }
+.pro-funnel .v-kpi-v { font-size: 22px; }
+.pro-sum { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; color: var(--text-2); }
+
+/* Assistant de campagne */
+.pro-steps { display: flex; gap: 6px; margin-bottom: var(--s4); flex-wrap: wrap; padding: 0; list-style: none; }
+.pro-steps li { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-sm); color: var(--text-3); padding: 4px 10px; border-radius: 14px; background: var(--surface-2); }
+.pro-steps li[aria-current='step'] { background: var(--selected); color: var(--text); box-shadow: inset 0 0 0 1px var(--accent); font-weight: 500; }
+.pro-steps li.done { color: var(--text-2); }
+.pro-checks { display: flex; flex-direction: column; gap: 6px; }
+.pro-checks label { display: flex; gap: 8px; align-items: flex-start; font-size: var(--fs-sm); color: var(--text); }
+.pro-checks input { margin-top: 3px; accent-color: var(--accent); }
+.pro-fam { display: flex; gap: var(--s2); }
+.pro-recap { display: grid; grid-template-columns: 170px 1fr; gap: 6px var(--s3); font-size: var(--fs-sm); margin: 0; }
+.pro-recap dt { color: var(--text-3); }
+.pro-recap dd { margin: 0; }
+
+/* Paramètres Prospection et IA (essentiel) */
+.pro-set-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--s3); }
+.pro-switch { display: flex; gap: 10px; align-items: flex-start; font-size: var(--fs-sm); }
+.pro-switch input { margin-top: 3px; accent-color: var(--accent); }

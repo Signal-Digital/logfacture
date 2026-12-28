@@ -20,6 +20,7 @@ import { CommercialSettingsCard } from '../prospecting/CommercialSettings';
 import { DeliverabilityReportCard } from '../prospecting/ConversionUi';
 import { ServicesTab } from '../prospecting/ServicesTab';
 import { DemoDataCard } from './DemoData';
+import { PageSpeedKeyCard, ProspectionEssentialsCard, ReanalysisCard } from './prospection/ProspectionSettings';
 
 const CatalogPage = lazy(async () => ({ default: (await import('../Catalog')).CatalogPage }));
 const TemplatesPage = lazy(async () => ({ default: (await import('../Templates')).TemplatesPage }));
@@ -92,9 +93,11 @@ function SectionBody({ id }: { id: string }) {
     case 'prospection':
       return (
         <>
-          <SettingsTab />
+          <ProspectionEssentialsCard />
+          <PageSpeedKeyCard />
           <CommercialSettingsCard />
-          <Advanced label="Avancé : services connectés (IA, Google, email), délivrabilité, opposition et RGPD">
+          <Advanced label="Avancé : tous les réglages de l’agent, services connectés (IA, Google, email), délivrabilité, opposition et RGPD">
+            <SettingsTab />
             <ServicesTab />
             <DeliverabilityReportCard />
             <RgpdTab />
@@ -120,6 +123,7 @@ function SectionBody({ id }: { id: string }) {
         <>
           <VersionCard />
           <DemoDataCard />
+          <ReanalysisCard />
           <Advanced label="Avancé : journal réseau de l’agent">
             <JournalTab />
           </Advanced>
