@@ -2,18 +2,9 @@
  * Lot 4 V2 — Sales Studio : préparation → découverte → offre → brouillon de
  * devis → conclusion, sur données fictives (base en mémoire, aucun envoi).
  */
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 import { inPage, openWithReferenceData } from './helpers';
-
-export async function createStudioOpportunity(page: Page): Promise<number> {
-  return inPage<number>(page, `
-    const { createCompany, createContact } = await import('/src/domain/companies.ts');
-    const { createOpportunity } = await import('/src/domain/pipeline.ts');
-    const company = await createCompany(ctx.db, { name: 'Exemple Toitures Valet', kind: 'prospect', address_line1: '4 rue Imaginaire', postal_code: '71100', city: 'Chalon-sur-Saône', email: 'contact@toitures-valet.invalid', siren: '999999995' });
-    const contact = await createContact(ctx.db, { company_id: company, first_name: 'Jeanne', last_name: 'Exemple', job_title: 'Gérante', email: 'jeanne@toitures-valet.invalid' });
-    return createOpportunity(ctx.db, { company_id: company, contact_id: contact, title: 'Site vitrine (exemple)' });
-  `);
-}
+import { createStudioOpportunity } from './studioHelpers';
 
 test.describe('Sales Studio (lot 4)', () => {
   test('parcours complet : préparation, découverte, offre, devis, conclusion', async ({ page }) => {
@@ -56,8 +47,8 @@ test.describe('Sales Studio (lot 4)', () => {
     // 3. Offre : catalogue, remise au-delà de la limite (confirmation), mensualité.
     await bar.getByRole('link', { name: /Offre/ }).click();
     await page.getByRole('button', { name: 'Composer une proposition' }).click();
-    await page.getByRole('button', { name: /^Ajouter Création de site Internet/ }).click();
-    await page.getByRole('button', { name: /^Ajouter Maintenance/ }).click();
+    await page.getByRole('button', { name: /^Ajouter Création de site Internet/ }).first().click();
+    await page.getByRole('button', { name: /^Ajouter Maintenance/ }).first().click();
     await page.getByLabel('Remise en pourcentage, Création de site Internet').fill('15');
     await expect(page.getByText(/au-delà de votre limite de 10\s%/)).toBeVisible();
     const sum = page.locator('.v-sum');

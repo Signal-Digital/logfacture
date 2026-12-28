@@ -147,7 +147,7 @@ function OfferWorkspace({ opp, session, configs, config, catalog, limit, discove
                 <div className="v-cap v-faint">Suggéré d’après la découverte</div>
                 {suggestions.map((s) => (
                   <button key={s.item.key} type="button" className="v-cat-i ss-cat-btn" onClick={() => add(s.item)}>
-                    <span>{s.item.name}</span><span className="v-p"><Plus size={12} aria-hidden="true" /> {formatEuro(s.item.unit_price_cents)}{s.item.recurring ? '/mois' : ''}</span>
+                    <span><span className="v-sr">Ajouter </span>{s.item.name}</span><span className="v-p"><Plus size={12} aria-hidden="true" /> {formatEuro(s.item.unit_price_cents)}{s.item.recurring ? '/mois' : ''}</span>
                     <span className="v-d">{s.reason}</span>
                   </button>
                 ))}
@@ -155,8 +155,8 @@ function OfferWorkspace({ opp, session, configs, config, catalog, limit, discove
             )}
             {filtered.length === 0 && <p className="v-sm v-faint">Aucune prestation{search ? ' ne correspond' : ' dans le catalogue'}.</p>}
             {filtered.map((c) => (
-              <button key={c.key} type="button" className={`v-cat-i ss-cat-btn ${added.has(c.key) ? 'added' : ''}`} onClick={() => add(c)} aria-label={`Ajouter ${c.name}, ${formatEuro(c.unit_price_cents)}${c.recurring ? ' par mois' : ''}`}>
-                <span className={added.has(c.key) ? 'v-strong' : ''}>{c.name}</span>
+              <button key={c.key} type="button" className={`v-cat-i ss-cat-btn ${added.has(c.key) ? 'added' : ''}`} onClick={() => add(c)}>
+                <span className={added.has(c.key) ? 'v-strong' : ''}><span className="v-sr">Ajouter </span>{c.name}</span>
                 <span className="v-p">{added.has(c.key) && <Check size={12} aria-hidden="true" className="v-acc" />} {formatEuro(c.unit_price_cents)}{c.recurring ? '/mois' : c.unit !== 'forfait' ? `/${c.unit}` : ''}</span>
                 {(c.kind === 'offre' || c.category) && <span className="v-d">{c.kind === 'offre' ? 'Offre validée' : c.category}</span>}
               </button>
