@@ -15,7 +15,7 @@ import {
   buildPublicDeck, endProjection, presenterNotes, recordEvent, recordSlide, resumableProjection, startProjection,
   type ProjectionMode, type PublicDeck,
 } from '@/domain/v2/deck';
-import { captureProtectionVerified, isTauri, LOST_AFTER_MS, onScreensChanged, openPublicWindow, screenCount, setCaptureProtection, setFullscreen, type PresenterLink, type ToPresenter } from './channel';
+import { captureProtectionStatus, defaultMode, isTauri, LOST_AFTER_MS, onScreensChanged, openPublicWindow, screenCount, setCaptureProtection, setFullscreen, type PresenterLink, type ToPresenter } from './channel';
 import { BlankSlide, SlideView } from './SlideView';
 
 const fmtTime = (s: number) => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
@@ -53,7 +53,7 @@ export function PresenterPage() {
     (async () => {
       try {
         const asked = params.get('mode') as ProjectionMode | null;
-        const m: ProjectionMode = asked === 'deux_ecrans' || asked === 'un_ecran' ? asked : (await screenCount()) >= 2 ? 'deux_ecrans' : 'un_ecran';
+        const m: ProjectionMode = asked === 'deux_ecrans' || asked === 'un_ecran' ? asked : defaultMode(await screenCount());
         const { pub, pid, start, t0 } = await prepareOnce(id, m, async () => {
           const pub = await buildPublicDeck(ctx, id);
           if (!pub.deck.slides.length) throw new Error('Le support ne contient aucune diapositive présentable.');
@@ -135,6 +135,9 @@ export function PresenterPage() {
   // Fenêtre publique (deux écrans).
   const link = useRef<PresenterLink | null>(null);
   const [lastAlive, setLastAlive] = useState(0);
+  // AC-SS-35 : protection contre la capture inopérante (constat manuel ou échec de l'activation) → avertissement bloquant.
+  const [protectionFailed, setProtectionFailed] = useState(false);
+  const [protectionAck, setProtectionAck] = useState(false);
   const [now, setNow] = useState(Date.now());
   const stateRef = useRef({ deck, index, black });
   stateRef.current = { deck, index, black };
@@ -155,7 +158,7 @@ export function PresenterPage() {
       link.current = l;
       setLastAlive(Date.now());
     }).catch((e) => setError(`Fenêtre publique impossible à ouvrir : ${e instanceof Error ? e.message : e}`));
-    void setCaptureProtection(true);
+    void setCaptureProtection(true).then((ok) => { if (!ok && isTauri()) setProtectionFailed(true); });
     return () => { closed = true; void link.current?.close(); link.current = null; void setCaptureProtection(false); };
   }, [mode, deck]);
   useEffect(() => { link.current?.send({ t: 'nav', index, black }); }, [index, black]);
@@ -226,6 +229,22 @@ export function PresenterPage() {
     );
   }
 
+  if ((protectionFailed || captureProtectionStatus() === 'inoperante') && !protectionAck) {
+    return (
+      <div className="pr-end" role="alertdialog" aria-modal="true" aria-labelledby="prot-t" aria-describedby="prot-d">
+        <div className="pr-end-card">
+          <ShieldAlert size={40} aria-hidden="true" />
+          <h1 id="prot-t">Protection contre la capture inopérante</h1>
+          <p id="prot-d">Sur cet ordinateur, la fenêtre présentateur — et donc vos notes privées — peut apparaître chez le participant si vous partagez l’écran entier. Le mode un écran sécurisé est recommandé.</p>
+          <div className="ed-row" style={{ justifyContent: 'center', flexWrap: 'wrap' }}>
+            <Button variant="primary" onClick={() => void switchToMono('protection contre la capture inopérante')}>Passer en mode un écran sécurisé</Button>
+            <Button onClick={() => { setProtectionAck(true); if (projectionId != null) void recordEvent(ctx.db, projectionId, 'incident', index, null, 'deux écrans maintenus malgré une protection inopérante'); }}>Continuer en deux écrans (je ne partage que la fenêtre publique)</Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   const next = deck.slides[index + 1];
   const elapsed = Math.max(0, Math.floor((now - startedAt) / 1000));
   return (
@@ -237,8 +256,8 @@ export function PresenterPage() {
         {lost ? <span className="pr-sync err"><Unplug size={14} aria-hidden="true" />Fenêtre publique : synchronisation perdue</span>
           : <span className="pr-sync ok" role="status">Fenêtre publique synchronisée · {index + 1} / {total}</span>}
         <span className="v-pill">Mode deux écrans</span>
-        <span className={`v-pill ${captureProtectionVerified() ? '' : 'warn'}`} title="L’option de protection est activée sur la fenêtre présentateur ; son efficacité dépend du système et de l’outil de visio.">
-          <ShieldAlert size={13} aria-hidden="true" /> Protection contre la capture : {captureProtectionVerified() ? 'vérifiée sur cet ordinateur' : 'non vérifiée'}
+        <span className={`v-pill ${captureProtectionStatus() === 'verifiee' ? '' : 'warn'}`} title="L’option de protection est activée sur la fenêtre présentateur ; son efficacité dépend du système et de l’outil de visio.">
+          <ShieldAlert size={13} aria-hidden="true" /> Protection contre la capture : {captureProtectionStatus() === 'verifiee' ? 'vérifiée sur cet ordinateur' : protectionFailed || captureProtectionStatus() === 'inoperante' ? 'inopérante' : 'non vérifiée'}
         </span>
       </div>
       {lost ? (

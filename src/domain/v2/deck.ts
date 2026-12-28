@@ -390,10 +390,26 @@ export async function startProjection(ctx: Ctx, input: { deckId: number; session
   const pub = await buildPublicDeck(ctx, input.deckId, { resolveImages: false });
   if (!pub.deck.slides.length) throw new BusinessError('Le support ne contient aucune diapositive présentable.');
   const version = await snapshotDeck(ctx, input.deckId);
+  const sessionId = input.sessionId ?? (await ctx.db.get<{ session_id: number | null }>('SELECT session_id FROM sales_decks WHERE id = ?', [input.deckId]))?.session_id ?? null;
+  const offer = input.offer ?? (sessionId ? await shownOffer(ctx.db, sessionId) : null);
   const id = (await ctx.db.run('INSERT INTO sales_projections (deck_id, deck_version_id, session_id, mode, offer_json) VALUES (?, ?, ?, ?, ?)',
-    [input.deckId, version.id, input.sessionId ?? null, input.mode, input.offer == null ? null : JSON.stringify(input.offer)])).lastInsertId;
+    [input.deckId, version.id, sessionId, input.mode, offer == null ? null : JSON.stringify(offer)])).lastInsertId;
   await recordEvent(ctx.db, id, 'diapositive', 0, pub.deck.slides[0].title);
   return { projection: (await ctx.db.get<Projection>('SELECT * FROM sales_projections WHERE id = ?', [id]))!, version };
+}
+
+/**
+ * Offre montrée (AC-SS-36) : la proposition retenue de la session au début de la
+ * projection, avec la synthèse du moteur de devis et son empreinte SHA-256.
+ * Null si la session n'a pas encore de proposition retenue.
+ */
+export async function shownOffer(db: Db, sessionId: number): Promise<Record<string, unknown> | null> {
+  const { chosenOfferConfig, computeOffer, discountLimitBp } = await import('./studioOffer');
+  const c = await chosenOfferConfig(db, sessionId);
+  if (!c) return null;
+  const { totals, ...rest } = computeOffer(c.lines, c.settings, await discountLimitBp(db));
+  const content = { type: 'offre_sales_studio', session_id: sessionId, config_id: c.id, label: c.label, lines: c.lines, settings: c.settings, summary: { ...rest, vat: totals.vat } };
+  return { ...content, sha256: await sha256Hex(JSON.stringify(content)) };
 }
 
 export async function recordEvent(db: Db, projectionId: number, kind: 'diapositive' | 'ecran_noir' | 'mode' | 'incident' | 'reprise' | 'fin', index?: number | null, title?: string | null, detail?: string | null): Promise<void> {

@@ -9,14 +9,38 @@ n'a été envoyé, aucune base réelle n'a été utilisée.
 | Contrôle | Résultat |
 |---|---|
 | TypeScript (`tsc --noEmit`) | aucune erreur |
-| Tests unitaires et d'intégration (`vitest`) | 387 réussis, 4 ignorés (déjà ignorés en 0.13), 0 échec |
-| Parcours navigateur et accessibilité (`playwright`, thèmes clair et sombre) | 121 réussis, 0 échec |
+| Tests unitaires et d'intégration (`vitest`) | 392 réussis, 4 ignorés (déjà ignorés en 0.13), 0 échec |
+| Parcours navigateur et accessibilité (`playwright`, thèmes clair et sombre) | 124 réussis, 0 échec |
 | Rust (`cargo test --release`) | 30 réussis, 2 ignorés (appels réseau réels : DNS et HTTP) |
 | Compilation de bureau (`cargo build --release`) | réussie |
-| CI GitHub (Windows, macOS universel, parcours e2e) | voir l'exécution liée au dernier commit de `v2/main` |
+| CI GitHub, parcours e2e et installateur Windows | réussis sur `v2/main` |
+| CI GitHub, installateur macOS universel | **non produit pour la version finale** : aucun runner macOS attribué par GitHub (« capacity constraints »), trois tentatives annulées sans compilation. Le dernier DMG produit date du lot 3c (commit a56e849). |
 
 L'accessibilité est vérifiée avec axe-core (WCAG 2.1 A et AA) : zéro violation
 critique ou sérieuse sur les écrans couverts, dans les deux thèmes.
+
+### Lot 5 — Présentation : état critère par critère
+
+| Critère | État |
+|---|---|
+| AC-SS-05 Éditeur, 12 blocs, ajout, suppression, duplication, ordre | fait, testé [U] [P] |
+| AC-SS-06 Réalisations vérifiées exclues sans réalisation vérifiée | fait, testé [U] [P] |
+| AC-SS-07 Suggestion IA marquée, sourcée, validée, intégrée après acceptation | fait, testé [U] [P] avec IA simulée ; **jamais testé avec la vraie API Claude** |
+| AC-SS-08 Fenêtres publique et présentateur distinctes | fait (fenêtre Tauri dédiée, capacité limitée aux événements) ; testé en navigateur [P], **non vérifié sur ordinateur [M]** |
+| AC-SS-09 Notes jamais transmises à la fenêtre publique | testé [U] [P] (DOM et messages reçus) ; [M] non fait |
+| AC-SS-10 Clavier synchronisé dans les deux fenêtres | testé [P] ; [M] non fait |
+| AC-SS-11 Présentateur : courante, suivante, notes, minuteur | fait, testé [P] ; [M] non fait |
+| AC-SS-12 Partage dans Meet, Teams, Zoom (macOS, Windows) | **non vérifié** : demande votre intervention |
+| AC-SS-13 Import PDF, export PDF sans notes | fait, testé [U] [P] |
+| AC-SS-14 Instantané SHA-256 non modifiable à la première projection | fait, testé [U] |
+| AC-SS-31 Reprise à la même diapositive | fait, testé [P] (navigateur) ; fermeture forcée de l'application de bureau **non vérifiée** |
+| AC-SS-33 Hors ligne : images locales, aucune requête réseau | contrôle hors ligne et journal réseau vide testés [P] ; mode avion réel **non vérifié** |
+| AC-SS-34 Mode un écran : aucune note dans le DOM, par défaut avec un seul écran | fait, testé [U] [P] |
+| AC-SS-35 Protection inopérante : avertissement bloquant, mode sécurisé par défaut | fait, testé [P] ; constat réel dans Meet, Teams, Zoom **non vérifié** |
+| AC-SS-36 Projection non modifiable : version, empreinte, diapositives horodatées, mode, offre montrée | fait, testé [U] |
+| AC-SS-37 Écran débranché : bascule en mode sécurisé | implémenté (surveillance des écrans toutes les 2 s, Tauri) ; **non vérifié** physiquement |
+| AC-SS-40 Protection « non vérifiée » tant que non prouvée | fait ; constat manuel enregistrable par ordinateur |
+| AC-SS-41 Perte de synchronisation signalée avec « Rétablir », « Écran noir », « Mode un écran sécurisé » | fait (seuil 8 s) ; **non vérifié** physiquement |
 
 ### Retour arrière vers 0.13.1, testé sur base fictive
 
@@ -43,12 +67,13 @@ critique ou sérieuse sur les écrans couverts, dans les deux thèmes.
 
 | Critère | Ce qu'il faut faire |
 |---|---|
-| AC-SS-08, AC-SS-11 | Partager l'écran dans Meet, Teams et Zoom, puis vérifier que seule la fenêtre publique est vue par le prospect. |
-| AC-SS-12 | Protection contre la capture (`setContentProtected`) sur macOS et Windows : l'interface l'affiche « non vérifiée » tant que ce n'est pas fait. |
-| AC-SS-35, AC-SS-37 | Débrancher le second écran pendant une présentation : le présentateur bascule et les notes ne s'affichent jamais sur l'écran restant. |
-| AC-SS-40 | Présentation réelle de bout en bout avec deux écrans physiques. |
+| AC-SS-08, 10, 11 | Présentation réelle avec deux écrans physiques sur macOS et Windows : fenêtres distinctes, clavier synchronisé, présentateur complet. |
+| AC-SS-12, 35, 40 | Partager l'écran entier dans Meet, Teams et Zoom, puis noter dans l'éditeur (Mode… › Protection contre la capture…) si la fenêtre présentateur apparaît chez le participant. Tant que ce n'est pas fait, l'interface affiche « non vérifiée ». |
+| AC-SS-37, 41 | Débrancher le second écran, puis fermer la fenêtre publique pendant une présentation : bascule en mode sécurisé, alerte de synchronisation, aucune note visible. |
+| AC-SS-33 | Présenter en mode avion avec un support contenant des images importées. |
+| AC-SS-31 | Fermeture forcée de l'application pendant une découverte puis une projection, puis reprise. |
+| AC-SS-07 | Une suggestion avec la vraie API Claude (clé dans le trousseau, IA activée). |
 | Lot 2 | Trousseau réel macOS et Windows, avec une vraie clé PageSpeed. |
-| Lot 4 | Reprise de Sales Studio après une fermeture forcée de l'application de bureau. |
 | Lots 3b et 6, AC-LOT-01 | Recette manuelle complète sur macOS et Windows. |
 | Migration réelle | Interdite sans votre autorisation (voir `MIGRATION.md`). |
 

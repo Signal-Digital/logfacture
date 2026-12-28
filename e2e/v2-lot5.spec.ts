@@ -199,3 +199,76 @@ test.describe('Sales Studio — étape Présentation (intégration lots 3b, 4 et
     await expectNoSeriousViolations(page, 'fiche-opportunite-studio');
   });
 });
+
+test.describe('Présentation — compléments (AC-SS-07, 33, 35)', () => {
+  test('protection inopérante : un écran sécurisé par défaut, avertissement bloquant en deux écrans, sans note affichée', async ({ page, context }) => {
+    await openWithReferenceData(page);
+    const deckId = await openTemplate(page);
+    await page.getByRole('button', { name: 'Mode…' }).click();
+    await page.getByRole('menuitem', { name: 'Protection contre la capture…' }).click();
+    const dlg = page.getByRole('dialog', { name: 'Protection contre la capture' });
+    await expect(dlg.getByRole('radio', { name: /Non vérifiée/ })).toBeChecked();
+    await dlg.getByRole('radio', { name: /Inopérante/ }).check();
+    await dlg.getByRole('button', { name: 'Enregistrer le constat' }).click();
+    await expect(page.getByRole('button', { name: /Présenter \(un écran sécurisé\)/ })).toBeVisible();
+    const popupP = context.waitForEvent('page');
+    await page.goto(`/#/projeter/${deckId}?mode=deux_ecrans`);
+    await popupP;
+    const warn = page.getByRole('alertdialog', { name: 'Protection contre la capture inopérante' });
+    await expect(warn).toBeVisible();
+    expect(await page.content()).not.toContain(NOTE);
+    await expectNoSeriousViolations(page, 'protection-inoperante');
+    await warn.getByRole('button', { name: 'Passer en mode un écran sécurisé' }).click();
+    await expect(page.getByTestId('mono')).toBeVisible();
+    expect(await page.content()).not.toContain(NOTE);
+  });
+
+  test('aucune requête réseau hors de l’application pendant une projection (deux écrans puis un écran)', async ({ page, context }) => {
+    await openWithReferenceData(page);
+    const deckId = await openTemplate(page);
+    const external: string[] = [];
+    const watch = (p: import('@playwright/test').Page) => p.on('request', (r) => { const u = r.url(); if (!/^(http:\/\/127\.0\.0\.1:\d+\/|data:|blob:)/.test(u)) external.push(u); });
+    watch(page);
+    context.on('page', watch);
+    const popupP = context.waitForEvent('page');
+    await page.goto(`/#/projeter/${deckId}?mode=deux_ecrans`);
+    const pub = await popupP;
+    await expect(pub.getByRole('main', { name: 'Présentation' })).toContainText('Proposition pour');
+    for (let i = 0; i < 8; i++) await page.keyboard.press('ArrowRight');
+    await page.getByRole('button', { name: 'Mode un écran sécurisé' }).click();
+    await expect(page.getByTestId('mono')).toBeVisible();
+    for (let i = 0; i < 8; i++) await page.keyboard.press('ArrowLeft');
+    expect(external).toEqual([]);
+  });
+
+  test('suggestion IA : marquée « suggestion », sources affichées, validateur, intégrée seulement après « Accepter »', async ({ page }) => {
+    const { createStudioOpportunity } = await import('./studioHelpers');
+    await openWithReferenceData(page, { fakeServices: true });
+    const opp = await createStudioOpportunity(page);
+    await page.goto(`/#/opportunites/${opp}`);
+    await page.getByRole('button', { name: 'Préparer le rendez-vous' }).click();
+    await page.getByRole('navigation', { name: /Étapes Sales Studio/ }).getByRole('link', { name: /Présentation/ }).click();
+    await page.getByRole('button', { name: /Partir de « Site vitrine — modèle »/ }).click();
+    await page.getByRole('navigation', { name: 'Diapositives' }).getByRole('button', { name: /Diapositive 2 :/ }).click();
+    // Sans IA : aucune suggestion, l'éditeur reste utilisable.
+    await page.getByRole('button', { name: 'Proposer une suggestion IA' }).click();
+    await expect(page.getByText(/Aucune suggestion : IA désactivée/)).toBeVisible();
+    // IA simulée (aucun appel réseau) : une suggestion sourcée.
+    await inPage(page, `
+      const { patchSetting } = await import('/src/domain/settings.ts');
+      await patchSetting(ctx.db, 'ai', { enabled: true });
+      ctx.services.secrets.set('anthropic_api_key', 'fictive');
+      ctx.services.api = async () => ({ status: 200, body: { model: 'claude-opus-5-5', stop_reason: 'end_turn', usage: { input_tokens: 10, output_tokens: 10 },
+        content: [{ type: 'text', text: JSON.stringify({ title: 'Votre projet en bref', body: '', items: ['Un site clair et à jour'], sources: ['F1'] }) }] } });
+      return true;`);
+    await page.getByRole('button', { name: 'Proposer une suggestion IA' }).click();
+    const box = page.getByRole('region', { name: 'Suggestion de l’IA' });
+    await expect(box.getByText('Suggestion', { exact: true })).toBeVisible();
+    await expect(box.getByRole('list', { name: 'Sources de la suggestion' })).toContainText('F1 — Entreprise :');
+    await expect(box).toContainText('Validateur : aucun problème détecté.');
+    await expect(page.getByRole('region', { name: 'Aperçu de la diapositive' })).not.toContainText('Votre projet en bref');
+    await expectNoSeriousViolations(page, 'suggestion-ia');
+    await box.getByRole('button', { name: 'Accepter la suggestion' }).click();
+    await expect(page.getByRole('region', { name: 'Aperçu de la diapositive' })).toContainText('Votre projet en bref');
+  });
+});

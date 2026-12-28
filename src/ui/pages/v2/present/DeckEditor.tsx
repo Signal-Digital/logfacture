@@ -5,7 +5,7 @@
  */
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowDown, ArrowUp, Copy, Eye, EyeOff, FileDown, FileUp, History, Lock, Play, Plus, Trash2, WifiOff } from 'lucide-react';
+import { ArrowDown, ArrowUp, Copy, Eye, EyeOff, FileDown, FileUp, History, Lock, Play, Plus, Sparkles, Trash2, WifiOff } from 'lucide-react';
 import { useApp, useQ } from '../../../core/app';
 import { Button, Dialog, EmptyState, IconButton, Menu, MenuItem, QueryView } from '../../../ds/components';
 import {
@@ -15,7 +15,8 @@ import {
 import { deckPdf, presenterSheetPdf } from '@/pdf/deck';
 import { safeFileName } from '@/lib/files';
 import { SlideView } from './SlideView';
-import { screenCount } from './channel';
+import { SUGGESTABLE, applySuggestion, suggestSlide, type SuggestResult } from '@/domain/v2/deckSuggest';
+import { captureProtectionStatus, defaultMode, screenCount, setCaptureProtectionStatus, type CaptureStatus } from './channel';
 
 export function DeckEditor({ deckId, sessionId, back }: { deckId: number; sessionId?: number | null; back: string }) {
   const { ctx, run, platform, toast } = useApp();
@@ -28,6 +29,7 @@ export function DeckEditor({ deckId, sessionId, back }: { deckId: number; sessio
   });
   const [sel, setSel] = useState<number | null>(null);
   const [showVersions, setShowVersions] = useState(false);
+  const [showProtection, setShowProtection] = useState(false);
   const [screens, setScreens] = useState(1);
   useEffect(() => { void screenCount().then(setScreens); }, []);
   const reload = () => q.reload();
@@ -89,13 +91,15 @@ export function DeckEditor({ deckId, sessionId, back }: { deckId: number; sessio
             <DropMenu label="Exporter" button={<><FileDown size={14} aria-hidden="true" /> Exporter</>}
               items={[['Support PDF (sans les notes)', exportPdf], ['Fiche présentateur PDF (avec notes)', exportSheet]]} />
             <Button size="sm" variant="primary" icon={<Play size={14} aria-hidden="true" />} disabled={!d.pub.deck.slides.length}
-              onClick={() => present(screens >= 2 ? 'deux_ecrans' : 'un_ecran')}>
-              Présenter{screens >= 2 ? ' (deux écrans)' : ' (un écran sécurisé)'}
+              onClick={() => present(defaultMode(screens))}>
+              Présenter{defaultMode(screens) === 'deux_ecrans' ? ' (deux écrans)' : ' (un écran sécurisé)'}
             </Button>
             <DropMenu label="Choisir le mode de présentation" button={<>Mode…</>}
-              items={[['Deux écrans : fenêtre publique + présentateur', () => present('deux_ecrans')], ['Un écran sécurisé : aucune note affichée', () => present('un_ecran')]]} />
+              items={[['Deux écrans : fenêtre publique + présentateur', () => present('deux_ecrans')], ['Un écran sécurisé : aucune note affichée', () => present('un_ecran')], ['Protection contre la capture…', () => setShowProtection(true)]]} />
           </div>
           {screens < 2 && <p className="v-sm v-faint" style={{ marginTop: -4 }}>Un seul écran détecté : le mode un écran sécurisé est proposé par défaut.</p>}
+          {screens >= 2 && captureProtectionStatus() === 'inoperante' && <p className="v-sm v-faint" style={{ marginTop: -4 }}>Protection contre la capture inopérante sur cet ordinateur : le mode un écran sécurisé est proposé par défaut.</p>}
+          {showProtection && <ProtectionDialog onClose={() => setShowProtection(false)} />}
 
           {slides.length === 0 ? (
             <EmptyState title="Support vide" action={<AddSlideMenu onAdd={(t) => void mutate(() => addSlide(ctx.db, deckId, t))} />}>Ajoutez un bloc ou importez un PDF.</EmptyState>
@@ -135,7 +139,7 @@ export function DeckEditor({ deckId, sessionId, back }: { deckId: number; sessio
                     </div>
                   </section>
                   <aside className="ed-insp" aria-label="Inspecteur">
-                    <Inspector key={current.id} slide={current} onSave={(patch) => void mutate(() => updateSlide(ctx.db, current.id, patch))} />
+                    <Inspector key={current.id} slide={current} canSuggest={!!d.deck.session_id} onSave={(patch) => void mutate(() => updateSlide(ctx.db, current.id, patch))} onReload={reload} />
                     <div className="v-field">
                       <label htmlFor="deck-accent">Couleur d’accent</label>
                       <select id="deck-accent" className="v-input" value={d.deck.accent ?? 'turquoise'} onChange={(e) => void mutate(() => updateDeck(ctx.db, deckId, { accent: e.target.value }))}>
@@ -176,7 +180,7 @@ function AddSlideMenu({ onAdd }: { onAdd: (t: BlockType) => void }) {
 }
 
 /** Champs du bloc : enregistrés à la sortie du champ (pas de bouton « Enregistrer » à oublier). */
-function Inspector({ slide, onSave }: { slide: Slide; onSave: (p: { data?: BlockData; notes?: string }) => void }) {
+function Inspector({ slide, onSave, canSuggest, onReload }: { slide: Slide; onSave: (p: { data?: BlockData; notes?: string }) => void; canSuggest: boolean; onReload: () => void }) {
   const [d, setD] = useState<BlockData>(slide.data);
   const [notes, setNotes] = useState(slide.notes);
   const commit = (next = d) => { if (JSON.stringify(next) !== JSON.stringify(slide.data)) onSave({ data: next }); };
@@ -235,6 +239,7 @@ function Inspector({ slide, onSave }: { slide: Slide; onSave: (p: { data?: Block
       {t === 'realisations' && <p className="v-sm v-muted">Contenu tiré de Paramètres › Entreprise › Réalisations vérifiées : seules les réalisations vérifiées (avec preuve) et publiables sont montrées. Sans elles, cette diapositive est exclue automatiquement.</p>}
       {t === 'image' && <ImageField d={d} onChange={(n) => { setD(n); commit(n); }} />}
       {t === 'image' && txt('caption', 'Légende')}
+      {SUGGESTABLE.includes(t) && <SuggestPanel slide={slide} enabled={canSuggest} onAccepted={(n) => { setD(n); onReload(); }} />}
       <div className="v-field">
         <label htmlFor={id('notes')}><Lock size={12} aria-hidden="true" /> Notes privées</label>
         <textarea id={id('notes')} className="v-input" rows={5} value={notes} onChange={(e) => setNotes(e.target.value)} onBlur={() => notes !== slide.notes && onSave({ notes })} />
@@ -300,3 +305,80 @@ async function renderPdfPages(bytes: Uint8Array): Promise<{ bytes: Uint8Array; m
 }
 
 export type { PublicSlide };
+
+/** Suggestion IA (AC-SS-07) : marquée « suggestion », sources affichées, validateur, acceptation explicite. */
+function SuggestPanel({ slide, enabled, onAccepted }: { slide: Slide; enabled: boolean; onAccepted: (d: BlockData) => void }) {
+  const { ctx, run, toast } = useApp();
+  const [busy, setBusy] = useState(false);
+  const [res, setRes] = useState<SuggestResult | null>(null);
+  if (!enabled) return <p className="v-sm v-muted">Suggestions IA : disponibles sur le support d’un rendez-vous (Sales Studio), à partir des faits enregistrés.</p>;
+  const ask = async () => {
+    setBusy(true);
+    try {
+      const r = await suggestSlide(ctx, slide.id);
+      if (r.skipped) toast(`Aucune suggestion : ${r.skipped}. Le support reste modifiable à la main.`, 'info');
+      setRes(r.suggestion ? r : null);
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e), 'error');
+    } finally { setBusy(false); }
+  };
+  const factOf = (fid: string) => res?.facts.find((f) => f.id === fid);
+  return (
+    <div className="ed-sugg">
+      {!res && <Button size="sm" icon={<Sparkles size={14} aria-hidden="true" />} disabled={busy} onClick={ask}>{busy ? 'Suggestion en cours…' : 'Proposer une suggestion IA'}</Button>}
+      {res?.suggestion && (
+        <section className="ed-sugg-box" aria-label="Suggestion de l’IA">
+          <p className="v-row" style={{ gap: 6, margin: 0 }}><span className="v-pill warn">Suggestion</span><span className="v-sm v-muted">non intégrée tant que vous ne l’acceptez pas</span></p>
+          <p style={{ margin: '6px 0 2px', fontWeight: 600 }}>{res.suggestion.title}</p>
+          {res.suggestion.body && <p className="v-sm" style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{res.suggestion.body}</p>}
+          {!!res.suggestion.items?.length && <ul className="v-sm" style={{ margin: 0, paddingLeft: 18 }}>{res.suggestion.items.map((x, i) => <li key={i}>{x}</li>)}</ul>}
+          <h4 className="v-sm" style={{ margin: '8px 0 2px' }}>Sources</h4>
+          <ul className="v-sm v-muted" aria-label="Sources de la suggestion" style={{ margin: 0, paddingLeft: 18 }}>
+            {res.suggestion.sources.map((sid) => { const f = factOf(sid); return <li key={sid}>{sid} — {f ? `${f.text} (${f.source})` : 'source inexistante'}</li>; })}
+          </ul>
+          {res.errors.length > 0
+            ? <div role="alert" className="v-sm" style={{ marginTop: 6 }}><b>Refusée par le validateur :</b><ul style={{ margin: 0, paddingLeft: 18 }}>{res.errors.map((e) => <li key={e}>{e}</li>)}</ul></div>
+            : <p className="v-sm" style={{ margin: '6px 0 0' }}>Validateur : aucun problème détecté.</p>}
+          <div className="v-row" style={{ gap: 6, marginTop: 8 }}>
+            <Button size="sm" variant="primary" disabled={res.errors.length > 0} onClick={() => void run(async () => {
+              const data = await applySuggestion(ctx, slide.id, res.suggestion!, res.facts);
+              onAccepted(data); setRes(null); return true;
+            }, 'Suggestion intégrée à la diapositive')}>Accepter la suggestion</Button>
+            <Button size="sm" onClick={() => setRes(null)}>Ignorer</Button>
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}
+
+/** Constat manuel de la protection contre la capture sur cet ordinateur (AC-SS-35, AC-SS-40). */
+function ProtectionDialog({ onClose }: { onClose: () => void }) {
+  const { toast } = useApp();
+  const [v, setV] = useState<CaptureStatus>(captureProtectionStatus());
+  const opts: [CaptureStatus, string][] = [
+    ['non_verifiee', 'Non vérifiée (par défaut)'],
+    ['verifiee', 'Vérifiée : la fenêtre présentateur n’apparaît pas chez le participant'],
+    ['inoperante', 'Inopérante : la fenêtre présentateur apparaît chez le participant'],
+  ];
+  return (
+    <Dialog title="Protection contre la capture" onClose={onClose} footer={<>
+      <Button onClick={onClose}>Annuler</Button>
+      <Button variant="primary" onClick={() => { setCaptureProtectionStatus(v); toast('Constat enregistré pour cet ordinateur', 'success'); onClose(); }}>Enregistrer le constat</Button>
+    </>}>
+      <p className="v-sm">Signal Desk demande au système de masquer la fenêtre présentateur des captures et des partages d’écran. Son efficacité dépend du système et de l’outil de visio : elle reste « non vérifiée » tant que vous ne l’avez pas constatée.</p>
+      <ol className="v-sm">
+        <li>Lancez une présentation en mode deux écrans.</li>
+        <li>Dans Google Meet, Teams ou Zoom, partagez l’écran entier avec un second appareil.</li>
+        <li>Regardez sur le second appareil si la fenêtre présentateur (notes, minuteur) est visible.</li>
+      </ol>
+      <fieldset className="v-field" style={{ border: 0, padding: 0 }}>
+        <legend className="v-sm" style={{ fontWeight: 600 }}>Constat sur cet ordinateur</legend>
+        {opts.map(([k, l]) => (
+          <label key={k} className="v-row v-sm" style={{ gap: 6 }}><input type="radio" name="prot" checked={v === k} onChange={() => setV(k)} /> {l}</label>
+        ))}
+      </fieldset>
+      <p className="v-sm v-muted">Si elle est inopérante, le mode un écran sécurisé devient le mode par défaut et le mode deux écrans affiche un avertissement bloquant.</p>
+    </Dialog>
+  );
+}

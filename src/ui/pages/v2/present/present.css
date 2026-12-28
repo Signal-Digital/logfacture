@@ -78,3 +78,4 @@
 .ed-list-item > :first-child { flex: 1; }
 .ed-menu-l .v-pop { left: 0; right: auto; }
 .ed-thumbs .ed-menu-l .v-pop { width: 240px !important; }
+.ed-sugg-box { border: 1px dashed var(--border); border-radius: var(--r-md); padding: 10px; background: var(--raised); }

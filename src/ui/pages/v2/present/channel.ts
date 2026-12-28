@@ -119,9 +119,26 @@ export async function setCaptureProtection(on: boolean): Promise<boolean> {
 }
 
 const VERIFIED_KEY = 'sd.presentation.captureProtectionVerified';
-/** Constat manuel, propre à cet ordinateur (AC-SS-40). */
-export const captureProtectionVerified = () => typeof localStorage !== 'undefined' && localStorage.getItem(VERIFIED_KEY) === 'oui';
-export const setCaptureProtectionVerified = (v: boolean) => (v ? localStorage.setItem(VERIFIED_KEY, 'oui') : localStorage.removeItem(VERIFIED_KEY));
+/**
+ * Constat manuel de la protection contre la capture, propre à cet ordinateur (AC-SS-35, AC-SS-40) :
+ * « verifiee » (fenêtre présentateur invisible chez le participant), « inoperante » (visible), sinon non vérifiée.
+ */
+export type CaptureStatus = 'verifiee' | 'inoperante' | 'non_verifiee';
+export function captureProtectionStatus(): CaptureStatus {
+  if (typeof localStorage === 'undefined') return 'non_verifiee';
+  const v = localStorage.getItem(VERIFIED_KEY);
+  return v === 'oui' ? 'verifiee' : v === 'inoperante' ? 'inoperante' : 'non_verifiee';
+}
+export const captureProtectionVerified = () => captureProtectionStatus() === 'verifiee';
+export function setCaptureProtectionStatus(v: CaptureStatus): void {
+  if (v === 'verifiee') localStorage.setItem(VERIFIED_KEY, 'oui');
+  else if (v === 'inoperante') localStorage.setItem(VERIFIED_KEY, 'inoperante');
+  else localStorage.removeItem(VERIFIED_KEY);
+}
+/** Mode proposé par défaut : un écran sécurisé avec un seul écran, ou si la protection est connue inopérante. */
+export function defaultMode(screens: number): 'deux_ecrans' | 'un_ecran' {
+  return screens >= 2 && captureProtectionStatus() !== 'inoperante' ? 'deux_ecrans' : 'un_ecran';
+}
 
 /** Décision en cas de changement d'écrans pendant une projection à deux écrans (AC-SS-37). */
 export function onScreensChanged(mode: 'deux_ecrans' | 'un_ecran', screens: number): 'basculer_un_ecran' | 'rien' {
