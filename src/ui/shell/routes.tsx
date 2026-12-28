@@ -28,6 +28,13 @@ const ActivitiesPage = lz(() => import('../pages/Activities'), 'ActivitiesPage')
 const PipelinePage = lz(() => import('../pages/Pipeline'), 'PipelinePage');
 const CompaniesPage = lz(() => import('../pages/Companies'), 'CompaniesPage');
 const CompanyDetail = lz(() => import('../pages/CompanyDetail'), 'CompanyDetail');
+const OpportunitiesPipeline = lz(() => import('../pages/v2/opportunites/Pipeline'), 'OpportunitiesPipeline');
+const OpportunitiesList = lz(() => import('../pages/v2/opportunites/ListAndForecast'), 'OpportunitiesList');
+const OpportunitiesForecast = lz(() => import('../pages/v2/opportunites/ListAndForecast'), 'OpportunitiesForecast');
+const OpportunityRecord = lz(() => import('../pages/v2/opportunites/OpportunityRecord'), 'OpportunityRecord');
+const ClientsPage = lz(() => import('../pages/v2/clients/Clients'), 'ClientsPage');
+const ContactsPage = lz(() => import('../pages/v2/clients/Clients'), 'ContactsPage');
+const RelationRecord = lz(() => import('../pages/v2/clients/RelationRecord'), 'RelationRecord');
 const ProjectsPage = lz(() => import('../pages/Projects'), 'ProjectsPage');
 const ProjectDetail = lz(() => import('../pages/Projects'), 'ProjectDetail');
 const QuotesPage = lz(() => import('../pages/Quotes'), 'QuotesPage');
@@ -107,11 +114,20 @@ export function moduleRoutes(): RouteObject[] {
     { path: 'messagerie/ancienne', element: F(<LegacyMessagerieHub current="/messagerie/ancienne"><MessagesTab /></LegacyMessagerieHub>) },
     { path: 'messagerie/ancienne/appels', element: F(<LegacyMessagerieHub current="/messagerie/ancienne/appels"><CallsTab /></LegacyMessagerieHub>) },
     { path: 'messagerie/ancienne/activites', element: F(<LegacyMessagerieHub current="/messagerie/ancienne/activites"><ActivitiesPage /></LegacyMessagerieHub>) },
-    { path: 'opportunites', element: F(<PipelinePage />) },
-    { path: 'clients', element: F(<CompaniesPage />) },
-    { path: 'clients/clients', element: F(<CompaniesPage kind="client" />) },
-    { path: 'clients/prospects', element: F(<CompaniesPage kind="prospect" />) },
-    { path: 'clients/:id', element: F(<CompanyDetail />, { crumb: 'Fiche entreprise' }) },
+    // Opportunités (V2, lot 3b) ; l'ancien pipeline reste joignable à /opportunites/ancienne.
+    { path: 'opportunites', element: F(<OpportunitiesPipeline />, { legacy: false }) },
+    { path: 'opportunites/liste', element: F(<OpportunitiesList />, { legacy: false }) },
+    { path: 'opportunites/previsions', element: F(<OpportunitiesForecast />, { legacy: false }) },
+    { path: 'opportunites/ancienne', element: F(<PipelinePage />, { crumb: 'Ancienne interface' }) },
+    { path: 'opportunites/:id', element: F(<OpportunityRecord />, { legacy: false, crumb: 'Fiche opportunité' }) },
+    // Clients (V2, lot 3b) ; anciennes listes et fiche à /clients/ancienne et /clients/:id/ancienne.
+    { path: 'clients', element: F(<ClientsPage />, { legacy: false }) },
+    { path: 'clients/contacts', element: F(<ContactsPage />, { legacy: false }) },
+    { path: 'clients/clients', element: <Navigate to="/clients?vue=clients" replace /> },
+    { path: 'clients/prospects', element: <Navigate to="/clients?vue=prospects" replace /> },
+    { path: 'clients/ancienne', element: F(<CompaniesPage />, { crumb: 'Ancienne interface' }) },
+    { path: 'clients/:id', element: F(<RelationRecord />, { legacy: false, crumb: 'Fiche relation' }) },
+    { path: 'clients/:id/ancienne', element: F(<CompanyDetail />, { crumb: 'Ancienne fiche entreprise' }) },
     { path: 'projets', element: F(<ProjectsPage />) },
     { path: 'projets/:id', element: F(<ProjectDetail />, { crumb: 'Fiche projet' }) },
     { path: 'facturation', element: <Navigate to="/facturation/devis" replace /> },
