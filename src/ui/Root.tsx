@@ -17,7 +17,7 @@ import { unlock } from '@/domain/security';
 import { logEvent } from '@/domain/audit';
 import { AppProvider, useApp } from './core/app';
 import { Shell as AppShell } from './shell/Shell';
-import { moduleRoutes } from './shell/routes';
+import { bareRoutes, moduleRoutes } from './shell/routes';
 import { agentRunner, autoRunDue } from '@/domain/prospecting/runner';
 import { inboxStatus, syncInbox } from '@/domain/prospecting/inbox';
 import logoUrl from '../../assets/logo.svg';
@@ -236,6 +236,7 @@ function getRouter(lock: () => void, canLock: boolean) {
   if (router) return router;
   router = createHashRouter([
     { path: '/signature/:token', element: <SignatureScreen /> },
+    ...bareRoutes(),
     {
       path: '/',
       element: <LayoutWithLock />,

@@ -2,7 +2,7 @@
  * Routes de la V2. Chaque écran est chargé à la demande (React.lazy) : le
  * démarrage ne charge que la coquille et le module affiché.
  */
-import { lazy, type ComponentType } from 'react';
+import { lazy, type ComponentType, Suspense } from 'react';
 import { Navigate, useLocation, useParams, useSearchParams, type RouteObject } from 'react-router-dom';
 import { ModuleFrame } from './ModuleFrame';
 import { legacySettingsSection, legacyTarget } from './modules';
@@ -38,6 +38,9 @@ const PaymentsPage = lz(() => import('../pages/Payments'), 'PaymentsPage');
 const ReportsPage = lz(() => import('../pages/Reports'), 'ReportsPage');
 const MicroPage = lz(() => import('../pages/MicroPage'), 'MicroPage');
 const SettingsV2 = lz(() => import('../pages/v2/SettingsV2'), 'SettingsV2');
+const DecksPage = lz(() => import('../pages/v2/present/DecksPage'), 'DecksPage');
+const DeckPage = lz(() => import('../pages/v2/present/DecksPage'), 'DeckPage');
+const PresenterPage = lz(() => import('../pages/v2/present/Presenter'), 'PresenterPage');
 const TemplateDesigner = lz(() => import('../pages/TemplateDesigner'), 'TemplateDesigner');
 
 const F = (el: JSX.Element, opts: { crumb?: string; legacy?: boolean } = {}) => <ModuleFrame {...opts}>{el}</ModuleFrame>;
@@ -88,6 +91,8 @@ export function moduleRoutes(): RouteObject[] {
     { path: 'messagerie/appels', element: F(<CallsTab />) },
     { path: 'messagerie/activites', element: F(<ActivitiesPage />) },
     { path: 'opportunites', element: F(<PipelinePage />) },
+    { path: 'opportunites/presentations', element: F(<DecksPage />, { legacy: false, crumb: 'Supports de présentation' }) },
+    { path: 'opportunites/presentations/:id', element: F(<DeckPage />, { legacy: false, crumb: 'Éditeur de support' }) },
     { path: 'clients', element: F(<CompaniesPage />) },
     { path: 'clients/clients', element: F(<CompaniesPage kind="client" />) },
     { path: 'clients/prospects', element: F(<CompaniesPage kind="prospect" />) },
@@ -112,4 +117,9 @@ export function moduleRoutes(): RouteObject[] {
     ...LEGACY_PATHS.map((path) => ({ path, element: <LegacyRedirect /> })),
     { path: '*', element: <Navigate to="/accueil" replace /> },
   ];
+}
+
+/** Projection plein écran : hors coquille (aucune navigation ni information interne autour). */
+export function bareRoutes(): RouteObject[] {
+  return [{ path: '/projeter/:deckId', element: <Suspense fallback={null}><PresenterPage /></Suspense> }];
 }

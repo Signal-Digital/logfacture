@@ -4,6 +4,7 @@
  * de la 0.13 sont intégrés tels quels : aucune règle de facturation, de
  * sauvegarde ou de l'agent n'est modifiée.
  */
+import { ReferencesCard } from './present/ReferencesCard';
 import { lazy, Suspense, useMemo, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Search } from 'lucide-react';
@@ -68,7 +69,7 @@ function SectionBody({ id }: { id: string }) {
           </Advanced>
         </>
       );
-    case 'entreprise': return <CompanySection />;
+    case 'entreprise': return <><CompanySection /><ReferencesCard /></>;
     case 'catalogue': return <CatalogPage />;
     case 'documents': {
       const vue = params.get('vue') === 'documents' ? 'documents' : 'modeles';
