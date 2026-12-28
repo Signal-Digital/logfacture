@@ -21,7 +21,7 @@ de la facturation.**
 | Données fictives uniquement | ✅ | § 5, test « fictif uniquement » |
 | Aucun envoi réel d'email depuis le développement | ✅ | Refus natif SMTP/IMAP (§ 3), services simulés dans tous les tests |
 | Aucun nouvel abonnement payant | ✅ | Ajouts : Playwright et axe-core (outils de test libres, développement uniquement) |
-| Compatibilité macOS et Windows | ⏳ | Compilation des installateurs par la CI (Windows, macOS) : voir § 8 |
+| Compatibilité macOS et Windows | ✅ compilation et tests · ⏳ installation réelle | CI verte sur Windows et macOS, installateurs produits : voir § 11 |
 
 Résultats locaux (conteneur Linux) :
 
@@ -204,7 +204,6 @@ Le résultat du premier passage de la CI est consigné en § 11.
 1. Installation réelle de « Signal Desk Dev » sur macOS et Windows à côté de la 0.13. Le code et les tests prouvent l'isolation ; l'installation n'a pas été faite sur un poste réel.
 2. Trousseau macOS et Gestionnaire d'identification Windows réels : entrées distinctes attendues. Seule la valeur du nom de service est testée.
 3. Affichage du bandeau « Développement » dans l'application de bureau : vérifié par test unitaire, pas visuellement.
-4. Acceptation de la version 2.0.0-alpha.1 par les installateurs MSI/NSIS : dépend du premier passage de la CI (§ 11).
 
 **Écarts constatés dans la 0.13 (non corrigés, le lot 0 ne modifie pas l'agent) :**
 
@@ -217,7 +216,20 @@ Le résultat du premier passage de la CI est consigné en § 11.
 
 ## 11. Résultat de la CI
 
-*(complété après le premier passage sur `v2/main`)*
+Exécution GitHub Actions n° 52266846380 sur `3c31cdc` : **succès** sur les trois travaux.
+
+| Travail | Résultat |
+|---|---|
+| `parcours-e2e` (Linux) | ✅ 4 parcours et 11 écrans axe-core |
+| `build-windows` | ✅ types, Vitest, tests Rust (dont réseau réel en lecture seule), installateurs MSI et NSIS en **2.0.0-alpha.1** |
+| `build-macos` | ✅ types, Vitest, tests Rust, DMG universel (puces Apple et Intel) |
+
+Installateurs publiés (téléchargeables depuis l'exécution) :
+
+- `SignalDeskDev-Windows-2.0.0-alpha.1` (13,9 Mo) ;
+- `SignalDeskDev-macOS-2.0.0-alpha.1` (14,4 Mo).
+
+Le tout premier passage (`7c0abf4`) avait échoué avant de démarrer : le titre du workflow contenait « : » sans guillemets, ce qui rend le YAML invalide. Corrigé dans `3c31cdc`.
 
 ---
 
