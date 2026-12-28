@@ -1,0 +1,35 @@
+/* Projets (V2, lot 6) : compléments propres au module (maquette : projets(), projet(), projetsModeles()). */
+.pj .pj-board { padding: 0; min-height: 0; }
+.pj .pj-board .v-col { min-height: 280px; }
+.pj .pj-board .v-card { text-decoration: none; }
+.pj .pj-board .v-card:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.pj-search { position: relative; display: inline-flex; align-items: center; }
+.pj-search svg { position: absolute; left: 10px; color: var(--text-3); pointer-events: none; }
+.pj-search .v-input { padding-left: 30px; }
+.pj-status-f { width: 200px; }
+.pj-status { width: 200px; }
+.pj-list .pj-row-link { color: var(--text); font-weight: 500; text-decoration: none; }
+.pj-list .pj-row-link:hover { text-decoration: underline; }
+.pj-ms { list-style: none; padding: 0; }
+.pj .v-tabs[role='tablist'] { margin-bottom: var(--s4); border-bottom: 1px solid var(--border); }
+.pj-body { align-items: start; }
+.pj .v-tasks td.tk-i .v-icon-btn { width: 26px; height: 26px; }
+.pj .v-tasks td.pj-sub-c { padding-left: 32px; font-size: var(--fs-cap); color: var(--text-2); white-space: normal; }
+.pj .v-tasks td.pj-act { width: 36px; padding: 0 4px; }
+.pj-checks { list-style: none; margin: 0 0 var(--s3); padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.pj-checks li { min-height: 34px; padding: 2px 8px; border-radius: var(--r-sm); background: var(--surface-2); }
+.pj-checks input[type='checkbox'] { width: 16px; height: 16px; accent-color: var(--accent); }
+.pj-dl-st { width: 130px; height: 30px; }
+.pj-add { margin-bottom: var(--s3); }
+.pj-add .v-input { max-width: 260px; }
+.pj-mt { margin-top: var(--s2); }
+.pj-mt-l { margin-top: var(--s6); }
+.pj-top { align-items: flex-start; }
+.pj-notes { min-height: 160px; padding-top: 8px; width: 100%; }
+.pj-ta { min-height: 110px; padding-top: 8px; }
+.pj-tpl { text-align: left; border: 0; background: transparent; color: inherit; font: inherit; }
+.pj-tpl:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.pj-chip { cursor: default; }
+.pj-edit-tbl td { padding: 4px 6px; }
+.pj-edit-tbl .v-input, .pj-edit-tbl .v-select { height: 30px; width: 100%; }
+.pj-w-s { max-width: 70px; } .pj-w-m { max-width: 110px; }

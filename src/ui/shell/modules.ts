@@ -39,7 +39,12 @@ export const MODULES: ModuleDef[] = [
       { label: 'Clients', to: '/clients/clients', match: ['/clients/clients'] },
       { label: 'Prospects', to: '/clients/prospects', match: ['/clients/prospects'] },
     ] },
-  { id: 'projets', label: 'Projets', group: 'Gestion', path: '/projets', key: '7', domain: 'projets' },
+  { id: 'projets', label: 'Projets', group: 'Gestion', path: '/projets', key: '7', domain: 'projets',
+    tabs: [
+      { label: 'Tableau', to: '/projets', match: ['/projets'] },
+      { label: 'Liste', to: '/projets/liste', match: ['/projets/liste'] },
+      { label: 'Modèles', to: '/projets/modeles', match: ['/projets/modeles'] },
+    ] },
   { id: 'facturation', label: 'Facturation', group: 'Gestion', path: '/facturation/devis', key: '8', domain: 'facturation',
     tabs: [
       { label: 'Devis', to: '/facturation/devis', match: ['/facturation/devis'] },

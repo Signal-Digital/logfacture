@@ -1236,6 +1236,7 @@ ALTER TABLE activities ADD COLUMN milestone_id INTEGER REFERENCES project_milest
 
 ALTER TABLE project_template_tasks ADD COLUMN estimate_minutes INTEGER;
 ALTER TABLE project_template_tasks ADD COLUMN milestone TEXT;
+ALTER TABLE project_template_tasks ADD COLUMN subtasks_json TEXT;
 
 CREATE TABLE IF NOT EXISTS project_template_milestones (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

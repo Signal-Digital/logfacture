@@ -85,7 +85,7 @@ export function templateDuration(t: TemplateDef): number {
 /** Modèles : « Site vitrine » (intégré) puis les modèles enregistrés (existants et personnalisés). */
 export async function listTemplates(db: Db): Promise<TemplateDef[]> {
   const tpls = await db.all<{ id: number; name: string; description: string | null; service_type: string | null }>('SELECT * FROM project_templates ORDER BY name COLLATE NOCASE');
-  const tasks = await db.all<{ template_id: number; title: string; offset_days: number; estimate_minutes: number | null; milestone: string | null }>('SELECT * FROM project_template_tasks ORDER BY position, id');
+  const tasks = await db.all<{ template_id: number; title: string; offset_days: number; estimate_minutes: number | null; milestone: string | null; subtasks_json: string | null }>('SELECT * FROM project_template_tasks ORDER BY position, id');
   const ms = await db.all<{ template_id: number; name: string; offset_days: number }>('SELECT * FROM project_template_milestones ORDER BY position, id');
   const dl = await db.all<{ template_id: number; name: string }>('SELECT * FROM project_template_deliverables ORDER BY position, id');
   return [
@@ -99,9 +99,19 @@ export async function listTemplates(db: Db): Promise<TemplateDef[]> {
       service_type: t.service_type,
       milestones: ms.filter((m) => m.template_id === t.id).map((m) => ({ name: m.name, offset_days: m.offset_days })),
       deliverables: dl.filter((d) => d.template_id === t.id).map((d) => d.name),
-      tasks: tasks.filter((k) => k.template_id === t.id).map((k) => ({ title: k.title, offset_days: k.offset_days, milestone: k.milestone, estimate_minutes: k.estimate_minutes })),
+      tasks: tasks.filter((k) => k.template_id === t.id).map((k) => ({ title: k.title, offset_days: k.offset_days, milestone: k.milestone, estimate_minutes: k.estimate_minutes, subtasks: parseList(k.subtasks_json) })),
     })),
   ];
+}
+
+function parseList(json: string | null): string[] | undefined {
+  if (!json) return undefined;
+  try {
+    const v = JSON.parse(json);
+    return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export async function getTemplate(db: Db, key: string): Promise<TemplateDef | null> {
@@ -128,8 +138,9 @@ export async function saveTemplate(db: Db, tpl: Omit<TemplateDef, 'key' | 'built
     pos = 1;
     for (const k of tpl.tasks) {
       if (!k.title.trim()) continue;
-      await t.run('INSERT INTO project_template_tasks (template_id, title, offset_days, position, estimate_minutes, milestone) VALUES (?, ?, ?, ?, ?, ?)',
-        [id, k.title.trim(), Math.max(0, Math.round(k.offset_days || 0)), pos++, k.estimate_minutes ?? null, k.milestone || null]);
+      const subs = (k.subtasks ?? []).map((x) => x.trim()).filter(Boolean);
+      await t.run('INSERT INTO project_template_tasks (template_id, title, offset_days, position, estimate_minutes, milestone, subtasks_json) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        [id, k.title.trim(), Math.max(0, Math.round(k.offset_days || 0)), pos++, k.estimate_minutes ?? null, k.milestone || null, subs.length ? JSON.stringify(subs) : null]);
     }
     return id!;
   });
@@ -657,4 +668,9 @@ export function computeProfitability(i: ProfitabilityInput): Profitability {
     : null;
   const kind = i.closed ? 'reel' : 'estimation';
   return { kind, estimated_rate_cents, real_rate_cents, time_cost_cents, margin_cents, estimated_margin_cents, headline_cents: kind === 'reel' ? real_rate_cents : estimated_rate_cents, unknowns };
+}
+
+/** Choix du client d'un projet : clients d'abord, puis les autres entreprises (fiches fusionnées exclues). */
+export async function listCompanyChoices(db: Db): Promise<{ id: number; name: string; kind: string }[]> {
+  return db.all(`SELECT id, name, kind FROM companies WHERE merged_into_id IS NULL ORDER BY CASE kind WHEN 'client' THEN 0 ELSE 1 END, name COLLATE NOCASE`);
 }

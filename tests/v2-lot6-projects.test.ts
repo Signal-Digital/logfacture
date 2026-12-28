@@ -64,7 +64,7 @@ describe('modèles de projet', () => {
       id: null, name: 'Page de séminaire', description: null, service_type: 'Site Internet',
       milestones: [{ name: 'Maquette', offset_days: 2 }, { name: 'Mise en ligne', offset_days: 6 }],
       deliverables: ['Page en ligne'],
-      tasks: [{ title: 'Maquette', offset_days: 2, milestone: 'Maquette', estimate_minutes: 120 }, { title: 'Intégration', offset_days: 6, milestone: 'Mise en ligne', estimate_minutes: null }],
+      tasks: [{ title: 'Maquette', offset_days: 2, milestone: 'Maquette', estimate_minutes: 120, subtasks: ['Accueil', 'Programme'] }, { title: 'Intégration', offset_days: 6, milestone: 'Mise en ligne', estimate_minutes: null }],
     });
     const tpl = (await listTemplates(db)).find((t) => t.id === tid)!;
     expect(tpl.key).toBe(`db:${tid}`);
@@ -72,6 +72,8 @@ describe('modèles de projet', () => {
     const id = await createProjectFromTemplate(db, { company_id: ref.companies.cabinet, name: 'Séminaire (exemple)', template_key: tpl.key, start_date: '2027-01-04' });
     const r = (await getProjectRecord(db, id))!;
     expect(r.milestones.map((m) => m.name)).toEqual(['Maquette', 'Mise en ligne']);
+    expect(tpl.tasks[0].subtasks).toEqual(['Accueil', 'Programme']);
+    expect(r.tasks[0].subtasks.map((x) => x.title)).toEqual(['Accueil', 'Programme']);
     expect(r.time.estimated_minutes).toBe(120);
     expect(r.time.tasks_without_estimate).toBe(1);
     await expect(saveTemplate(db, { id: null, name: 'Incohérent', description: null, service_type: null, milestones: [], deliverables: [], tasks: [{ title: 'X', offset_days: 0, milestone: 'Inconnu', estimate_minutes: null }] })).rejects.toThrow(/jalon/);
