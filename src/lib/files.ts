@@ -12,7 +12,7 @@ export interface FileStore {
 export class MemoryFileStore implements FileStore {
   files = new Map<string, Uint8Array>();
   async write(rel: string, data: Uint8Array) {
-    if (rel.includes('..') || rel.startsWith('/')) throw new Error('Chemin non autorisé');
+    if (rel.startsWith('/') || rel.split('/').some((seg) => seg === '..' || seg === '.')) throw new Error('Chemin non autorisé');
     this.files.set(rel, new Uint8Array(data));
   }
   async read(rel: string) {

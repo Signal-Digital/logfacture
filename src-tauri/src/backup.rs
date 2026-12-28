@@ -249,7 +249,9 @@ pub fn open_archive(raw: &[u8], passphrase: Option<&str>) -> Result<(Manifest, B
     for i in 0..zip.len() {
         let mut f = zip.by_index(i).map_err(|e| e.to_string())?;
         let name = f.name().to_string();
-        if name.contains("..") || name.starts_with('/') || name.contains('\\') {
+        // Seul un segment « .. » (ou « . », vide) est une remontée de chemin : un nom de
+        // fichier comme « E.x.p..pdf » est légitime (anomalie de la recette 0.13.1).
+        if name.starts_with('/') || name.contains('\\') || name.split('/').any(|seg| seg == ".." || seg == "." || seg.is_empty()) {
             return Err(format!("Entrée d'archive suspecte : {name}"));
         }
         let mut bytes = Vec::new();
@@ -517,6 +519,42 @@ mod tests {
         let tampered = dest.join("altere.sdbak");
         std::fs::write(&tampered, raw).unwrap();
         assert!(!verify_backup(&tampered, Some("correct horse"), &tmp).ok);
+    }
+
+    #[test]
+    fn nom_de_fichier_avec_points_consecutifs_accepte() {
+        // Recette : « Audit offert - Exemple S.a.r.l. - E.x.p..pdf » faisait
+        // refuser toute la sauvegarde (« Entrée d'archive suspecte »).
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        let mut db = setup(&data);
+        let name = "documents/2026/piece_jointe/Audit offert - Exemple S.a.r.l. - E.x.p..pdf";
+        crate::files::write_file(&data.join("files"), name, b"%PDF-1.7 fictif").unwrap();
+        let dest = dir.path().join("externe");
+        let info = create_backup(db.conn().unwrap(), &data, &dest, Some("phrase fictive"), "0.1.0", "manuelle").unwrap();
+        let report = verify_backup(Path::new(&info.path), Some("phrase fictive"), &data.join("tmp"));
+        assert!(report.ok, "{:?}", report.errors);
+        db.close().unwrap();
+        restore_backup(Path::new(&info.path), Some("phrase fictive"), &data, "signal-desk.sqlite").unwrap();
+        db.reopen().unwrap();
+        assert_eq!(crate::files::read_file(&data.join("files"), name).unwrap(), b"%PDF-1.7 fictif");
+    }
+
+    #[test]
+    fn remontee_de_chemin_toujours_refusee() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut buf = Cursor::new(Vec::new());
+        {
+            let mut z = zip::ZipWriter::new(&mut buf);
+            z.start_file("files/../evil.txt", zip::write::SimpleFileOptions::default()).unwrap();
+            z.write_all(b"x").unwrap();
+            z.finish().unwrap();
+        }
+        let p = dir.path().join("evil.sdbak");
+        std::fs::write(&p, buf.into_inner()).unwrap();
+        let report = verify_backup(&p, None, dir.path());
+        assert!(!report.ok);
+        assert!(report.errors.iter().any(|e| e.contains("suspecte")), "{:?}", report.errors);
     }
 
     #[test]
