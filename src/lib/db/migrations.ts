@@ -1203,6 +1203,59 @@ CREATE VIEW IF NOT EXISTS v_interactions AS
     FROM documents d WHERE d.company_id IS NOT NULL AND d.archived_at IS NULL;
 `,
   },
+  {
+    version: 20,
+    name: 'V2 Projets : jalons, livrables, modèles enrichis, fin du minuteur',
+    // Lot 6 de la V2 : AJOUTS UNIQUEMENT. Les projets, tâches et modèles
+    // existants restent tels quels (nouvelles colonnes à NULL).
+    sql: `
+CREATE TABLE IF NOT EXISTS project_milestones (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  name TEXT NOT NULL CHECK (length(trim(name)) > 0),
+  position INTEGER NOT NULL DEFAULT 0,
+  due_date TEXT,
+  done_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX IF NOT EXISTS idx_milestones_project ON project_milestones(project_id, position);
+
+CREATE TABLE IF NOT EXISTS project_deliverables (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  name TEXT NOT NULL CHECK (length(trim(name)) > 0),
+  status TEXT NOT NULL DEFAULT 'a_faire' CHECK (status IN ('a_faire','en_cours','livre')),
+  note TEXT,
+  position INTEGER NOT NULL DEFAULT 0,
+  delivered_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX IF NOT EXISTS idx_deliverables_project ON project_deliverables(project_id, position);
+
+ALTER TABLE activities ADD COLUMN milestone_id INTEGER REFERENCES project_milestones(id) ON DELETE SET NULL;
+
+ALTER TABLE project_template_tasks ADD COLUMN estimate_minutes INTEGER;
+ALTER TABLE project_template_tasks ADD COLUMN milestone TEXT;
+
+CREATE TABLE IF NOT EXISTS project_template_milestones (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  template_id INTEGER NOT NULL REFERENCES project_templates(id) ON DELETE CASCADE,
+  name TEXT NOT NULL CHECK (length(trim(name)) > 0),
+  offset_days INTEGER NOT NULL DEFAULT 0,
+  position INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS project_template_deliverables (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  template_id INTEGER NOT NULL REFERENCES project_templates(id) ON DELETE CASCADE,
+  name TEXT NOT NULL CHECK (length(trim(name)) > 0),
+  position INTEGER NOT NULL DEFAULT 0
+);
+
+-- Minuteur : une saisie « minuteur » sans fin est en cours (un seul à la fois).
+ALTER TABLE time_entries ADD COLUMN ended_at TEXT;
+`,
+  },
 ];
 
 /** Migrations en attente (pour sauvegarder la base avant de les appliquer). */

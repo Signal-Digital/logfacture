@@ -36,7 +36,8 @@ describe('migration 15 (V2 socle)', () => {
     await migrate(v14);
     const after = await tableCounts(v14);
     for (const [t, n] of Object.entries(before)) if (t !== 'schema_migrations') expect(after[t], t).toBe(n);
-    expect(after.schema_migrations).toBe(before.schema_migrations + 1);
+    // Une ligne par migration postérieure à la 14 (15, puis les migrations additives des lots suivants).
+    expect(after.schema_migrations).toBe(before.schema_migrations + migrations.filter((x) => x.version > 14).length);
     for (const t of NEW_TABLES) expect(after[t], t).toBe(0);
     // Colonnes existantes identiques (les nouvelles valent NULL).
     const oppAfter = await v14.all<any>('SELECT * FROM opportunities ORDER BY id');
