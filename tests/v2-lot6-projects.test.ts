@@ -88,6 +88,7 @@ describe('modèles de projet', () => {
     expect(r.project.contract_amount_cents).toBe(185000);
     expect(r.project.quote_id).toBe(ref.quoteAccepted);
     expect(r.finance.budget_ht_cents).toBe(185000);
+    expect(r.finance.budget_source).toBe('devis');
     expect(await acceptedQuotesWithoutProject(db, ref.companies.boulangerie)).toEqual([]);
     await expect(createProjectFromTemplate(db, { company_id: ref.companies.cabinet, name: 'Autre', quote_id: ref.quoteAccepted })).rejects.toThrow();
   });

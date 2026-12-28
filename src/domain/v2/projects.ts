@@ -590,8 +590,10 @@ export interface ProjectFinance {
 
 /** Lecture seule de la facturation et des dépenses du projet. */
 export async function projectFinance(db: Db, id: number): Promise<ProjectFinance> {
-  const row = await db.get<{ contract: number; budget: number | null; invoiced: number }>(
-    `SELECT p.contract_amount_cents AS contract, ${BUDGET_HT('p')} AS budget, ${INVOICED_HT('p')} AS invoiced FROM projects p WHERE p.id = ?`,
+  const row = await db.get<{ contract: number; budget: number | null; invoiced: number; quoted: number | null }>(
+    `SELECT p.contract_amount_cents AS contract, ${BUDGET_HT('p')} AS budget, ${INVOICED_HT('p')} AS invoiced,
+            (SELECT q.total_ht_cents FROM quotes q WHERE q.id = p.quote_id AND q.status = 'accepte') AS quoted
+       FROM projects p WHERE p.id = ?`,
     [id],
   );
   const invoices = await db.all<ProjectFinance['invoices'][number]>(
@@ -603,7 +605,8 @@ export async function projectFinance(db: Db, id: number): Promise<ProjectFinance
   const budget = row?.budget ?? null;
   return {
     budget_ht_cents: budget != null && budget > 0 ? budget : null,
-    budget_source: row && row.contract > 0 ? 'projet' : budget != null && budget > 0 ? 'devis' : null,
+    // Montant repris tel quel d'un devis accepté = provenance « devis » (réel), sinon saisi sur le projet.
+    budget_source: row && row.contract > 0 ? (row.quoted === row.contract ? 'devis' : 'projet') : budget != null && budget > 0 ? 'devis' : null,
     invoiced_ht_cents: row?.invoiced ?? 0,
     invoices,
     expenses_cents: exp?.s ?? 0,
