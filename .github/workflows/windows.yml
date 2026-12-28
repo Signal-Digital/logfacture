@@ -2,7 +2,7 @@ name: "Windows et Mac — tests et installateurs (V2 : Signal Desk Dev isolé)"
 
 on:
   push:
-    branches: ['**']
+    branches: ['**', '!v2/compilation-production']
   workflow_dispatch:
 
 jobs:

@@ -5,7 +5,8 @@ import { DEFAULT_STAGES } from './pipeline';
 import { DEFAULT_PROJECT_STATUSES, DEFAULT_PROJECT_TEMPLATES, saveProjectTemplate } from './projects';
 import { DEFAULT_SERVICES, createService } from './catalog';
 import { DEFAULT_EMAIL_TEMPLATES } from './emails';
-import { DEFAULT_SETTINGS, setSetting, type SettingsKey } from './settings';
+import { DEFAULT_SETTINGS, getSetting, patchSetting, setSetting, type SettingsKey } from './settings';
+import { logEvent } from './audit';
 import { BUILTIN_TEMPLATES } from '@/pdf/builtinTemplates';
 
 export interface InitOptions {
@@ -20,6 +21,7 @@ export async function initDatabase(db: Db, opts: InitOptions = {}): Promise<{ fi
   const p = await pendingMigrations(db);
   if (p.pending > 0 && p.current > 0 && opts.beforeMigrate) await opts.beforeMigrate(p.current, p.target);
   await migrate(db);
+  if (p.pending > 0 && p.current > 0 && p.current < FIRST_V2_SCHEMA) await suspendAgentAfterUpgrade(db, p.current, p.target);
   const seeded = await db.get<{ value: string }>("SELECT value FROM settings WHERE key = '_seeded'");
   if (seeded) {
     await ensureEmailTemplates(db);
@@ -80,4 +82,32 @@ async function ensureEmailTemplates(db: Db) {
   for (const t of DEFAULT_EMAIL_TEMPLATES) {
     await db.run('INSERT INTO email_templates (key, name, category, subject, body) VALUES (?, ?, ?, ?, ?) ON CONFLICT(key) DO NOTHING', [t.key, t.name, t.category, t.subject, t.body]);
   }
+}
+
+/** Première version de schéma propre à Signal Desk 2.0 (les bases 0.13 sont en version 14). */
+export const FIRST_V2_SCHEMA = 15;
+
+/**
+ * Premier lancement après migration d'une base 0.13 vers 2.0 : l'agent de
+ * prospection est désactivé, sa tournée automatique coupée et les envois de
+ * prospection suspendus (garde-fou d'envoi). Rien d'autre n'est modifié.
+ * Les valeurs précédentes sont conservées dans `_migration_v2` et le journal ;
+ * la réactivation reste une décision manuelle dans les réglages de l'agent.
+ */
+export async function suspendAgentAfterUpgrade(db: Db, from: number, to: number): Promise<void> {
+  const before = await getSetting(db, 'prospecting');
+  const previous = { enabled: before.enabled, auto_daily_run: before.auto_daily_run, sending_paused: before.sending_paused };
+  await db.tx(async (t) => {
+    await patchSetting(t, 'prospecting', { enabled: false, auto_daily_run: false, sending_paused: true });
+    await t.run(
+      `INSERT INTO settings (key, value, updated_at) VALUES ('_migration_v2', ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+      [JSON.stringify({ from, to, at: new Date().toISOString(), previous })],
+    );
+    await logEvent(t, {
+      entity: 'prospection', action: 'suspension_migration',
+      summary: `Migration v${from} → v${to} : agent de prospection désactivé et envois suspendus jusqu'à réactivation manuelle`,
+      details: previous,
+    });
+  });
 }

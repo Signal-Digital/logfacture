@@ -1,0 +1,86 @@
+name: "Production — installateurs Signal Desk 2.0 (branche v2/compilation-production uniquement)"
+
+# Compilation seule, sur autorisation explicite du 28/12/2026 :
+# - déclenché uniquement par un push sur la branche dédiée
+#   `v2/compilation-production` (la branche par défaut du dépôt étant la
+#   production, un déclenchement manuel n'y est pas possible sans la modifier) ;
+# - aucune release, aucun tag, aucune fusion ; les installateurs sont des
+#   artefacts de l'exécution, conservés 7 jours ;
+# - identifiant de production fr.signaldigital.signaldesk (feature Cargo
+#   `production`). Au premier lancement sur une base 0.13, l'agent de
+#   prospection est désactivé et les envois suspendus (seed.ts).
+on:
+  push:
+    branches: ['v2/compilation-production']
+
+permissions:
+  contents: read
+
+jobs:
+  production-windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: Installer les dépendances
+        run: npm ci
+      - name: Vérification des types
+        run: npm run typecheck
+      - name: Tests (logique métier)
+        run: npm test
+      - name: Tests Rust (canal de production)
+        working-directory: src-tauri
+        run: cargo test --release --features production
+      - name: Compiler l'installateur de production
+        run: npx tauri build --features production --config src-tauri/tauri.prod.conf.json
+      - name: Conserver l'installateur (artefact, 7 jours)
+        uses: actions/upload-artifact@v4
+        with:
+          name: SignalDesk-Production-Windows-2.0.0
+          retention-days: 7
+          path: |
+            src-tauri/target/release/bundle/nsis/*.exe
+            src-tauri/target/release/bundle/msi/*.msi
+          if-no-files-found: error
+
+  production-macos:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: Installer les dépendances
+        run: npm ci
+      - name: Vérification des types
+        run: npm run typecheck
+      - name: Tests (logique métier)
+        run: npm test
+      - name: Tests Rust (canal de production)
+        working-directory: src-tauri
+        run: cargo test --release --features production
+      - name: Compiler l'application Mac de production (puces Apple et Intel)
+        run: npx tauri build --features production --config src-tauri/tauri.prod.conf.json --target universal-apple-darwin --bundles dmg
+      - name: Conserver l'installateur (artefact, 7 jours)
+        uses: actions/upload-artifact@v4
+        with:
+          name: SignalDesk-Production-macOS-2.0.0
+          retention-days: 7
+          path: src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+          if-no-files-found: error

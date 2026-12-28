@@ -480,7 +480,9 @@ describe('migration 13', () => {
     expect((await db.get<any>('SELECT campaign_id, body FROM outreach_drafts'))).toEqual({ campaign_id: null, body: 'Texte' });
     expect((await db.get<{ n: number }>('SELECT COUNT(*) AS n FROM campaigns'))!.n).toBe(0);
     expect(await findOptout(db, { email: 'stop@exemple.fr' })).toBeTruthy();
-    expect(await getSetting(db, 'prospecting')).toMatchObject({ enabled: true, min_score: 55, departments: ['69'], sending_paused: true });
+    // Agent désactivé par le garde-fou de bascule 2.0 (valeur d'avant gardée), autres réglages conservés.
+    expect(await getSetting(db, 'prospecting')).toMatchObject({ enabled: false, min_score: 55, departments: ['69'], sending_paused: true });
+    expect(JSON.parse((await db.get<any>("SELECT value FROM settings WHERE key = '_migration_v2'")).value).previous.enabled).toBe(true);
     driver.close();
   });
 });

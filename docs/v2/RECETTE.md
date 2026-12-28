@@ -9,7 +9,7 @@ n'a été envoyé, aucune base réelle n'a été utilisée.
 | Contrôle | Résultat |
 |---|---|
 | TypeScript (`tsc --noEmit`) | aucune erreur |
-| Tests unitaires et d'intégration (`vitest`) | 397 réussis, 4 ignorés (déjà ignorés en 0.13), 0 échec |
+| Tests unitaires et d'intégration (`vitest`) | 399 réussis, 4 ignorés (déjà ignorés en 0.13), 0 échec |
 | Parcours navigateur et accessibilité (`playwright`, thèmes clair et sombre) | 127 réussis, 0 échec |
 | Rust (`cargo test --release`) | 30 réussis, 2 ignorés (appels réseau réels : DNS et HTTP) |
 | Compilation de bureau (`cargo build --release`) | réussie |

@@ -527,7 +527,9 @@ describe("migration d'une base existante", () => {
     expect((await db.get<any>("SELECT confidence, url FROM audit_findings WHERE audit_id = ?", [aid]))).toEqual({ confidence: null, url: null });
     expect(await findOptout(db, { email: 'stop@exemple.fr' })).toBeTruthy();
     const s = await getSetting(db, 'prospecting');
-    expect(s).toMatchObject({ enabled: true, min_score: 55, followup_days: [5, 12], sending_paused: true, daily_new_contacts_cap: 20 });
+    // Autres réglages conservés ; agent désactivé par le garde-fou de bascule 2.0, valeur d'avant gardée.
+    expect(s).toMatchObject({ enabled: false, min_score: 55, followup_days: [5, 12], sending_paused: true, daily_new_contacts_cap: 20 });
+    expect(JSON.parse((await db.get<any>("SELECT value FROM settings WHERE key = '_migration_v2'")).value).previous.enabled).toBe(true);
     // Deuxième ouverture : rien à migrer, pas de nouvelle sauvegarde.
     await initDatabase(db, { beforeMigrate: async (from, to) => { calls.push([from, to]); } });
     expect(calls).toHaveLength(1);

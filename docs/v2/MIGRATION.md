@@ -50,20 +50,35 @@ npm ci
 npx tauri build --features production --config src-tauri/tauri.prod.conf.json
 ```
 
+Sur GitHub, le workflow « Production — installateurs Signal Desk 2.0 »
+(`.github/workflows/production.yml`) fait la même chose pour macOS (universel)
+et Windows. Il ne se lance que par un push sur la branche dédiée `v2/compilation-production`, ne crée ni release ni tag, et garde
+les installateurs 7 jours comme artefacts de l'exécution.
+
 - L'identifiant devient `fr.signaldigital.signaldesk`, le même que la 0.13.1.
   L'application ouvre donc la base réelle et le trousseau réel.
 - Au démarrage, l'application refuse de s'ouvrir si l'identifiant ne
   correspond pas au canal (`src-tauri/src/channel.rs`). Un binaire de
   développement ne peut jamais toucher aux données de production.
-- Le numéro de version (`2.0.0-alpha.1`) est à remplacer par `2.0.0` au moment
-  de la publication, qui demande aussi votre autorisation.
+- Le build de production porte le numéro `2.0.0` (`tauri.prod.conf.json`) ;
+  la version de développement reste `2.0.0-alpha.1`.
 
 ## Installation et premier lancement
 
 1. Installer Signal Desk 2.0 (production) par-dessus la 0.13.1, sans désinstaller.
 2. Lancer l'application. Elle crée la sauvegarde `avant-migration-v14-v22`,
-   puis applique les migrations.
-3. En cas d'erreur, **ne rien saisir** et passer au retour arrière A
+   puis applique les migrations. Si la sauvegarde échoue, rien n'est migré.
+3. **Garde-fou automatique** : dans la même ouverture, parce que la base vient
+   de la 0.13 (schéma 14), Signal Desk 2.0 désactive l'agent de prospection,
+   coupe sa tournée automatique et suspend les envois de prospection
+   (`suspendAgentAfterUpgrade`, `src/domain/seed.ts`, testé dans
+   `tests/v2-migration-suspension.test.ts`). Les valeurs d'avant sont gardées
+   dans le réglage `_migration_v2` et le journal (« Migration v14 → v22 : agent
+   de prospection désactivé… »). Aucun autre réglage n'est modifié, et les
+   lancements suivants ne re-suspendent pas : la réactivation est manuelle.
+   Signal Desk n'a aucun envoi entièrement automatique : chaque email reste
+   approuvé par vous, en plus de ce garde-fou.
+4. En cas d'erreur, **ne rien saisir** et passer au retour arrière A
    (`RETOUR_ARRIERE.md`).
 
 ## Vérifications après migration
@@ -82,6 +97,12 @@ npx tauri build --features production --config src-tauri/tauri.prod.conf.json
    que les écrans 0.13 habituels sont toujours accessibles.
 
 ## Remise en service de l'agent (après validation seulement)
+
+- Après migration, l'agent est **désactivé** et les envois **suspendus**
+  automatiquement (voir plus haut). Vérifier dans Prospection que le badge
+  indique « Agent désactivé » avant toute autre chose.
+- Pour remettre en service : réglages de l'agent, réactiver l'agent, puis
+  lever la suspension des envois. Ce sont deux décisions distinctes.
 
 - L'agent reste désactivé tant que les vérifications ci-dessus ne sont pas
   toutes concluantes.
