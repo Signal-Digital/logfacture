@@ -94,7 +94,10 @@ test.describe('Sales Studio (lot 4)', () => {
     await expect(page.getByText('· 4 critères sur 4')).toBeVisible();
     await page.getByRole('button', { name: 'Terminer la session' }).click();
     await page.getByRole('dialog', { name: 'Terminer la session ?' }).getByRole('button', { name: 'Terminer la session' }).click();
+    // Recette P1.3 : un montant proposé non confirmé est demandé explicitement avant la clôture.
+    await page.getByRole('dialog', { name: 'Mettre à jour le montant de l’opportunité ?' }).getByRole('button', { name: 'Mettre à jour le montant' }).click();
     await expect(page).toHaveURL(new RegExp(`#/opportunites/${opp}/studio/historique$`));
+    expect(await inPage<number>(page, `return (await ctx.db.get('SELECT amount_cents FROM opportunities WHERE id = ?', [${opp}])).amount_cents`)).toBe(153000);
     await expect(page.getByRole('table', { name: 'Sessions Sales Studio' })).toContainText('Terminée');
     await expect(page.getByText('Prix de la maintenance (fictif)')).toBeVisible();
     const act = await inPage<any>(page, "return ctx.db.get(\"SELECT type, due_at, opportunity_id FROM activities WHERE title = 'Relancer'\")");

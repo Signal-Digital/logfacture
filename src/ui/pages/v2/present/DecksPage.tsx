@@ -8,7 +8,7 @@ import { useApp, useQ } from '../../../core/app';
 import { Button, EmptyState, PageHeader, QueryView } from '../../../ds/components';
 import {
   archiveDeck, createDeck, deckForSession, ensureDefaultTemplate, listDecks, templateVars,
-} from '@/domain/v2/deck';
+  prefillSessionDeck } from '@/domain/v2/deck';
 import { DeckEditor } from './DeckEditor';
 
 export function DecksPage() {
@@ -75,7 +75,8 @@ export function StudioPresentation({ sessionId, prospect, back }: { sessionId: n
           <div className="v-row" style={{ gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
             {d.templates.map((t) => (
               <Button key={t.id} variant="primary" onClick={() => run(async () => {
-                await createDeck(ctx.db, { title: `${t.title} — ${prospect.name}`, kind: 'session', session_id: sessionId, from_deck_id: t.id, vars: await templateVars(ctx.db, prospect) });
+                const deckId = await createDeck(ctx.db, { title: `${t.title} — ${prospect.name}`, kind: 'session', session_id: sessionId, from_deck_id: t.id, vars: await templateVars(ctx.db, prospect) });
+                await prefillSessionDeck(ctx.db, deckId, sessionId);
                 q.reload();
                 return true;
               }, 'Support préparé')}>Partir de « {t.title} »</Button>

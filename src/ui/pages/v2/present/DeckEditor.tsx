@@ -11,7 +11,7 @@ import { Button, Dialog, EmptyState, IconButton, Menu, MenuItem, QueryView } fro
 import {
   ACCENTS, BLOCK_LABEL, BLOCK_TYPES, EVIDENCE_LABEL, addImageSlides, addSlide, buildPublicDeck, deleteSlide, duplicateSlide, getDeck, listProjections, listVersions,
   moveSlide, offlineCheck, presenterNotes, saveAsset, updateDeck, updateSlide, type BlockData, type BlockType, type Evidence, type PublicSlide, type Slide,
-} from '@/domain/v2/deck';
+ incompleteSlides, prefillSessionDeck } from '@/domain/v2/deck';
 import { deckPdf, presenterSheetPdf } from '@/pdf/deck';
 import { safeFileName } from '@/lib/files';
 import { SlideView } from './SlideView';
@@ -19,13 +19,13 @@ import { SUGGESTABLE, applySuggestion, suggestSlide, type SuggestResult } from '
 import { captureProtectionStatus, defaultMode, screenCount, setCaptureProtectionStatus, type CaptureStatus } from './channel';
 
 export function DeckEditor({ deckId, sessionId, back }: { deckId: number; sessionId?: number | null; back: string }) {
-  const { ctx, run, platform, toast } = useApp();
+  const { ctx, run, platform, toast, confirm } = useApp();
   const navigate = useNavigate();
   const q = useQ('opportunites', ['deck', deckId], async (c) => {
     const d = await getDeck(c.db, deckId);
     if (!d) throw new Error('Support introuvable.');
     const pub = await buildPublicDeck(c, deckId);
-    return { ...d, pub };
+    return { ...d, pub, incomplete: await incompleteSlides(c.db, deckId) };
   });
   const [sel, setSel] = useState<number | null>(null);
   const [showVersions, setShowVersions] = useState(false);
@@ -40,7 +40,13 @@ export function DeckEditor({ deckId, sessionId, back }: { deckId: number; sessio
 
   const mutate = async (fn: () => Promise<unknown>, msg?: string) => { await run(async () => { await fn(); return true; }, msg); reload(); };
 
-  const present = (mode: 'deux_ecrans' | 'un_ecran') => {
+  const present = async (mode: 'deux_ecrans' | 'un_ecran') => {
+    const inc = q.data?.incomplete ?? [];
+    if (inc.length && !(await confirm({
+      title: `${inc.length} diapositive${inc.length > 1 ? 's' : ''} incomplète${inc.length > 1 ? 's' : ''}`,
+      message: <><p>Elles seraient montrées telles quelles au prospect :</p><ul>{inc.map((x) => <li key={x.slide_id}>{x.position + 1}. {x.title} — {x.issues.join(', ')}</li>)}</ul><p>Complétez-les ou masquez-les (bouton « Masquer les diapositives incomplètes ») avant de présenter.</p></>,
+      confirmLabel: 'Présenter quand même',
+    }))) return;
     const p = new URLSearchParams({ mode, retour: back });
     if (sessionId) p.set('session', String(sessionId));
     navigate(`/projeter/${deckId}?${p}`);
@@ -100,6 +106,20 @@ export function DeckEditor({ deckId, sessionId, back }: { deckId: number; sessio
           {screens < 2 && <p className="v-sm v-faint" style={{ marginTop: -4 }}>Un seul écran détecté : le mode un écran sécurisé est proposé par défaut.</p>}
           {screens >= 2 && captureProtectionStatus() === 'inoperante' && <p className="v-sm v-faint" style={{ marginTop: -4 }}>Protection contre la capture inopérante sur cet ordinateur : le mode un écran sécurisé est proposé par défaut.</p>}
           {showProtection && <ProtectionDialog onClose={() => setShowProtection(false)} />}
+          {sessionId && (
+            <div className="v-row v-sm" style={{ gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
+              <Button size="sm" variant="ghost" onClick={() => void run(async () => { const n = await prefillSessionDeck(ctx.db, deckId, sessionId); reload(); return n ? `${n} diapositive${n > 1 ? 's' : ''} complétée${n > 1 ? 's' : ''} avec la découverte et l’offre` : 'Aucun champ générique à compléter avec les informations disponibles'; }, undefined).then((m) => { if (typeof m === 'string') toast(m, 'success'); })}>
+                Reprendre la découverte et l’offre
+              </Button>
+              <span className="v-faint">Remplit seulement les champs encore génériques, sans rien inventer.</span>
+            </div>
+          )}
+          {d.incomplete.length > 0 && (
+            <div className="v-banner warn" role="status">
+              <span>{d.incomplete.length} diapositive{d.incomplete.length > 1 ? 's' : ''} incomplète{d.incomplete.length > 1 ? 's' : ''} : {d.incomplete.map((x) => `${x.position + 1}. ${x.title} (${x.issues.join(', ')})`).join(' ; ')}.</span>
+              <Button size="sm" onClick={() => void mutate(async () => { for (const x of d.incomplete) await updateSlide(ctx.db, x.slide_id, { hidden: true }); }, 'Diapositives incomplètes masquées (réaffichables à tout moment)')}>Masquer les diapositives incomplètes</Button>
+            </div>
+          )}
 
           {slides.length === 0 ? (
             <EmptyState title="Support vide" action={<AddSlideMenu onAdd={(t) => void mutate(() => addSlide(ctx.db, deckId, t))} />}>Ajoutez un bloc ou importez un PDF.</EmptyState>

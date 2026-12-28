@@ -511,3 +511,51 @@ export async function sessionQuote(db: Db, sessionId: number): Promise<SessionQu
   const check = quote.status === 'brouillon' ? await checkQuote(db, quote.id) : null;
   return { quote, check };
 }
+
+// ---------- Abonnement après acceptation (recette P1.7) ----------
+
+export interface SubscriptionProposal { designation: string; monthly_ht_cents: number; months: number; vat_rate_bp: number; service_id: number | null }
+
+/**
+ * Prestations récurrentes de l'offre Sales Studio reprise dans un devis
+ * ACCEPTÉ, pas encore transformées en contrat. Simple proposition : aucun
+ * contrat, aucune facture, aucun prélèvement sans clic.
+ */
+export async function subscriptionProposal(db: Db, quoteId: number): Promise<SubscriptionProposal[]> {
+  const q = await db.get<{ status: string }>('SELECT status FROM quotes WHERE id = ?', [quoteId]);
+  if (!q || q.status !== 'accepte') return [];
+  if (await db.get('SELECT 1 FROM contracts WHERE quote_id = ? AND archived_at IS NULL', [quoteId])) return [];
+  const snap = await db.get<{ snapshot_json: string }>("SELECT snapshot_json FROM sales_offer_snapshots WHERE quote_id = ? ORDER BY id DESC LIMIT 1", [quoteId]);
+  if (!snap) return [];
+  let content: OfferSnapshotContent;
+  try { content = JSON.parse(snap.snapshot_json); } catch { return []; }
+  const regime = (await getSetting(db, 'vat')).regime;
+  return applyVatRegime(content.lines ?? [], regime).filter((l) => l.recurring).map((l) => ({
+    designation: l.designation,
+    monthly_ht_cents: computeTotals([toDocLine(l)]).total_ht_cents,
+    months: Math.max(0, Math.round(content.settings?.months ?? 0)),
+    vat_rate_bp: l.vat_rate_bp,
+    service_id: l.service_id ?? null,
+  }));
+}
+
+/** Crée, sur validation explicite, le(s) contrat(s) d'abonnement proposé(s). Facturation automatique désactivée. */
+export async function createSubscriptionFromQuote(db: Db, quoteId: number, startDate: string): Promise<number[]> {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate)) throw new BusinessError('Date de début invalide (AAAA-MM-JJ).');
+  const props = await subscriptionProposal(db, quoteId);
+  if (!props.length) throw new BusinessError('Aucun abonnement à créer pour ce devis (déjà créé ou aucune prestation récurrente).');
+  const q = (await db.get<{ company_id: number; number: string | null }>('SELECT company_id, number FROM quotes WHERE id = ?', [quoteId]))!;
+  const project = await db.get<{ id: number }>('SELECT id FROM projects WHERE quote_id = ? ORDER BY id LIMIT 1', [quoteId]);
+  const { createContract } = await import('@/domain/contracts');
+  const { addMonths, addDays } = await import('@/lib/format');
+  const ids: number[] = [];
+  for (const p of props) {
+    ids.push(await createContract(db, {
+      company_id: q.company_id, service_id: p.service_id, title: p.designation, amount_cents: p.monthly_ht_cents, vat_rate_bp: p.vat_rate_bp,
+      periodicity: 'mensuel', start_date: startDate, end_date: p.months ? addDays(addMonths(startDate, p.months), -1) : null,
+      auto_issue: 0, quote_id: quoteId, project_id: project?.id ?? null,
+      notes: `Abonnement prévu au devis ${q.number ?? ''} (offre Sales Studio)${p.months ? `, durée initiale ${p.months} mois` : ''}. Facturation automatique désactivée.`,
+    }));
+  }
+  return ids;
+}

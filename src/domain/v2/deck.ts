@@ -508,3 +508,111 @@ export async function ensureDefaultTemplate(db: Db): Promise<number> {
     return id;
   });
 }
+
+// ---------------------------------------------------------------- préremplissage et contrôle (recette P1.6)
+
+const GENERIC_ITEMS = new Set(['Activité', 'Clientèle', 'Zone d’intervention', 'Premier point', '']);
+const blank = (s: string | undefined | null) => !String(s ?? '').trim();
+
+/** Ce qui reste à compléter sur une diapositive (vide : prête). Rien n'est inventé pour la compléter. */
+export function slideIssues(s: Pick<Slide, 'layout' | 'data'>): string[] {
+  const d = s.data;
+  const out: string[] = [];
+  if (d.title === 'Titre') out.push('titre générique');
+  if (s.layout === 'liste' || s.layout === 'contact') {
+    const items = d.items ?? [];
+    if (!items.length || items.every((i) => GENERIC_ITEMS.has(i.trim()))) out.push('points génériques à remplacer');
+  }
+  if (s.layout === 'diagnostic') {
+    const f = d.findings ?? [];
+    if (!f.length || f.some((x) => blank(x.text))) out.push(f.some((x) => /^Constat \d+$/.test(x.title) && blank(x.text)) ? 'constats génériques sans texte (« Constat 1 »…)' : 'constat sans texte');
+  }
+  if (s.layout === 'deux_colonnes' && ((d.left?.items ?? []).every(blank) || (d.right?.items ?? []).every(blank))) out.push('colonne vide');
+  if (s.layout === 'etapes' && (d.steps ?? []).some((x) => /^Étape \d+$/.test(x.title))) out.push('étape générique');
+  if (s.layout === 'tarifs' && !(d.prices ?? []).some((p) => !blank(p.label) && !blank(p.amount))) out.push('aucun montant');
+  if (s.layout === 'chiffres' && !(d.figures ?? []).some((x) => !blank(x.value))) out.push('aucun chiffre');
+  if (s.layout === 'texte' && blank(d.body)) out.push('texte vide');
+  if (s.layout === 'citation' && blank(d.quote)) out.push('citation vide');
+  return out;
+}
+
+/** Diapositives visibles encore incomplètes (masquées et réalisations auto-exclues non comptées). */
+export async function incompleteSlides(db: Db, deckId: number): Promise<{ slide_id: number; position: number; title: string; issues: string[] }[]> {
+  const d = await getDeck(db, deckId);
+  if (!d) return [];
+  return d.slides
+    .filter((s) => !s.hidden && s.layout !== 'realisations' && s.layout !== 'image' && s.layout !== 'couverture')
+    .map((s) => ({ slide_id: s.id, position: s.position, title: s.data.title || BLOCK_LABEL[s.layout], issues: slideIssues(s) }))
+    .filter((x) => x.issues.length > 0);
+}
+
+const answerText = (v: string | undefined | null): string => {
+  const t = String(v ?? '').trim();
+  if (!t) return '';
+  try { const a = JSON.parse(t); if (Array.isArray(a)) return a.map(String).filter(Boolean).join(', '); } catch { /* texte libre */ }
+  return t;
+};
+
+/**
+ * Reprend dans le support de la session ce qui est réellement connu : réponses
+ * de la découverte (activité, clientèle, objectif, situation), besoin déclaré,
+ * lignes et montants de l'offre retenue. Ne remplit que les champs encore
+ * génériques ; ce qui n'est pas renseigné reste signalé comme incomplet.
+ * Aucun constat, audit ou référence n'est inventé : un constat repris est
+ * marqué « Déclaratif » (dit par le prospect).
+ */
+export async function prefillSessionDeck(db: Db, deckId: number, sessionId: number): Promise<number> {
+  const d = await getDeck(db, deckId);
+  if (!d) return 0;
+  const { getDiscovery } = await import('./studio');
+  const { chosenOfferConfig, computeOffer } = await import('./studioOffer');
+  const disc = await getDiscovery(db, sessionId).catch(() => null);
+  const a = (k: string) => answerText(disc?.answers?.[k]);
+  const f = (k: string) => answerText((disc?.fixed as Record<string, string> | undefined)?.[k]);
+  const vat = (await getSetting(db, 'vat')).regime;
+  const offer = await chosenOfferConfig(db, sessionId);
+  const sum = offer && offer.lines.length ? computeOffer(offer.lines, offer.settings, undefined, vat) : null;
+  const euro = (c: number) => (c / 100).toLocaleString('fr-FR', { style: 'currency', currency: 'EUR' });
+  const tax = vat === 'franchise' ? 'TVA non applicable' : 'HT';
+  let changed = 0;
+  for (const s of d.slides) {
+    const data: BlockData = JSON.parse(JSON.stringify(s.data));
+    let touched = false;
+    if (s.layout === 'liste' && (data.items ?? []).length && (data.items ?? []).every((i) => GENERIC_ITEMS.has(i.trim()))) {
+      const items = [
+        a('activite') && `Activité et clientèle : ${a('activite')}`,
+        a('origine') && `Origine des clients : ${a('origine')}`,
+        (a('objectif') || f('need')) && `Objectif : ${a('objectif') || f('need')}`,
+        a('presence') && `Présence en ligne : ${a('presence')}`,
+      ].filter(Boolean) as string[];
+      if (items.length) { data.items = items; touched = true; }
+    }
+    if (s.layout === 'diagnostic' && (data.findings ?? []).every((x) => blank(x.text))) {
+      const found = [
+        f('need') && { title: 'Besoin exprimé', text: f('need'), evidence: 'declaratif' as Evidence },
+        (f('current_situation') || a('presence')) && { title: 'Situation actuelle', text: f('current_situation') || a('presence'), evidence: 'declaratif' as Evidence },
+        a('contraintes') && { title: 'Contraintes', text: a('contraintes'), evidence: 'declaratif' as Evidence },
+      ].filter(Boolean) as Finding[];
+      if (found.length) { data.findings = found; touched = true; }
+    }
+    if (s.layout === 'deux_colonnes') {
+      if ((data.left?.items ?? []).every(blank) && (f('current_situation') || a('presence'))) {
+        data.left = { title: data.left?.title ?? 'Aujourd’hui', items: (f('current_situation') || a('presence')).split(/\n+/).map((x) => x.trim()).filter(Boolean) };
+        touched = true;
+      }
+      if ((data.right?.items ?? []).every(blank) && offer?.lines.length) {
+        data.right = { title: data.right?.title ?? 'Demain', items: offer.lines.map((l) => l.designation) };
+        touched = true;
+      }
+    }
+    if (s.layout === 'tarifs' && sum && !(data.prices ?? []).some((p) => !blank(p.amount))) {
+      const prices: PriceItem[] = offer!.lines.filter((l) => !l.recurring).map((l) => ({ label: l.designation, amount: euro(computeOffer([{ ...l, recurring: false }], undefined, undefined, vat).ht_cents), detail: tax }));
+      for (const l of offer!.lines.filter((x) => x.recurring)) prices.push({ label: l.designation, amount: `${euro(computeOffer([{ ...l, recurring: false }], undefined, undefined, vat).ht_cents)} / mois`, detail: `${tax}${sum.recurring.months ? ` · durée initiale ${sum.recurring.months} mois` : ''} · abonnement distinct` });
+      data.prices = prices;
+      data.note = sum.deposit_bp > 0 ? `Acompte ${sum.deposit_bp / 100} % à la signature : ${euro(sum.deposit_ttc_cents)}, solde ${euro(sum.balance_ttc_cents)}.` : data.note;
+      touched = true;
+    }
+    if (touched) { await updateSlide(db, s.id, { data }); changed++; }
+  }
+  return changed;
+}

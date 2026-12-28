@@ -52,7 +52,8 @@ export function QuoteStep({ opp, session }: { opp: StudioOpp; session: SalesSess
                     <Pill tone={draft ? undefined : 'info'}>{QUOTE_STATUSES.find((s) => s.key === sq.quote.status)?.label ?? sq.quote.status}</Pill>
                     <span className="v-faint v-sm">{sq.quote.title}</span>
                   </div>
-                  <table className="v-tbl" aria-label="Lignes du devis">
+                  <table className="v-tbl ss-quote-tbl" aria-label="Lignes du devis">
+                    <colgroup><col /><col style={{ width: '9%' }} /><col style={{ width: '16%' }} /><col style={{ width: '12%' }} /><col style={{ width: '17%' }} /></colgroup>
                     <thead><tr><th scope="col">Désignation</th><th scope="col" className="num">Qté</th><th scope="col" className="num">Prix HT</th><th scope="col" className="num">Remise</th><th scope="col" className="num">Total HT</th></tr></thead>
                     <tbody>
                       {sq.quote.lines.filter((l) => l.kind === 'item').map((l, i) => {
@@ -76,6 +77,7 @@ export function QuoteStep({ opp, session }: { opp: StudioOpp; session: SalesSess
                     <dt>Acompte</dt><dd className="v-num">{sq.quote.deposit_type === 'percent' ? `${formatRate(sq.quote.deposit_value)} · ${formatEuro(sq.quote.deposit_ttc_cents)} TTC` : 'aucun'}</dd>
                     <dt>Modalités</dt><dd>{sq.quote.payment_terms || '—'}</dd>
                     <dt>Validité</dt><dd>{sq.quote.validity_date ?? '—'}</dd>
+                    <dt>Conditions particulières</dt><dd className="v-prewrap" style={{ whiteSpace: 'pre-line' }}>{sq.quote.special_conditions || '—'}</dd>
                   </dl>
                   {sq.quote.special_conditions && /récurrentes/.test(sq.quote.special_conditions) && (
                     <div className="v-banner info" style={{ marginTop: 14 }}><Repeat className="v-i" size={16} aria-hidden="true" /><span>Les mensualités ne sont pas des lignes du devis : elles sont mentionnées dans les conditions et feront l’objet d’un abonnement (Facturation › Contrats).</span></div>

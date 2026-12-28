@@ -85,3 +85,62 @@ describe('P0.1 — TVA du Sales Studio et des devis', () => {
     expect((await getInvoice(ctx.db, inv))!.lines[0].vat_rate_bp).toBe(0);
   });
 });
+
+describe('P1.7 — parcours devis accepté → client → projet → abonnement → facture → paiement (franchise)', () => {
+  it('conditions sur le PDF, contrat proposé sans rien déclencher, montants rapprochés des finances', async () => {
+    const { previewSnapshot, acceptQuote } = await import('@/domain/quotes');
+    const { buildFieldValues } = await import('@/pdf/fields');
+    const { transformQuote } = await import('@/domain/v2/facturation');
+    const { issueInvoice, addPayment, getInvoice: gi } = await import('@/domain/invoices');
+    const { getCompany } = await import('@/domain/companies');
+    const { subscriptionProposal, createSubscriptionFromQuote } = await import('@/domain/v2/studioOffer');
+    const { financeSummary } = await import('@/domain/v2/finances');
+    const { today } = await import('@/lib/format');
+    const { ctx, company, session } = await setup('franchise');
+    const { quoteId } = await prepareQuoteDraft(ctx.db, session.id);
+    const fields = buildFieldValues(await previewSnapshot(ctx.db, quoteId));
+    expect(fields['document.conditions']).toMatch(/abonnement distinct.*Maintenance : 69,00\s€ HT \(TVA non applicable\) par mois, durée initiale 12 mois/);
+    const y = today().slice(0, 4);
+    const period = { from: `${y}-01-01`, to: `${y}-12-31`, label: y };
+    const f0 = await financeSummary(ctx.db, period);
+    await finalizeQuote(ctx.db, quoteId);
+    expect(await subscriptionProposal(ctx.db, quoteId)).toEqual([]); // pas encore accepté
+    await acceptQuote(ctx.db, quoteId, { via: 'manuel' });
+    expect((await getCompany(ctx.db, company))!.kind).toBe('client');
+    const contractsBefore = (await ctx.db.get<{ n: number }>('SELECT COUNT(*) AS n FROM contracts'))!.n;
+    const prop = await subscriptionProposal(ctx.db, quoteId);
+    expect(prop).toEqual([{ designation: 'Maintenance', monthly_ht_cents: 6900, months: 12, vat_rate_bp: 0, service_id: null }]);
+    expect((await ctx.db.get<{ n: number }>('SELECT COUNT(*) AS n FROM contracts'))!.n).toBe(contractsBefore); // rien sans validation
+
+    const { invoiceId, projectId } = await transformQuote(ctx.db, quoteId, { mode: 'acompte', depositType: 'percent', depositValue: 3000, project: { name: 'Site vitrine', template_id: null } });
+    expect(projectId).toBeTruthy();
+    const [cid] = await createSubscriptionFromQuote(ctx.db, quoteId, '2027-02-01');
+    const k = (await ctx.db.get<any>('SELECT amount_cents, vat_rate_bp, periodicity, end_date, auto_issue, project_id, status FROM contracts WHERE id = ?', [cid]))!;
+    expect(k).toEqual({ amount_cents: 6900, vat_rate_bp: 0, periodicity: 'mensuel', end_date: '2028-01-31', auto_issue: 0, project_id: projectId, status: 'actif' });
+    expect(await subscriptionProposal(ctx.db, quoteId)).toEqual([]); // proposé une seule fois
+    expect((await ctx.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM invoices WHERE contract_id = ?", [cid]))!.n).toBe(0);
+
+    const inv = (await gi(ctx.db, invoiceId))!;
+    expect([inv.total_ttc_cents, inv.total_vat_cents]).toEqual([54000, 0]);
+    await issueInvoice(ctx.db, invoiceId);
+    await addPayment(ctx.db, invoiceId, { amount_cents: 54000, paid_at: today(), method: 'virement' });
+    const f = await financeSummary(ctx.db, period);
+    expect([f.signed_cents - f0.signed_cents, f.invoiced_ht_cents - f0.invoiced_ht_cents, f.collected_cents - f0.collected_cents, f.receivable_cents - f0.receivable_cents]).toEqual([180000, 54000, 54000, 0]);
+    expect(f.mrr_cents - f0.mrr_cents).toBe(6900); // revenu mensuel récurrent du contrat actif
+  });
+});
+
+describe('P1.8 — plafonds de la micro-entreprise 2026-2028', () => {
+  it('83 600 € pour les services, ancien plafond enregistré remplacé à l’affichage sans réécrire les réglages', async () => {
+    const { microBoard, MICRO_PRESETS } = await import('@/domain/micro');
+    const { getSetting } = await import('@/domain/settings');
+    expect([MICRO_PRESETS.bnc.ceiling, MICRO_PRESETS.bic_services.ceiling, MICRO_PRESETS.bic_vente.ceiling]).toEqual([8_360_000, 8_360_000, 20_310_000]);
+    const { ctx } = await setup('franchise');
+    await patchSetting(ctx.db, 'micro', { micro_ceiling_cents: 7_770_000, activity: '' } as any);
+    const b = await microBoard(ctx.db, '2026-06-15');
+    expect(b.settings.micro_ceiling_cents).toBe(8_360_000);
+    expect(b.alerts.some((a) => /Plafond 2026-2028 appliqué : 83\s600/.test(a.text))).toBe(true);
+    expect(b.alerts.some((a) => /BNC ou BIC/.test(a.text))).toBe(true); // classement jamais supposé
+    expect((await getSetting(ctx.db, 'micro')).micro_ceiling_cents).toBe(7_770_000);
+  });
+});

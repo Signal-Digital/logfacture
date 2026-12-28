@@ -9,8 +9,8 @@ n'a été envoyé, aucune base réelle n'a été utilisée.
 | Contrôle | Résultat |
 |---|---|
 | TypeScript (`tsc --noEmit`) | aucune erreur |
-| Tests unitaires et d'intégration (`vitest`) | 399 réussis, 4 ignorés (déjà ignorés en 0.13), 0 échec |
-| Parcours navigateur et accessibilité (`playwright`, thèmes clair et sombre) | 127 réussis, 0 échec |
+| Tests unitaires et d'intégration (`vitest`) | 414 réussis, 4 ignorés (déjà ignorés en 0.13), 0 échec |
+| Parcours navigateur et accessibilité (`playwright`, thèmes clair et sombre) | 130 réussis, 0 échec (après correction du test Sales Studio, voir ci-dessous) |
 | Rust (`cargo test --release`) | 30 réussis, 2 ignorés (appels réseau réels : DNS et HTTP) |
 | Compilation de bureau (`cargo build --release`) | réussie |
 | CI GitHub, parcours e2e et installateur Windows | réussis sur `v2/main` |
@@ -18,6 +18,24 @@ n'a été envoyé, aucune base réelle n'a été utilisée.
 
 L'accessibilité est vérifiée avec axe-core (WCAG 2.1 A et AA) : zéro violation
 critique ou sérieuse sur les écrans couverts, dans les deux thèmes.
+
+## Recette Mac du 28/12/2026 (version testée 990a41e) : corrections
+
+Chaque anomalie est corrigée **et** couverte par un test automatique ; la
+vérification sur le Mac reste à faire (`VERIFICATIONS_RESTANTES.md`).
+
+| Anomalie | Correction | Test |
+|---|---|---|
+| P0.1 TVA en franchise | Lignes forcées à 0 % en franchise dans l'offre, la vue client, les brouillons de devis et de factures (avoirs exclus) ; anciens brouillons corrigés à l'enregistrement ; documents finalisés inchangés ; finalisation bloquée si régime inconnu ou taux incompatible | `v2-recette-tva` (franchise 1 800 / 540 / 1 260 / 828 / 2 628 ; assujetti 2 160 / 648 / 1 512), `billing` |
+| P1.1 Département inutilisable | Liste déroulante des 101 départements avec leur nom, puces retirables | e2e `v2-recette-mac` |
+| P1.2 Heure de rendez-vous | Heure, mode, durée, lieu ou lien ; l'heure modifiée dans le Sales Studio met à jour le rendez-vous de l'agenda | `v2-recette-studio`, e2e `v2-recette-mac` |
+| P1.3 Montant, rendez-vous, doublon | Montant proposé demandé avant la clôture ; rendez-vous futur jamais clôturé ; journal écrit une seule fois ; double clic neutralisé | `v2-recette-studio`, e2e `v2-lot4` |
+| P1.4 « Proposition envoyée » | État commercial distinct : offre préparée, présentée, devis préparé (brouillon, non envoyé), envoyé, accepté, refusé | `v2-recette-studio` |
+| P1.5 Contact non rattaché | Contact unique rattaché automatiquement ; plusieurs contacts : choix explicite, jamais arbitraire ; bouton « Rattacher un contact » | `v2-recette-studio` |
+| P1.6 Diapositives vides | Pré-remplissage des seuls champs génériques à partir des réponses et de l'offre (jamais inventé) ; diapositives incomplètes signalées avant de présenter, masquables | `v2-recette-studio` |
+| P1.7 Abonnement absent de l'aperçu | Conditions particulières affichées dans l'aperçu du Sales Studio et la fiche devis (instantané figé = PDF) ; devis accepté : proposition « Créer le contrat d'abonnement… », rien sans clic, facturation automatique désactivée | `v2-recette-tva` (parcours devis → client → projet → contrat → facture → paiement → finances) |
+| P1.8 Plafond 77 700 € | 83 600 € (services) et 203 100 € (vente) pour 2026-2028 ; ancien plafond remplacé à l'affichage sans réécrire vos réglages | `v2-recette-tva` ; sources : `REGLEMENTAIRE.md` |
+| P2 | Bouton « Continuer vers la présentation » ; mois en toutes lettres (liste au lieu du champ « mois » absent de WebKit) ; colonnes du devis ; texte de « Recherche générale » qui suit la case ; entonnoir lisible sur MacBook | e2e `v2-recette-mac` (mois) ; autres points : contrôle visuel |
 
 ### Lot 5 — Présentation : état critère par critère
 

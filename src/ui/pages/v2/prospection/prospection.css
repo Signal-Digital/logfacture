@@ -41,9 +41,11 @@
 .pro-hist time { color: var(--text-3); font-variant-numeric: tabular-nums; }
 
 /* Fiche campagne et performances */
-.pro-funnel { grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); }
-.pro-funnel .v-kpi { padding: 12px 14px; border-top: 1px solid var(--border); }
-.pro-funnel .v-kpi-v { font-size: 22px; }
+.pro-funnel { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 0; }
+.pro-funnel .v-kpi { padding: 12px 14px; border-top: 1px solid var(--border); min-width: 0; }
+.pro-funnel .v-kpi-l { white-space: normal; line-height: 1.25; min-height: 2.5em; overflow-wrap: anywhere; }
+.pro-funnel .v-kpi-v { font-size: 22px; font-variant-numeric: tabular-nums; }
+.pro-funnel .v-kpi-f { white-space: normal; overflow-wrap: anywhere; line-height: 1.3; }
 .pro-sum { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; color: var(--text-2); }
 
 /* Assistant de campagne */

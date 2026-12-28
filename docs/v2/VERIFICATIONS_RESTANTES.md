@@ -21,7 +21,7 @@ professionnel, soit votre autorisation.
 
 | Point | Ce qu'il faut vérifier |
 |---|---|
-| Seuils 2026/2027 | Plafond de chiffre d'affaires micro, seuils de franchise de TVA (base et majoré) : préréglages présentés « à vérifier chaque année » |
+| Seuils 2026-2028 | Plafond micro services 83 600 € appliqué (votre source A18813) ; vente 203 100 €, franchise de TVA 37 500 / 41 250 € et 85 000 / 93 500 € **non relus sur la source** (sites officiels inaccessibles depuis le développement) : voir `REGLEMENTAIRE.md` |
 | Taux de cotisations | Taux URSSAF de votre activité (BNC ou BIC), CFP, versement libératoire, ACRE |
 | Échéances URSSAF | L'échéance n'apparaît dans les priorités que si le type d'activité est renseigné |
 | Résultat indicatif | Mention « ne remplace pas un expert-comptable » ; chiffres à rapprocher de votre déclaration |
@@ -67,3 +67,19 @@ professionnel, soit votre autorisation.
 - [ ] Décision sur la minimisation RGPD facultative (`03-minimisation.sql`).
 - [ ] Exécution de la sélection sur la copie, contrôle des empreintes, remplacement de la base : uniquement sur autorisation.
 - Vérifié jusqu'ici uniquement sur des bases fictives (code 0.13.1 exact puis migration 2.0) ; jamais sur la base réelle.
+
+## Recette Mac du 28/12/2026 : contrôles réels restant à faire
+
+Les tests automatiques utilisent des services simulés : ils ne valident ni un
+vrai envoi d'email, ni une vraie connexion IMAP ou API.
+
+- [ ] P0.1 : sur le Mac, scénario 1 800 € + 69 €/mois × 12, acompte 30 % : configurateur, vue client, brouillon de devis, PDF réel → TVA 0, 1 800 / 540 / 1 260, 828, 2 628.
+- [ ] P1.1 : ajouter puis retirer des départements dans l'assistant de campagne (liste déroulante).
+- [ ] P1.2 : planifier un rendez-vous à 10 h 30, puis le déplacer depuis le Sales Studio : la fiche opportunité et l'agenda suivent.
+- [ ] P1.3 : conclusion avec montant 1 800 € : montant enregistré, journal sans doublon, rendez-vous futur conservé.
+- [ ] P1.4 : en-tête du Sales Studio « état : Devis préparé (brouillon, non envoyé) » tant que le devis n'est pas envoyé.
+- [ ] P1.6 : support créé depuis une session renseignée : diapositives pré-remplies, avertissement avant de présenter s'il reste des diapositives incomplètes.
+- [ ] P1.7 : PDF réel du devis : « Conditions particulières » mentionne l'abonnement ; devis accepté → « Créer le contrat d'abonnement… » ne crée rien sans votre clic, facturation automatique désactivée.
+- [ ] P1.8 : Finances › Micro-entreprise : plafond 83 600 €.
+- [ ] Envoi SMTP réel et lecture IMAP réelle : après bascule autorisée uniquement.
+- [ ] Clé API Claude dans le trousseau de l'application de production (identifiant `fr.signaldigital.signaldesk`) : enregistrement puis relecture.

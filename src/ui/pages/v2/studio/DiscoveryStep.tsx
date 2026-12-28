@@ -81,6 +81,9 @@ function DiscoveryForm({ opp, session, initial, onQuestionsChanged }: { opp: Stu
         </section>
 
         <PrivateNote sessionId={session.id} initial={initial.privateNote} />
+        <div className="v-row" style={{ gap: 8, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+          <Link className="v-btn v-btn-primary" to={studioPath(opp.id, 'presentation')}>Continuer vers la présentation</Link>
+        </div>
       </div>
       <aside className="v-stack">
         <div className="v-panel">

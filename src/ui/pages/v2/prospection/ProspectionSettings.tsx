@@ -46,7 +46,7 @@ export function ProspectionEssentialsCard() {
             </label>
             <label className="pro-switch">
               <input type="checkbox" checked={e.legacyDiscovery} onChange={(ev) => patch({ legacy_discovery: ev.target.checked }, ev.target.checked ? 'Recherche générale réactivée' : 'Recherche générale désactivée dès qu’une campagne existe')} />
-              <span><b>Recherche générale en plus des campagnes</b><br /><span className="v-faint">Désactivée : dès qu’une campagne existe ({e.campaigns} actuellement), seules les campagnes actives recherchent de nouvelles pistes.</span></span>
+              <span><b>Recherche générale en plus des campagnes</b><br /><span className="v-faint">{e.legacyDiscovery ? `Activée : l’agent cherche aussi hors campagnes, même si des campagnes existent (${e.campaigns} actuellement).` : `Désactivée : dès qu’une campagne existe (${e.campaigns} actuellement), seules les campagnes actives recherchent de nouvelles pistes.`}</span></span>
             </label>
             <label className="pro-switch">
               <input type="checkbox" checked={e.autoDailyRun} onChange={(ev) => patch({ auto_daily_run: ev.target.checked }, 'Réglage enregistré')} />

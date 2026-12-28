@@ -39,3 +39,6 @@
 .ss-mono-end { margin: auto; max-width: 520px; text-align: center; padding: 32px; color: var(--text); }
 .ss-mono-end svg { color: var(--accent); }
 .ss-mono-end p { color: var(--text-2); }
+/* Aperçu du devis : colonnes chiffrées alignées et espacées (recette Mac) */
+.ss-quote-tbl { table-layout: fixed; width: 100%; }
+.ss-quote-tbl th.num, .ss-quote-tbl td.v-num { padding-left: 12px; white-space: nowrap; }

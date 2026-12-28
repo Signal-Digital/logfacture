@@ -22,7 +22,8 @@ import { getCompany } from '@/domain/companies';
 import { listProjectTemplates } from '@/domain/projects';
 import { previewInvoiceFromQuote, transformState, transformQuote, type TransformMode, type TransformState } from '@/domain/v2/facturation';
 import { bpToInput, parseEuros, parsePercent, type DiscountType } from '@/lib/money';
-import { formatDate, formatDateTime, formatEuro, formatRate } from '@/lib/format';
+import { formatDate, formatDateTime, formatEuro, formatRate, today } from '@/lib/format';
+import { createSubscriptionFromQuote, subscriptionProposal } from '@/domain/v2/studioOffer';
 import { DocPreview, LegacyLink, QuoteStatusPill, blankDraft, invoiceKindLabel } from './common';
 
 async function loadQuote(db: Parameters<typeof getQuote>[0], id: number) {
@@ -33,7 +34,8 @@ async function loadQuote(db: Parameters<typeof getQuote>[0], id: number) {
   const snap: QuoteSnapshot = q.status === 'brouillon' || !current ? await previewSnapshot(db, id) : JSON.parse(current.snapshot);
   const transform = q.status === 'accepte' ? await transformState(db, id) : null;
   const events = await listEvents(db, { entity: 'devis', id, limit: 30 });
-  return { q, versions, current, snap, transform, events };
+  const subscription = q.status === 'accepte' ? await subscriptionProposal(db, id) : [];
+  return { q, versions, current, snap, transform, events, subscription };
 }
 
 export function QuoteRecordPage() {
@@ -48,7 +50,7 @@ export function QuoteRecordPage() {
 
 type Loaded = NonNullable<Awaited<ReturnType<typeof loadQuote>>>;
 
-function QuoteRecord({ q, versions, current, snap, transform, events }: Loaded) {
+function QuoteRecord({ q, versions, current, snap, transform, events, subscription }: Loaded) {
   const { ctx, run, confirm, platform, toast } = useApp();
   const nav = useNavigate();
   const [preview, setPreview] = useState(false);
@@ -198,6 +200,26 @@ function QuoteRecord({ q, versions, current, snap, transform, events }: Loaded) 
               {q.deposit_ttc_cents > 0 && <><dt>Acompte demandé</dt><dd className="v-num">{formatEuro(q.deposit_ttc_cents)}{q.deposit_type === 'percent' ? ` (${formatRate(q.deposit_value)})` : ''}</dd></>}
             </dl>
           </section>
+          {(snap.special_conditions || snap.payment_terms) && (
+            <section aria-labelledby="q-conds">
+              <div className="v-sec-h"><h2 id="q-conds">Conditions</h2><span className="v-meta">reprises sur le PDF</span></div>
+              <dl className="v-kv">
+                {snap.payment_terms && <><dt>Paiement</dt><dd style={{ whiteSpace: 'pre-line' }}>{snap.payment_terms}</dd></>}
+                {snap.special_conditions && <><dt>Particulières</dt><dd style={{ whiteSpace: 'pre-line' }}>{snap.special_conditions}</dd></>}
+              </dl>
+            </section>
+          )}
+          {subscription.length > 0 && (
+            <section aria-labelledby="q-abo">
+              <div className="v-sec-h"><h2 id="q-abo">Abonnement prévu</h2><span className="v-meta">à valider</span></div>
+              <ul className="fac-list">{subscription.map((p, i) => <li key={i}><b>{p.designation}</b> · {formatEuro(p.monthly_ht_cents)} {snap.seller.vat_regime === 'franchise' ? '(TVA non applicable)' : 'HT'} par mois{p.months ? ` · ${p.months} mois` : ''}</li>)}</ul>
+              <p className="v-sm v-faint">Prévu dans les conditions du devis accepté. Le contrat n’est créé qu’après votre validation ; aucune facture ni aucun prélèvement n’est déclenché (facturation automatique désactivée).</p>
+              <Button size="sm" onClick={async () => {
+                const start = await confirm({ title: 'Créer le contrat d’abonnement ?', message: `${subscription.map((p) => `${p.designation} : ${formatEuro(p.monthly_ht_cents)} par mois${p.months ? `, ${p.months} mois` : ''}`).join(' ; ')}. Facturation automatique désactivée.`, input: { label: 'Date de début (AAAA-MM-JJ)', required: true, initial: today() }, confirmLabel: 'Créer le contrat' });
+                if (typeof start === 'string') await run(() => createSubscriptionFromQuote(ctx.db, q.id, start.trim()), 'Contrat d’abonnement créé (Facturation › Contrats)', { invalidate: [...inv] });
+              }}>Créer le contrat d’abonnement…</Button>
+            </section>
+          )}
           {transform && <InvoicingSection t={transform} />}
           <section aria-labelledby="q-versions">
             <div className="v-sec-h"><h2 id="q-versions">Versions</h2><span className="v-meta">{versions.length}</span></div>

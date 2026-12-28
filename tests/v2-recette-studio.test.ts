@@ -100,3 +100,46 @@ describe('P1.3 / P1.4 — conclusion, montant, état commercial', () => {
     expect((await rdvs(db, opp)).map((x) => x.status)).toEqual(['a_faire']);
   });
 });
+
+describe('P1.6 — support de présentation prérempli, rien d’inventé', () => {
+  it('reprend découverte et offre, signale les diapositives incomplètes', async () => {
+    const { saveAnswer } = await import('@/domain/v2/studio');
+    const { createDeck, ensureDefaultTemplate, getDeck, incompleteSlides, prefillSessionDeck, templateVars, slideIssues } = await import('@/domain/v2/deck');
+    const { db, opp } = await setup();
+    const s = await startSession(db, opp);
+    const tpl = await ensureDefaultTemplate(db);
+    // Sans aucune information : rien n'est rempli, les diapositives génériques sont signalées.
+    const empty = await createDeck(db, { title: 'Vide', kind: 'session', session_id: s.id, from_deck_id: tpl, vars: await templateVars(db, { name: 'Exemple Garage' }) });
+    expect(await prefillSessionDeck(db, empty, s.id)).toBe(0);
+    const inc0 = (await incompleteSlides(db, empty)).map((x) => x.issues.join());
+    expect(inc0.some((t) => /Constat 1/.test(t))).toBe(true);
+    expect(inc0.some((t) => /points génériques/.test(t))).toBe(true);
+
+    await saveAnswer(db, s.id, 'activite', 'Garage automobile, clientèle de particuliers');
+    await saveAnswer(db, s.id, 'objectif', JSON.stringify(['Plus d’appels']));
+    await saveAnswer(db, s.id, 'fixe.need', 'Être trouvé sur Google');
+    await saveAnswer(db, s.id, 'fixe.current_situation', 'Aucun site, une fiche Google incomplète');
+    await createOfferConfig(db, s.id, { label: 'Offre', lines: [
+      { service_id: null, designation: 'Site vitrine', description: null, unit: 'forfait', quantity_milli: 1000, unit_price_cents: 180000, vat_rate_bp: 0, discount_bp: 0, recurring: false },
+      { service_id: null, designation: 'Maintenance', description: null, unit: 'mois', quantity_milli: 1000, unit_price_cents: 6900, vat_rate_bp: 0, discount_bp: 0, recurring: true },
+    ], settings: { deposit_bp: 3000, months: 12 } });
+    const deck = await createDeck(db, { title: 'Garage', kind: 'session', session_id: s.id, from_deck_id: tpl, vars: await templateVars(db, { name: 'Exemple Garage' }) });
+    expect(await prefillSessionDeck(db, deck, s.id)).toBeGreaterThanOrEqual(4);
+    const slides = (await getDeck(db, deck))!.slides;
+    const byType = (t: string) => slides.find((x) => x.layout === t)!;
+    expect(slides.find((x) => x.data.kicker === 'Votre entreprise')!.data.items).toEqual(['Activité et clientèle : Garage automobile, clientèle de particuliers', 'Objectif : Plus d’appels']);
+    expect(byType('diagnostic').data.findings).toEqual([
+      { title: 'Besoin exprimé', text: 'Être trouvé sur Google', evidence: 'declaratif' },
+      { title: 'Situation actuelle', text: 'Aucun site, une fiche Google incomplète', evidence: 'declaratif' },
+    ]);
+    expect(byType('deux_colonnes').data.right!.items).toEqual(['Site vitrine', 'Maintenance']);
+    const prices = byType('tarifs').data.prices!;
+    expect(prices.map((p) => p.label)).toEqual(['Site vitrine', 'Maintenance']);
+    expect(prices[0].amount).toMatch(/^1.800,00/);
+    expect(prices[1].detail).toMatch(/TVA non applicable · durée initiale 12 mois · abonnement distinct/);
+    expect(byType('tarifs').data.note).toMatch(/Acompte 30 % à la signature : 540,00.*solde 1.260,00/);
+    expect(slideIssues(byType('diagnostic'))).toEqual([]);
+    // Notes privées jamais reprises dans le contenu des diapositives.
+    expect(JSON.stringify(slides.map((x) => x.data))).not.toMatch(/Ne présenter comme/);
+  });
+});

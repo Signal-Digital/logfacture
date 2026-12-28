@@ -221,7 +221,15 @@ function Plan() {
               <h2>Objectifs de {periodLabel('mois', start)}</h2>
               <span className="v-sp" />
               <label className="v-sm" htmlFor="plan-month">Mois</label>
-              <input id="plan-month" type="month" className="v-input" style={{ width: 170 }} value={start.slice(0, 7)} min={today.slice(0, 7)} onChange={(e) => e.target.value && setStart(`${e.target.value}-01`)} />
+              {/* Liste de mois plutôt qu'un champ « month », non pris en charge par WebKit (macOS) */}
+              <select id="plan-month" className="v-select" style={{ width: 190 }} value={start.slice(0, 7)} onChange={(e) => setStart(`${e.target.value}-01`)}>
+                {Array.from({ length: 18 }, (_, i) => {
+                  const d = new Date(Date.UTC(Number(today.slice(0, 4)), Number(today.slice(5, 7)) - 1 + i, 1));
+                  const v = d.toISOString().slice(0, 7);
+                  return <option key={v} value={v}>{periodLabel('mois', `${v}-01`)}</option>;
+                })}
+                {start.slice(0, 7) < today.slice(0, 7) && <option value={start.slice(0, 7)}>{periodLabel('mois', start)}</option>}
+              </select>
             </div>
             <div className="obj-form">
               {PLAN_METRICS.map((m) => (

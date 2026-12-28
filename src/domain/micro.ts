@@ -31,11 +31,18 @@ export interface MicroSettings {
   rates_year: number;
 }
 
-/** Valeurs de référence connues (à vérifier chaque année). */
+/**
+ * Valeurs de référence (à vérifier chaque année, voir docs/v2/REGLEMENTAIRE.md) :
+ * - plafonds de la micro-entreprise 2026-2028 : 83 600 € (services, BIC et BNC),
+ *   203 100 € (vente, hébergement) ;
+ * - franchise en base de TVA : 37 500 € / 41 250 € (services), 85 000 € / 93 500 € (vente) ;
+ * - cotisations 2026 : 26,1 % (BNC, SSI), 21,2 % (BIC services), 12,3 % (vente).
+ * Le classement BNC ou BIC n'est jamais supposé : il est choisi par l'utilisateur.
+ */
 export const MICRO_PRESETS: Record<Exclude<MicroActivity, ''>, { label: string; rate: number; cfp: number; vl: number; ceiling: number; vat: number; vatMajor: number }> = {
-  bnc: { label: 'Prestations de services libérales (BNC)', rate: 26.1, cfp: 0.2, vl: 2.2, ceiling: 7_770_000, vat: 3_750_000, vatMajor: 4_125_000 },
-  bic_services: { label: 'Prestations de services commerciales ou artisanales (BIC)', rate: 21.2, cfp: 0.3, vl: 1.7, ceiling: 7_770_000, vat: 3_750_000, vatMajor: 4_125_000 },
-  bic_vente: { label: 'Vente de marchandises, hébergement (BIC)', rate: 12.3, cfp: 0.1, vl: 1.0, ceiling: 18_870_000, vat: 8_500_000, vatMajor: 9_350_000 },
+  bnc: { label: 'Prestations de services libérales (BNC)', rate: 26.1, cfp: 0.2, vl: 2.2, ceiling: 8_360_000, vat: 3_750_000, vatMajor: 4_125_000 },
+  bic_services: { label: 'Prestations de services commerciales ou artisanales (BIC)', rate: 21.2, cfp: 0.3, vl: 1.7, ceiling: 8_360_000, vat: 3_750_000, vatMajor: 4_125_000 },
+  bic_vente: { label: 'Vente de marchandises, hébergement (BIC)', rate: 12.3, cfp: 0.1, vl: 1.0, ceiling: 20_310_000, vat: 8_500_000, vatMajor: 9_350_000 },
 };
 
 
@@ -130,9 +137,15 @@ export async function setDeclared(db: Db, key: string, declared: boolean): Promi
   await db.run("INSERT INTO settings (key, value) VALUES ('_micro_declared', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", [JSON.stringify([...list].sort())]);
 }
 
+/** Plafonds des années 2023-2025 encore enregistrés dans les réglages → valeurs applicables 2026-2028. */
+const LEGACY_CEILINGS: Record<number, number> = { 7_770_000: 8_360_000, 18_870_000: 20_310_000 };
+
 export async function microBoard(db: Db, at = today()): Promise<MicroBoard> {
   const all = await getAllSettings(db);
-  const s = all.micro;
+  let s = all.micro;
+  const legacy = Number(at.slice(0, 4)) >= 2026 && Number(at.slice(0, 4)) <= 2028 ? LEGACY_CEILINGS[s.micro_ceiling_cents] : undefined;
+  // Affichage seulement : les réglages enregistrés ne sont pas réécrits sans action de l'utilisateur.
+  if (legacy) s = { ...s, micro_ceiling_cents: legacy };
   const franchise = all.vat.regime === 'franchise';
   const y = Number(at.slice(0, 4));
   const cur = periodOf(at, s.periodicity);
@@ -162,6 +175,7 @@ export async function microBoard(db: Db, at = today()): Promise<MicroBoard> {
   const vatPct = franchise && s.vat_threshold_cents ? (year / s.vat_threshold_cents) * 100 : null;
   const alerts: MicroAlert[] = [];
   if (!s.activity) alerts.push({ level: 'warning', text: "Indiquez votre type d'activité (BNC ou BIC) dans les réglages : le taux de cotisations en dépend." });
+  if (legacy) alerts.push({ level: 'info', text: `Plafond 2026-2028 appliqué : ${(legacy / 100).toLocaleString('fr-FR')} € (vos réglages contiennent encore l'ancien plafond ${(all.micro.micro_ceiling_cents / 100).toLocaleString('fr-FR')} € ; enregistrez la nouvelle valeur dans les réglages).` });
   if (s.rates_year < y) alerts.push({ level: 'warning', text: `Taux et seuils saisis pour ${s.rates_year} : vérifiez les valeurs ${y} sur autoentrepreneur.urssaf.fr.` });
   if (toDeclare && !toDeclare.declared) {
     if (days < 0) alerts.push({ level: 'danger', text: `Déclaration du ${toDeclare.label} : échéance dépassée depuis ${-days} jour(s). Déclarez au plus vite sur autoentrepreneur.urssaf.fr (même à 0 €).` });
