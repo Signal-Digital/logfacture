@@ -9,6 +9,7 @@ import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
 import { History, Presentation } from 'lucide-react';
 import { useApp, useQ } from '../../../core/app';
 import { Button, EmptyState, ErrorState, Skeleton } from '../../../ds/components';
+import { StudioPresentation } from '../present/DecksPage';
 import { activeSession, cancelSession, isWorkStep, listSessions, sessionProgress, setStep, startSession, type SalesSession, type WorkStep } from '@/domain/v2/studio';
 import { SaveProvider, StepBar, StudioHeader, studioPath, useStudioRefresh } from './shared';
 import { PreparationStep } from './PreparationStep';
@@ -24,6 +25,7 @@ export interface StudioOpp {
   title: string;
   company_id: number;
   company_name: string;
+  company_city: string | null;
   stage_name: string | null;
   contact_name: string | null;
   contact_id: number | null;
@@ -32,7 +34,7 @@ export interface StudioOpp {
 
 async function loadOpp(db: any, id: number): Promise<StudioOpp | null> {
   const o = await db.get(
-    `SELECT o.id, o.title, o.company_id, o.contact_id, o.status, c.name AS company_name, st.name AS stage_name,
+    `SELECT o.id, o.title, o.company_id, o.contact_id, o.status, c.name AS company_name, c.city AS company_city, st.name AS stage_name,
             TRIM(COALESCE(ct.first_name, '') || ' ' || COALESCE(ct.last_name, '')) AS contact_name
        FROM opportunities o JOIN companies c ON c.id = o.company_id
        LEFT JOIN pipeline_stages st ON st.id = o.stage_id LEFT JOIN contacts ct ON ct.id = o.contact_id
@@ -56,6 +58,17 @@ export function StudioPage() {
   const s = session.data;
   if (!s) return <StartScreen opp={opp.data} />;
   if (!etape) return <Navigate to={studioPath(oppId, s.current_step ?? 'preparation')} replace />;
+  if (etape === 'presentation') {
+    return (
+      <SaveProvider key={s.id} initial={s.updated_at}>
+      <div className="ss-page">
+        <StudioHeader session={s} opp={opp.data} actions={<Link className="v-btn v-btn-ghost" to={studioPath(oppId, 'historique')}><History size={16} aria-hidden="true" />Historique</Link>} />
+        <StepBar oppId={oppId} current="presentation" progress={undefined} />
+        <StudioPresentation sessionId={s.id} prospect={{ name: opp.data.company_name, city: opp.data.company_city }} back={studioPath(oppId, 'presentation')} />
+      </div>
+      </SaveProvider>
+    );
+  }
   if (!isWorkStep(etape)) return <Navigate to={studioPath(oppId, s.current_step ?? 'preparation')} replace />;
   return (
     <SaveProvider key={s.id} initial={s.updated_at}>

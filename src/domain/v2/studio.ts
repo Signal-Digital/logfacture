@@ -31,7 +31,7 @@ export type StudioStep = 'preparation' | 'decouverte' | 'presentation' | 'offre'
 export const STUDIO_STEPS: { key: StudioStep; label: string; available: boolean }[] = [
   { key: 'preparation', label: 'Préparation', available: true },
   { key: 'decouverte', label: 'Découverte', available: true },
-  { key: 'presentation', label: 'Présentation', available: false },
+  { key: 'presentation', label: 'Présentation', available: true },
   { key: 'offre', label: 'Offre', available: true },
   { key: 'devis', label: 'Devis', available: true },
   { key: 'conclusion', label: 'Conclusion', available: true },

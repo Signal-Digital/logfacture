@@ -4,6 +4,7 @@
  * signature prévue, prochaine action), historique issu de `v_interactions`,
  * devis liés ; « Marquer gagnée » → projet, « Marquer perdue » → motif.
  */
+import { StudioEntryButton } from '../studio/StudioEntryButton';
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { CalendarPlus, CircleX, FileSignature, FolderKanban, MoreHorizontal, Trophy } from 'lucide-react';
@@ -31,8 +32,8 @@ const SOURCE_LABEL: Record<string, string> = {
  * `<StudioEntryButton opportunityId={id} />` (src/ui/pages/v2/studio/StudioEntryButton.tsx),
  * « Préparer le rendez-vous ». Tant que ce composant n'existe pas, rien n'est affiché.
  */
-function SalesStudioSlot(_props: { opportunityId: number }) {
-  return null;
+function SalesStudioSlot({ opportunityId }: { opportunityId: number }) {
+  return <StudioEntryButton opportunityId={opportunityId} variant="secondary" />;
 }
 
 export function Timeline({ items, label }: { items: DealEvent[]; label: string }) {

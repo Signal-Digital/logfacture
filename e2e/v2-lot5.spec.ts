@@ -176,3 +176,26 @@ test.describe('Présentation', () => {
     });
   }
 });
+
+test.describe('Sales Studio — étape Présentation (intégration lots 3b, 4 et 5)', () => {
+  test('fiche opportunité → Préparer le rendez-vous → Présentation : support personnalisé depuis le modèle, modèle intact', async ({ page }) => {
+    const { createStudioOpportunity } = await import('./studioHelpers');
+    await openWithReferenceData(page);
+    const opp = await createStudioOpportunity(page);
+    const company = await inPage<string>(page, `return (await ctx.db.get("SELECT c.name FROM opportunities o JOIN companies c ON c.id = o.company_id WHERE o.id = ${opp}")).name`);
+    await page.goto(`/#/opportunites/${opp}`);
+    await page.getByRole('button', { name: 'Préparer le rendez-vous' }).click();
+    await expect(page).toHaveURL(new RegExp(`#/opportunites/${opp}/studio/preparation$`));
+    const bar = page.getByRole('navigation', { name: /Étapes Sales Studio/ });
+    await bar.getByRole('link', { name: /Présentation/ }).click();
+    await expect(page).toHaveURL(new RegExp(`#/opportunites/${opp}/studio/presentation$`));
+    await page.getByRole('button', { name: /Partir de « Site vitrine — modèle »/ }).click();
+    await expect(page.getByRole('navigation', { name: 'Diapositives' })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Aperçu de la diapositive' })).toContainText(`Proposition pour ${company}`);
+    const tpl = await inPage<number>(page, `return (await ctx.db.get("SELECT COUNT(*) AS n FROM sales_slides s JOIN sales_decks d ON d.id = s.deck_id WHERE d.kind = 'modele' AND s.blocks_json LIKE '%{{entreprise}}%'")).n`);
+    expect(tpl).toBeGreaterThan(0);
+    await page.goto(`/#/opportunites/${opp}`);
+    await expect(page.getByRole('link', { name: 'Reprendre la session' })).toBeVisible();
+    await expectNoSeriousViolations(page, 'fiche-opportunite-studio');
+  });
+});
