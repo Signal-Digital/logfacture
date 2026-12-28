@@ -63,7 +63,7 @@ function Detail({ d }: { d: Data }) {
           <>
             <Button variant="ghost" onClick={() => nav(`/prospection/campagnes/${c.id}/modifier`)}>Modifier</Button>
             {active ? <Button onClick={suspend}>Suspendre</Button> : <Button variant={d.toValidate ? 'secondary' : 'primary'} onClick={activate}>Activer</Button>}
-            {d.toValidate > 0 && <Button variant="primary" onClick={() => nav(`/prospection/pistes?campagne=${c.id}`)}>Valider {d.toValidate} piste{d.toValidate > 1 ? 's' : ''}</Button>}
+            {d.toValidate > 0 && <Button variant="primary" onClick={() => nav(`/prospection/pistes?campagne=${c.id}`)}>Pistes à valider ({d.toValidate})</Button>}
           </>
         )}
       />

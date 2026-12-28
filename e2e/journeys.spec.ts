@@ -61,17 +61,17 @@ test.describe('parcours de référence (0.13, données fictives)', () => {
     const ref = await openWithReferenceData(page, { fakeServices: true });
     const { candidateId } = await preparePilotSending(page, { lift: true });
     // 1. Sans validation : prospect hors CRM, aucun envoi possible.
-    await page.goto(`/#/agent/prospects/${candidateId}`);
+    await page.goto(`/#/prospection/ancienne/pistes/${candidateId}`);
     await expect(page.getByText('Prospect à valider dans la campagne avant envoi.').first()).toBeVisible();
     await expect(page.getByRole('button', { name: 'Envoyer', exact: true })).toBeDisabled();
     // 2. Validation du prospect dans la campagne pilote (tableau des prospects retenus).
-    await page.goto(`/#/agent?onglet=campagnes&campagne=${ref.pilot.direct}`);
+    await page.goto(`/#/prospection/ancienne?onglet=campagnes&campagne=${ref.pilot.direct}`);
     const name = await inPage<string>(page, `const { getCandidate } = await import('/src/domain/prospecting/candidates.ts'); return (await getCandidate(ctx.db, arg)).name;`, candidateId);
     const target = page.locator('tr', { hasText: name });
     await target.getByRole('button', { name: 'Valider' }).click();
     await expect(target.getByRole('button', { name: 'Validé' })).toBeVisible();
     // 3. Ajout au CRM, approbation du premier email, puis envoi (services simulés).
-    await page.goto(`/#/agent/prospects/${candidateId}`);
+    await page.goto(`/#/prospection/ancienne/pistes/${candidateId}`);
     await page.getByRole('button', { name: 'Valider et ajouter au CRM' }).click();
     await expect(page.getByText('Prospect ajouté au CRM').first()).toBeVisible();
     expect(await inPage<number>(page, 'return window.__signalDeskFakeServices.mails.length;')).toBe(0);
@@ -98,7 +98,7 @@ test.describe('parcours de référence (0.13, données fictives)', () => {
       await promoteCandidate(ctx, window.__signalDeskDemoData.pilot.ids.D1, { force: true });
       await approveFirstEmail(ctx.db, arg);
     `, draftId);
-    await page.goto(`/#/agent?onglet=campagnes&campagne=${ref.pilot.direct}`);
+    await page.goto(`/#/prospection/ancienne?onglet=campagnes&campagne=${ref.pilot.direct}`);
     await expect(page.getByText('Envois de prospection suspendus').first()).toBeVisible();
     // Tentative d'envoi : refusée par la suspension, rien ne part, rien n'est mis en file.
     const err = await inPage<string>(page, `
@@ -108,7 +108,7 @@ test.describe('parcours de référence (0.13, données fictives)', () => {
     expect(err).toMatch(/suspendu/i);
     expect(await inPage<number>(page, 'return window.__signalDeskFakeServices.mails.length;')).toBe(0);
     // L'interface ne propose pas d'envoi effectif tant que la suspension est active.
-    await page.goto(`/#/agent/prospects/${ref.pilot.ids.D1}`);
+    await page.goto(`/#/prospection/ancienne/pistes/${ref.pilot.ids.D1}`);
     const send = page.getByRole('button', { name: 'Envoyer', exact: true }).first();
     if (await send.count()) {
       await send.click();
@@ -121,7 +121,7 @@ test.describe('parcours de référence (0.13, données fictives)', () => {
   test('réponse → rendez-vous', async ({ page }) => {
     const ref = await openWithReferenceData(page);
     const id = ref.pilot.ids.D1;
-    await page.goto(`/#/agent/prospects/${id}`);
+    await page.goto(`/#/prospection/ancienne/pistes/${id}`);
     await page.getByRole('button', { name: 'Valider et ajouter au CRM' }).click();
     await expect(page.getByText('Prospect ajouté au CRM').first()).toBeVisible();
     await page.getByRole('button', { name: 'Rendez-vous pris' }).click();

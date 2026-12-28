@@ -551,7 +551,8 @@ export async function performance(db: Db, campaignId: number | null = null): Pro
   const p = campaignId ? [campaignId] : [];
   const one = async (sql: string, params: (string | number)[] = p) => (await db.get<{ n: number }>(sql, params))?.n ?? 0;
   const detected = await one(`SELECT COUNT(*) AS n FROM prospect_candidates WHERE ${cand}`);
-  const validated = await one(`SELECT COUNT(*) AS n FROM prospect_candidates WHERE ${cand} AND (company_id IS NOT NULL OR reviewed_at IS NOT NULL)`);
+  // Validées : par vous dans la V2 (revue, entreprise), ou déjà contactées dans la 0.13 (premier email approuvé puis envoyé).
+  const validated = await one(`SELECT COUNT(*) AS n FROM prospect_candidates WHERE ${cand} AND (company_id IS NOT NULL OR reviewed_at IS NOT NULL OR id IN (SELECT candidate_id FROM outreach_drafts WHERE status = 'envoye' AND candidate_id IS NOT NULL))`);
   const from = (await db.get<{ d: string | null }>(`SELECT MIN(found_at) AS d FROM prospect_candidates WHERE ${cand}`, p))?.d ?? null;
   const k = dashboard.counts;
   const opportunities = campaignId

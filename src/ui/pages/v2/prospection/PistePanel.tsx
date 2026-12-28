@@ -366,7 +366,7 @@ function MessageTab({ d, guard, ready, nextId, onNext }: { d: PisteDetail; guard
       <div className="v-sheet-f">
         {draft && state === 'a_approuver' && !postpone && <Button variant="ghost" onClick={() => setPostpone(true)}>Reporter…</Button>}
         <span className="v-sp" />
-        <Button disabled={state === 'a_approuver' || !nextId} title={state === 'a_approuver' ? 'Approuvez ou reportez d’abord le premier message.' : undefined} onClick={onNext}>Piste suivante</Button>
+        <Button disabled={state === 'a_approuver' || !nextId} title={state === 'a_approuver' ? 'Approuvez ou reportez d’abord le premier message.' : undefined} onClick={onNext}>Passer à la suivante</Button>
         {state === 'a_approuver' && draft && (
           <Button variant="primary" disabled={!!guard && !guard.ok || d.blockers.length > 0} onClick={approve}>Approuver{nextId ? ' → suivante' : ''}</Button>
         )}

@@ -6,7 +6,7 @@
 /* File des pistes et panneau latéral (non modal, à droite de la liste) */
 .pro-split { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s5); align-items: start; }
 .pro-split.open { grid-template-columns: minmax(0, 1fr) var(--sheet-w); }
-.pro-left { min-width: 0; }
+.pro-left { min-width: 0; overflow-x: auto; }
 .pro-sheet { position: sticky; top: 0; max-height: calc(100vh - var(--topbar, 52px) - 24px); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); display: flex; flex-direction: column; min-height: 0; }
 .pro-sheet .v-sheet-b { overflow: auto; }
 .pro-sheet .v-tabs { margin: 12px 0 0; }

@@ -14,7 +14,7 @@ export function FunnelKpis({ p, label }: { p: Performance; label: string }) {
             <div className="v-kpi-l">{f.label}</div>
             <div className="v-kpi-v">{f.value ?? '—'}</div>
             <div className="v-kpi-f">
-              {f.rate ? (f.rate.den > 0 ? `${pct(f.rate.pct)} · ${f.rate.num} / ${f.rate.den}` : `— · dénominateur nul (${f.rate.label.split(' / ')[1]})`) : 'point de départ'}
+              {f.rate ? (f.rate.den > 0 ? `${pct(f.rate.pct)} · ${f.rate.num} / ${f.rate.den}` : `taux non calculable : aucune base (${f.rate.label.split(' / ')[1]})`) : 'point de départ'}
               {f.rate && <span className="v-sr"> ({f.rate.label})</span>}
               {f.note && <div>{f.note}</div>}
             </div>
