@@ -35,6 +35,9 @@ test.describe('Lot 3a — accessibilité (aucune violation critique ou sérieuse
       await expect(page.locator('html')).toHaveAttribute('data-theme', theme === 'sombre' ? 'dark' : 'light');
 
       await page.goto('/#/messagerie');
+      // La Messagerie doit être affichée avant de revenir à l'Accueil : sur un serveur de développement
+      // à froid, son module se charge lentement et l'Accueil, resté monté, n'aurait pas relu ses données.
+      await expect(page.getByRole('heading', { level: 1, name: 'Messagerie' })).toBeVisible({ timeout: 30_000 });
       await page.getByRole('navigation', { name: 'Modules' }).getByRole('link', { name: 'Accueil' }).click();
       await expect(page.getByTestId('accueil-priorites')).toBeVisible({ timeout: 30_000 }); // premier chargement des modules (serveur de développement)
       await expectNoSeriousViolations(page, `accueil@${theme}`);

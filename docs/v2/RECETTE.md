@@ -27,13 +27,16 @@ critique ou sérieuse sur les écrans couverts, dans les deux thèmes.
 - **La 2.0 rouvre ensuite cette base** : les données des deux versions sont intactes.
 - Détail dans `RETOUR_ARRIERE.md`.
 
-### Instabilités observées (non reproduites)
+### Instabilités observées
 
-- **Premier test d'un passage complet** : un échec isolé par dépassement de délai pendant le premier chargement des modules, juste après le démarrage du serveur de développement Vite.
-  - Concerné : `a11y-lot3a` (Accueil).
-  - Le test passe seul, puis lors du passage complet suivant (121/121).
-- **Ancien écran `devis-detail`, thème sombre (`a11y.spec`)** : un échec isolé signalé par deux lots.
-  - Il passe ensuite à chaque nouvelle exécution.
+- **`a11y-lot3a` (Accueil, thème clair), corrigé.**
+  - Le test échouait à chaque démarrage à froid du serveur de développement, en CI comme en local.
+  - Cause : le test revenait à l'Accueil pendant que la page Messagerie se chargeait encore. L'Accueil, resté affiché, ne relisait pas les données injectées par le test.
+  - Le test attend désormais l'affichage de la Messagerie. Il réussit 3 fois sur 3 à froid, contre 3 échecs sur 3 avant.
+  - Il ne s'agissait pas d'un défaut de l'application.
+- **Ancien écran `devis-detail`, thème sombre (`a11y.spec`) : non reproduit.**
+  - Un échec isolé a été signalé par deux lots.
+  - Le test passe ensuite à chaque nouvelle exécution.
   - Cause non établie.
 
 ## Tests qui demandent une intervention physique (non réalisés, donc non validés)
