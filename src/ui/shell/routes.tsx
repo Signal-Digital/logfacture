@@ -37,6 +37,9 @@ const ContactsPage = lz(() => import('../pages/v2/clients/Clients'), 'ContactsPa
 const RelationRecord = lz(() => import('../pages/v2/clients/RelationRecord'), 'RelationRecord');
 const ProjectsPage = lz(() => import('../pages/Projects'), 'ProjectsPage');
 const ProjectDetail = lz(() => import('../pages/Projects'), 'ProjectDetail');
+const ProjectsV2 = lz(() => import('../pages/v2/projets/ProjectsPage'), 'ProjectsPage');
+const ProjectRecordV2 = lz(() => import('../pages/v2/projets/ProjectRecord'), 'ProjectRecordPage');
+const ProjectTemplatesV2 = lz(() => import('../pages/v2/projets/TemplatesPage'), 'ProjectTemplatesPage');
 const QuotesPage = lz(() => import('../pages/Quotes'), 'QuotesPage');
 const QuoteNew = lz(() => import('../pages/Quotes'), 'QuoteNew');
 const QuoteDetail = lz(() => import('../pages/Quotes'), 'QuoteDetail');
@@ -131,8 +134,12 @@ export function moduleRoutes(): RouteObject[] {
     { path: 'clients/:id/ancienne', element: F(<CompanyDetail />, { crumb: 'Ancienne fiche entreprise' }) },
     { path: 'opportunites/:id/studio', element: F(<StudioPage />, { legacy: false, crumb: 'Sales Studio' }) },
     { path: 'opportunites/:id/studio/:etape', element: F(<StudioPage />, { legacy: false, crumb: 'Sales Studio' }) },
-    { path: 'projets', element: F(<ProjectsPage />) },
-    { path: 'projets/:id', element: F(<ProjectDetail />, { crumb: 'Fiche projet' }) },
+    { path: 'projets', element: F(<ProjectsV2 view="tableau" />, { legacy: false }) },
+    { path: 'projets/liste', element: F(<ProjectsV2 view="liste" />, { legacy: false }) },
+    { path: 'projets/modeles', element: F(<ProjectTemplatesV2 />, { legacy: false }) },
+    { path: 'projets/ancienne', element: F(<ProjectsPage />, { crumb: 'Ancienne interface' }) },
+    { path: 'projets/ancienne/:id', element: F(<ProjectDetail />, { crumb: 'Fiche projet (ancienne interface)' }) },
+    { path: 'projets/:id', element: F(<ProjectRecordV2 />, { legacy: false, crumb: 'Fiche projet' }) },
     { path: 'facturation', element: <Navigate to="/facturation/devis" replace /> },
     { path: 'facturation/devis', element: F(<QuotesPage />) },
     { path: 'facturation/devis/nouveau', element: F(<QuoteNew />, { crumb: 'Nouveau devis' }) },
