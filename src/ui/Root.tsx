@@ -3,6 +3,7 @@
  * verrouillage éventuel, routes et tâches de fond locales.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { backgroundTasksDisabled } from '@/platform/channel';
 import { createHashRouter, Navigate, RouterProvider } from 'react-router-dom';
 import { initPlatform, type Platform } from '@/platform';
 import { initDatabase } from '@/domain/seed';
@@ -64,8 +65,16 @@ export function Root() {
               }
             : undefined,
         });
+        // Mode démonstration navigateur uniquement : jeu de données fictif injecté par les
+        // tests de parcours automatisés (e2e/), avant la lecture des réglages.
+        const demoSeed = platform.kind === 'browser' ? (window as unknown as { __signalDeskDemoSeed?: (ctx: Platform['ctx']) => Promise<unknown> }).__signalDeskDemoSeed : undefined;
+        const demoData = demoSeed ? await demoSeed(platform.ctx) : undefined;
         const settings = await getAllSettings(platform.ctx.db);
         applyTheme(settings.appearance.theme);
+        if (demoSeed) {
+          // La base retenue par l'interface est celle du dernier démarrage (double appel en mode strict).
+          Object.assign(window, { __signalDeskDemo: platform, __signalDeskDemoData: demoData });
+        }
         setState({ platform, settings });
       } catch (e: any) {
         console.error(e);
@@ -132,6 +141,12 @@ function Shell() {
   // Tâches de fond locales (aucun envoi externe)
   useEffect(() => {
     if (isSignatureWindow()) return;
+    // Lot 0 (AC-NR-06) : la version de développement ne lance aucune tâche automatique
+    // (tournée de l'agent, lecture IMAP, factures récurrentes, sauvegardes, rappels).
+    if (backgroundTasksDisabled(platform.info)) {
+      console.info('Tâches automatiques désactivées : version de développement isolée.');
+      return;
+    }
     let stopped = false;
     const tick = async () => {
       try {

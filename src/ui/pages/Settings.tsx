@@ -663,7 +663,7 @@ function HelpSection() {
       </Card>
       <Card title="À propos">
         <dl className="dl">
-          <dt>Application</dt><dd>Signal Desk {platform.info.version}</dd>
+          <dt>Application</dt><dd>Signal Desk {platform.info.version}{platform.info.commit ? ` · commit ${platform.info.commit}` : ''}{platform.info.channel === 'developpement' ? ' · version de développement (aucun envoi réel)' : ''}</dd>
           <dt>Environnement</dt><dd>{platform.kind === 'tauri' ? `Application de bureau (${platform.info.os})` : 'Navigateur (démonstration, données en mémoire)'}</dd>
           <dt>Données</dt><dd className="mono">{platform.info.data_dir}</dd>
           <dt>Confidentialité</dt><dd>Aucune télémétrie, aucun compte, aucun service en ligne requis.</dd>

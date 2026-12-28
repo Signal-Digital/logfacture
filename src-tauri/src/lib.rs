@@ -6,6 +6,7 @@
 //! (module `net`), désactivé tant que l'utilisateur ne l'a pas activé.
 
 pub mod backup;
+pub mod channel;
 pub mod convert;
 pub mod db;
 pub mod files;
@@ -47,6 +48,12 @@ struct AppInfo {
     default_backup_dir: String,
     version: String,
     os: String,
+    /// Canal de compilation : « developpement » ou « production ».
+    channel: String,
+    /// Commit de la compilation.
+    commit: String,
+    /// Identifiant de l'application (distinct entre développement et production).
+    identifier: String,
 }
 
 #[tauri::command]
@@ -54,7 +61,7 @@ fn app_info(state: tauri::State<AppState>, app: tauri::AppHandle) -> AppInfo {
     let default_backup_dir = app
         .path()
         .document_dir()
-        .map(|d| d.join("Signal Desk").join("Sauvegardes"))
+        .map(|d| d.join(channel::DOCUMENTS_FOLDER).join("Sauvegardes"))
         .unwrap_or_else(|_| state.data_dir.join("sauvegardes"));
     AppInfo {
         data_dir: state.data_dir.to_string_lossy().into_owned(),
@@ -63,6 +70,9 @@ fn app_info(state: tauri::State<AppState>, app: tauri::AppHandle) -> AppInfo {
         default_backup_dir: default_backup_dir.to_string_lossy().into_owned(),
         version: env!("CARGO_PKG_VERSION").into(),
         os: std::env::consts::OS.into(),
+        channel: channel::NAME.into(),
+        commit: channel::COMMIT.into(),
+        identifier: app.config().identifier.clone(),
     }
 }
 
@@ -96,6 +106,7 @@ async fn api_request(req: services::ApiRequest) -> CmdResult<services::ApiRespon
 /// Envoi d'un email validé par l'utilisateur via son serveur SMTP.
 #[tauri::command]
 async fn smtp_send(message: services::SmtpMessage) -> CmdResult<services::SendReport> {
+    channel::ensure_mail_allowed("Envoi d'email")?;
     tauri::async_runtime::spawn_blocking(move || services::smtp_send(message)).await.map_err(|e| e.to_string())?
 }
 
@@ -108,6 +119,7 @@ async fn dns_lookup(name: String, rtype: String) -> CmdResult<mailbox::DnsAnswer
 /// Messages récents de la boîte de réception (lecture seule), mot de passe lu dans le trousseau.
 #[tauri::command]
 async fn inbox_fetch(query: mailbox::InboxQuery) -> CmdResult<Vec<mailbox::InboxMessage>> {
+    channel::ensure_mail_allowed("Lecture de la boîte de réception")?;
     tauri::async_runtime::spawn_blocking(move || {
         let password = services::secret_value("smtp_password")?;
         mailbox::fetch_inbox(query, &password)
@@ -261,6 +273,8 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
         .setup(|app| {
+            // Lot 0 : un binaire ne démarre qu'avec l'identifiant de son canal (développement ≠ production).
+            channel::check_identifier(&app.config().identifier).map_err(std::io::Error::other)?;
             let data_dir = app.path().app_data_dir().expect("dossier de données introuvable");
             std::fs::create_dir_all(data_dir.join(files::FILES_DIR))?;
             let database = db::Database::open(data_dir.join(DB_FILE)).map_err(std::io::Error::other)?;

@@ -170,6 +170,11 @@ export function Layout({ onLock, canLock }: { onLock: () => void; canLock: boole
           </div>
           <div className="grow" />
           {platform.kind === 'browser' && <span className="badge warning" title="Données en mémoire, non conservées">Mode démonstration navigateur</span>}
+          {platform.info.channel === 'developpement' && (
+            <span className="badge danger" data-testid="dev-channel" title={`Version de développement isolée : données, trousseau et sauvegardes séparés de la production ; aucun email réel envoyé ni lu. Identifiant ${platform.info.identifier ?? ''}`}>
+              Développement · {platform.info.version} · {platform.info.commit}
+            </span>
+          )}
           <Dropdown
             align="right"
             width={230}

@@ -138,6 +138,7 @@ pub fn parse_message(uid: u32, header: &[u8], text: &[u8]) -> InboxMessage {
 }
 
 pub fn fetch_inbox(q: InboxQuery, password: &str) -> Result<Vec<InboxMessage>, String> {
+    crate::channel::ensure_mail_allowed("Lecture de la boîte de réception")?;
     if !valid_name(&q.host) {
         return Err("Serveur IMAP invalide.".into());
     }
@@ -219,6 +220,7 @@ pub fn pick_sent_folder(folders: &[(String, Vec<String>)]) -> Option<String> {
 /// « Envoyés » de la boîte, marquée comme lue. Seule écriture faite dans la
 /// boîte mail. Renvoie le nom du dossier.
 pub fn append_sent(host: &str, port: u16, username: &str, password: &str, raw: &[u8]) -> Result<String, String> {
+    crate::channel::ensure_mail_allowed("Copie dans « Envoyés »")?;
     if !valid_name(host) {
         return Err("Serveur IMAP invalide.".into());
     }
@@ -291,4 +293,16 @@ mod tests {
             assert!(none.map(|a| a.records.is_empty()).unwrap_or(true));
         });
     }
+
+    /// Lot 0 (AC-NR-06) : en développement, ni lecture IMAP ni copie dans « Envoyés ».
+    #[test]
+    #[cfg(not(feature = "production"))]
+    fn imap_refuse_en_developpement_sans_connexion() {
+        let q = InboxQuery { host: "imap.invalid".into(), port: 993, username: "dev@exemple.invalid".into(), since: "2026-12-01".into(), max: None };
+        let e = fetch_inbox(q, "pas-un-secret").err().expect("lecture refusée");
+        assert!(e.contains("version de développement"), "{e}");
+        let e = append_sent("imap.invalid", 993, "dev@exemple.invalid", "pas-un-secret", b"x").unwrap_err();
+        assert!(e.contains("version de développement"), "{e}");
+    }
+
 }

@@ -1,6 +1,6 @@
 [package]
 name = "signal-desk"
-version = "0.13.1"
+version = "2.0.0-alpha.1"
 description = "Signal Desk — CRM, devis, facturation et signatures (Signal Digital)"
 authors = ["Signal Digital"]
 edition = "2021"
@@ -9,6 +9,11 @@ rust-version = "1.85"
 [lib]
 name = "signal_desk_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
+
+[features]
+# Canal de production (bascule du lot 8, sur autorisation). Sans cette fonctionnalité,
+# la compilation est une version de développement isolée : voir src/channel.rs.
+production = []
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

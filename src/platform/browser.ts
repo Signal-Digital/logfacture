@@ -51,7 +51,7 @@ export async function createBrowserPlatform(): Promise<Platform> {
   const platform: Platform = {
     kind: 'browser',
     ctx: { db, files },
-    info: { data_dir: '(mémoire du navigateur)', files_dir: '(mémoire)', db_path: '(mémoire)', default_backup_dir: '', version: '0.13.1', os: 'navigateur' },
+    info: { data_dir: '(mémoire du navigateur)', files_dir: '(mémoire)', db_path: '(mémoire)', default_backup_dir: '', version: __APP_VERSION__, os: 'navigateur', commit: __APP_COMMIT__ },
     pickFile({ extensions }) {
       return new Promise((resolve) => {
         const input = document.createElement('input');

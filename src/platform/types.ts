@@ -7,6 +7,12 @@ export interface AppInfo {
   default_backup_dir: string;
   version: string;
   os: string;
+  /** Canal de compilation (lot 0 V2) : « developpement » ou « production ». Absent en mode navigateur. */
+  channel?: 'developpement' | 'production';
+  /** Commit de la compilation. */
+  commit?: string;
+  /** Identifiant de l'application (distinct entre développement et production). */
+  identifier?: string;
 }
 
 export interface PickedFile {

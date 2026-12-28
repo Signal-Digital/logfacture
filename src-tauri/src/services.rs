@@ -11,7 +11,6 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 
-const KEYRING_SERVICE: &str = "fr.signaldigital.signaldesk";
 /// Seuls ces secrets peuvent être enregistrés.
 pub const SECRET_NAMES: &[&str] = &["anthropic_api_key", "google_places_api_key", "smtp_password"];
 
@@ -21,7 +20,7 @@ fn check_name(name: &str) -> Result<(), String> {
 
 fn entry(name: &str) -> Result<keyring::Entry, String> {
     check_name(name)?;
-    keyring::Entry::new(KEYRING_SERVICE, name).map_err(|e| format!("Trousseau indisponible : {e}"))
+    keyring::Entry::new(crate::channel::keyring_service(), name).map_err(|e| format!("Trousseau indisponible : {e}"))
 }
 
 pub fn secret_set(name: &str, value: &str) -> Result<(), String> {
@@ -299,6 +298,8 @@ pub fn build_email(m: &SmtpMessage) -> Result<lettre::Message, String> {
 }
 
 pub fn smtp_send(m: SmtpMessage) -> Result<SendReport, String> {
+    // Lot 0 : aucun envoi réel depuis la version de développement.
+    crate::channel::ensure_mail_allowed("Envoi d'email")?;
     use lettre::transport::smtp::authentication::Credentials;
     use lettre::{SmtpTransport, Transport};
     let email = build_email(&m)?;
@@ -399,4 +400,20 @@ mod tests {
         assert!(!valid_message_id("pas-un-id"));
         assert!(build_email(&SmtpMessage { subject: "a\r\nBcc: x@y.fr".into(), ..m }).is_err());
     }
+
+    /// Lot 0 (AC-NR-06) : en développement, l'envoi est refusé avant toute connexion
+    /// (hôte injoignable volontairement : un refus réseau aurait un autre message).
+    #[test]
+    #[cfg(not(feature = "production"))]
+    fn envoi_refuse_en_developpement_sans_connexion() {
+        let m = SmtpMessage {
+            host: "smtp.invalid".into(), port: 465, security: "tls".into(), username: "dev@exemple.invalid".into(),
+            from_name: "Test".into(), from_email: "dev@exemple.invalid".into(), to: "prospect@exemple.invalid".into(),
+            subject: "Test".into(), body: "Test".into(), bcc_self: false, attachments: vec![], sent_copy: None,
+            message_id: None, in_reply_to: None,
+        };
+        let e = smtp_send(m).err().expect("l'envoi doit être refusé en développement");
+        assert!(e.contains("version de développement"), "{e}");
+    }
+
 }
