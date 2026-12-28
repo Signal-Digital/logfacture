@@ -178,6 +178,11 @@ export async function syncOpportunity(db: Db, companyId: number, status: string,
   );
   if (opps.length === 0) {
     if (stage.kind !== 'open' || company.kind === 'client') return;
+    // V2 (AC-OPP-01) : plus aucune opportunité créée automatiquement à partir
+    // du statut du prospect, sauf réactivation explicite du réglage (désactivé
+    // par défaut). Le déplacement des opportunités existantes est inchangé.
+    const { autoOpportunityCreationEnabled } = await import('./v2/opportunities');
+    if (!(await autoOpportunityCreationEnabled(db))) return;
     const max = await db.get<{ p: number }>('SELECT COALESCE(MAX(position), 0) AS p FROM opportunities WHERE stage_id = ?', [stage.id]);
     const r = await db.run(
       `INSERT INTO opportunities (company_id, title, stage_id, amount_cents, probability, status, position, is_auto) VALUES (?, ?, ?, ?, ?, 'open', ?, 1)`,

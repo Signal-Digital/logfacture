@@ -6,6 +6,7 @@ import { setCommercialStatus, backfillPipeline } from '@/domain/prospectStatus';
 import { createQuote, finalizeQuote, acceptQuote, refuseQuote, getQuote } from '@/domain/quotes';
 import { createActivity } from '@/domain/activities';
 import type { DocLine } from '@/domain/docCommon';
+import { setAutoOpportunityCreation } from '@/domain/v2/opportunities';
 
 const line: DocLine = { kind: 'item', designation: 'Site', quantity_milli: 1000, unit_price_cents: 180000, discount_type: 'none', discount_value: 0, vat_rate_bp: 2000 };
 const stageName = async (db: any, companyId: number) => {
@@ -13,9 +14,13 @@ const stageName = async (db: any, companyId: number) => {
   return (await listStages(db)).find((s) => s.id === o.stage_id)!.name;
 };
 
-describe('pipeline relié aux statuts des prospects', () => {
+// Comportement historique (0.13) : création automatique des cartes depuis le statut.
+// Désactivé par défaut en V2 (AC-OPP-01) ; ces tests le couvrent une fois le réglage
+// explicitement réactivé. Le cas par défaut est couvert par tests/v2-lot3b-opportunities.test.ts.
+describe('pipeline relié aux statuts des prospects (réglage historique réactivé)', () => {
   it('un nouveau prospect apparaît dans le pipeline et suit son statut jusqu’au devis signé', async () => {
     const { db } = await newCtx();
+    await setAutoOpportunityCreation(db, true);
     await completeSetup(db);
     const c = await createCompany(db, { ...clientInput, potential_cents: 150000 });
     let opps = await listOpportunities(db, { companyId: c });
@@ -40,6 +45,7 @@ describe('pipeline relié aux statuts des prospects', () => {
 
   it('déplacer la carte dans le pipeline met à jour le statut du prospect', async () => {
     const { db } = await newCtx();
+    await setAutoOpportunityCreation(db, true);
     const c = await createCompany(db, clientInput);
     const o = (await listOpportunities(db, { companyId: c }))[0];
     const stages = await listStages(db);
@@ -56,6 +62,7 @@ describe('pipeline relié aux statuts des prospects', () => {
 
   it('marquer perdu déplace la carte ; un devis refusé aussi', async () => {
     const { db } = await newCtx();
+    await setAutoOpportunityCreation(db, true);
     await completeSetup(db);
     const a = await createCompany(db, clientInput);
     await setCommercialStatus(db, a, 'perdu', { reason: 'Budget insuffisant' });
@@ -74,6 +81,7 @@ describe('pipeline relié aux statuts des prospects', () => {
 
   it('la première opportunité saisie remplace la carte automatique (pas de doublon) ; plusieurs affaires restent indépendantes', async () => {
     const { db } = await newCtx();
+    await setAutoOpportunityCreation(db, true);
     const c = await createCompany(db, clientInput);
     await createOpportunity(db, { company_id: c, title: 'Refonte du site', amount_cents: 250000 });
     let opps = await listOpportunities(db, { companyId: c });
@@ -88,6 +96,7 @@ describe('pipeline relié aux statuts des prospects', () => {
 
   it('rattrapage : les prospects existants sans carte sont ajoutés au pipeline une seule fois', async () => {
     const { db } = await newCtx();
+    await setAutoOpportunityCreation(db, true);
     const c = await createCompany(db, clientInput);
     await db.run('DELETE FROM opportunities WHERE company_id = ?', [c]);
     await db.run("UPDATE companies SET commercial_status = 'devis_envoye' WHERE id = ?", [c]);

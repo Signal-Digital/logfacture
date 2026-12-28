@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { newCtx, completeSetup } from './helpers';
 import { createCompany, getCompany, listContacts } from '@/domain/companies';
-import { listOpportunities, listStages } from '@/domain/pipeline';
+import { listOpportunities } from '@/domain/pipeline';
 import { patchSetting, getSetting } from '@/domain/settings';
 import type { NetClient, NetRequest, NetResponse } from '@/lib/net';
 import { parseHtml, parseRobots, robotsAllows, isParkedPage } from '@/domain/prospecting/html';
@@ -271,12 +271,12 @@ describe('agent de prospection — tournée complète', () => {
 
     // Aucun envoi tant que le prospect n'est pas validé.
     await expect(markDraftSent(ctx, email.id)).rejects.toThrow(/Ajoutez d'abord/);
-    // Validation : fiche CRM + contact + carte dans le pipeline.
+    // Validation : fiche CRM + contact. V2 (AC-OPP-01) : aucune opportunité créée automatiquement.
     const companyId = await promoteCandidate(ctx, martin.id);
     const company = (await getCompany(ctx.db, companyId))!;
     expect(company).toMatchObject({ name: 'Boulangerie Martin', siren: '811234567', city: 'Lyon', postal_code: '69001', address_line1: '3 PLACE DU MARCHE', source: 'Agent de prospection', commercial_status: 'a_contacter', website: 'https://www.boulangeriemartin.fr/' });
     expect((await listContacts(ctx.db, { companyId }))[0]).toMatchObject({ first_name: 'Paul', last_name: 'Martin', job_title: 'Gérant' });
-    expect(await listOpportunities(ctx.db, { companyId })).toHaveLength(1);
+    expect(await listOpportunities(ctx.db, { companyId })).toHaveLength(0);
     expect((await getCandidate(ctx.db, martin.id))!.status).toBe('ajoute_crm');
 
     // Vous envoyez l'email depuis votre messagerie, puis vous le confirmez.
@@ -308,9 +308,8 @@ describe('agent de prospection — tournée complète', () => {
     const rdv = await ctx.db.all<any>("SELECT title, due_at FROM activities WHERE company_id = ? AND type = 'rdv'", [companyId]);
     expect(rdv).toHaveLength(1);
     expect((await getCompany(ctx.db, companyId))!.commercial_status).toBe('rdv');
-    const oppStage = (await listOpportunities(ctx.db, { companyId }))[0].stage_id;
-    const stage = (await listStages(ctx.db)).find((s) => s.id === oppStage)!;
-    expect(stage.status_key).toBe('rdv');
+    // V2 (AC-OPP-01) : le changement de statut ne crée aucune opportunité ; elle se crée explicitement (RDV, réponse, devis).
+    expect(await listOpportunities(ctx.db, { companyId })).toHaveLength(0);
     expect((await listDrafts(ctx.db, { candidateId: martin.id })).filter((d) => d.step > 0 && d.step < 20).every((d) => d.status === 'annule')).toBe(true);
     expect((await listDrafts(ctx.db, { candidateId: martin.id })).some((d) => d.step === 20)).toBe(false); // réservation en ligne : pas de confirmation en double
     expect((await ctx.db.all<any>("SELECT status FROM activities WHERE company_id = ? AND type = 'relance'", [companyId])).every((r) => r.status === 'annule')).toBe(true);
