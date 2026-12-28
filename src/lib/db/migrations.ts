@@ -1203,6 +1203,21 @@ CREATE VIEW IF NOT EXISTS v_interactions AS
     FROM documents d WHERE d.company_id IS NOT NULL AND d.archived_at IS NULL;
 `,
   },
+  {
+    version: 17,
+    name: 'V2 Messagerie et Accueil : état des conversations (report, traitée)',
+    // Lot 3a de la V2 : AJOUT UNIQUEMENT (nouvelle table). Une conversation est
+    // identifiée par sa clé (« p<id> » pour une piste, « e<id> » pour une entreprise).
+    sql: `
+CREATE TABLE IF NOT EXISTS conversation_states (
+  thread_key TEXT PRIMARY KEY,
+  snoozed_until TEXT,
+  done_at TEXT,
+  done_inbox_ids TEXT NOT NULL DEFAULT '[]',
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+`,
+  },
 ];
 
 /** Migrations en attente (pour sauvegarder la base avant de les appliquer). */

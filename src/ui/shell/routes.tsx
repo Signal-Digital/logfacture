@@ -42,10 +42,13 @@ const ContractsPage = lz(() => import('../pages/Contracts'), 'ContractsPage');
 const PaymentsPage = lz(() => import('../pages/Payments'), 'PaymentsPage');
 const ReportsPage = lz(() => import('../pages/Reports'), 'ReportsPage');
 const MicroPage = lz(() => import('../pages/MicroPage'), 'MicroPage');
+const AccueilPage = lz(() => import('../pages/v2/accueil/Accueil'), 'AccueilPage');
+const MessageriePage = lz(() => import('../pages/v2/messagerie/Messagerie'), 'MessageriePage');
+const LegacyMessagerieHub = lz(() => import('../pages/v2/messagerie/Messagerie'), 'LegacyMessagerieHub');
 const SettingsV2 = lz(() => import('../pages/v2/SettingsV2'), 'SettingsV2');
 const TemplateDesigner = lz(() => import('../pages/TemplateDesigner'), 'TemplateDesigner');
 
-const F = (el: JSX.Element, opts: { crumb?: string; legacy?: boolean } = {}) => <ModuleFrame {...opts}>{el}</ModuleFrame>;
+const F = (el: JSX.Element, opts: { crumb?: string; legacy?: boolean; flush?: boolean } = {}) => <ModuleFrame {...opts}>{el}</ModuleFrame>;
 
 /** Ancienne adresse → nouvelle, en conservant identifiants et paramètres. */
 export function LegacyRedirect() {
@@ -84,7 +87,8 @@ const LEGACY_PATHS = [
 export function moduleRoutes(): RouteObject[] {
   return [
     { index: true, element: <Navigate to="/accueil" replace /> },
-    { path: 'accueil', element: F(<TodayPage />) },
+    { path: 'accueil', element: F(<AccueilPage />, { legacy: false }) },
+    { path: 'accueil/ancienne', element: F(<TodayPage />) },
     { path: 'accueil/tableau-de-bord', element: F(<Dashboard />) },
     { path: 'objectifs', element: F(<ObjectivesPage />, { legacy: false }) },
     { path: 'prospection', element: F(<CampaignsPage />, { legacy: false }) },
@@ -97,9 +101,12 @@ export function moduleRoutes(): RouteObject[] {
     // Ancienne interface de l'agent (0.13), conservée pendant la transition.
     { path: 'prospection/ancienne', element: F(<AgentPage />, { crumb: 'Ancienne interface' }) },
     { path: 'prospection/ancienne/pistes/:id', element: F(<CandidateDetailPage />, { crumb: 'Fiche piste (ancienne interface)' }) },
-    { path: 'messagerie', element: F(<MessagesTab />) },
-    { path: 'messagerie/appels', element: F(<CallsTab />) },
-    { path: 'messagerie/activites', element: F(<ActivitiesPage />) },
+    { path: 'messagerie', element: F(<MessageriePage />, { legacy: false, flush: true }) },
+    { path: 'messagerie/appels', element: F(<MessageriePage defaultQueue="appels" />, { legacy: false, flush: true }) },
+    { path: 'messagerie/activites', element: F(<MessageriePage defaultQueue="relances" />, { legacy: false, flush: true }) },
+    { path: 'messagerie/ancienne', element: F(<LegacyMessagerieHub current="/messagerie/ancienne"><MessagesTab /></LegacyMessagerieHub>) },
+    { path: 'messagerie/ancienne/appels', element: F(<LegacyMessagerieHub current="/messagerie/ancienne/appels"><CallsTab /></LegacyMessagerieHub>) },
+    { path: 'messagerie/ancienne/activites', element: F(<LegacyMessagerieHub current="/messagerie/ancienne/activites"><ActivitiesPage /></LegacyMessagerieHub>) },
     { path: 'opportunites', element: F(<PipelinePage />) },
     { path: 'clients', element: F(<CompaniesPage />) },
     { path: 'clients/clients', element: F(<CompaniesPage kind="client" />) },

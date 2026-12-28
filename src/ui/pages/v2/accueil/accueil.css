@@ -1,0 +1,19 @@
+/* Accueil V2 : compléments locaux au système de conception (ds.css). */
+.acc-page .v-prio-r, .acc-page .v-act-r { color: inherit; text-decoration: none; }
+.acc-page .v-prio-r:focus-visible, .acc-page .v-act-r:focus-visible, .acc-agent:focus-visible, .acc-alert:focus-visible { outline: 2px solid var(--focus, var(--accent)); outline-offset: 2px; }
+.acc-page .v-prio-tx > span { display: block; }
+.acc-page .v-prio { display: flex; flex-direction: column; gap: var(--s2); }
+.acc-kpi-p { margin-left: auto; font-size: var(--fs-cap); color: var(--text-3); }
+.acc-agent { display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap; padding: 10px 14px; margin-bottom: var(--s4); border-radius: var(--r-md); background: var(--surface); box-shadow: inset 0 0 0 1px var(--border); color: inherit; text-decoration: none; }
+.acc-agent:hover { background: var(--hover); }
+.acc-agent.erreur { box-shadow: inset 0 0 0 1px var(--danger); }
+.acc-next-h { margin-top: var(--s5, 24px); }
+.acc-ev-btn { margin-top: 6px; }
+.acc-alert { color: inherit; text-decoration: none; border-radius: var(--r-sm); }
+.acc-alert:hover { background: var(--hover); }
+.acc-pos { color: var(--success); flex: none; } .acc-wrn { color: var(--warning); flex: none; } .acc-err { color: var(--danger); flex: none; }
+.acc-page .v-kpi-v [data-unknown] { color: var(--text-3); }
+/* Liens présentés en boutons : couleurs du bouton, pas du lien. */
+.acc-page a.v-btn, .acc-page a.v-btn:hover { text-decoration: none; }
+.acc-page a.v-btn-primary, .acc-page a.v-btn-primary:hover { color: var(--on-accent); }
+.acc-page a.v-btn-secondary, .acc-page a.v-btn-ghost { color: var(--text); }

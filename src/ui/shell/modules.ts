@@ -23,6 +23,7 @@ export const MODULES: ModuleDef[] = [
     tabs: [
       { label: "Aujourd'hui", to: '/accueil', match: ['/accueil'] },
       { label: 'Tableau de bord', to: '/accueil/tableau-de-bord', match: ['/accueil/tableau-de-bord'] },
+      { label: 'Interface précédente', to: '/accueil/ancienne', match: ['/accueil/ancienne'] },
     ] },
   { id: 'objectifs', label: 'Objectifs', group: 'Pilotage', path: '/objectifs', key: '2', domain: 'objectifs' },
   { id: 'prospection', label: 'Prospection', group: 'Acquisition et ventes', path: '/prospection', key: '3', domain: 'prospection',
@@ -33,9 +34,8 @@ export const MODULES: ModuleDef[] = [
     ] },
   { id: 'messagerie', label: 'Messagerie', group: 'Acquisition et ventes', path: '/messagerie', key: '4', domain: 'messagerie',
     tabs: [
-      { label: 'Messages', to: '/messagerie', match: ['/messagerie'] },
-      { label: 'Appels', to: '/messagerie/appels', match: ['/messagerie/appels'] },
-      { label: 'Activités et relances', to: '/messagerie/activites', match: ['/messagerie/activites'] },
+      { label: 'Conversations', to: '/messagerie', match: ['/messagerie'] },
+      { label: 'Interface précédente', to: '/messagerie/ancienne', match: ['/messagerie/ancienne'] },
     ] },
   { id: 'opportunites', label: 'Opportunités', group: 'Acquisition et ventes', path: '/opportunites', key: '5', domain: 'opportunites' },
   { id: 'clients', label: 'Clients', group: 'Gestion', path: '/clients', key: '6', domain: 'clients',
