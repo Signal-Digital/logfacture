@@ -1203,6 +1203,36 @@ CREATE VIEW IF NOT EXISTS v_interactions AS
     FROM documents d WHERE d.company_id IS NOT NULL AND d.archived_at IS NULL;
 `,
   },
+  {
+    version: 19,
+    name: 'V2 Sales Studio (lot 4) : étape courante, liste de préparation, conclusion, réglages d’offre, instantanés d’offre non modifiables',
+    // AJOUTS UNIQUEMENT : colonnes NULL par défaut, une table nouvelle et son déclencheur.
+    sql: `
+ALTER TABLE sales_sessions ADD COLUMN current_step TEXT;
+ALTER TABLE sales_sessions ADD COLUMN checklist_json TEXT;
+ALTER TABLE sales_sessions ADD COLUMN conclusion_json TEXT;
+ALTER TABLE sales_sessions ADD COLUMN completed_at TEXT;
+
+ALTER TABLE sales_offer_configs ADD COLUMN settings_json TEXT;
+ALTER TABLE sales_offer_configs ADD COLUMN updated_at TEXT;
+
+CREATE TABLE IF NOT EXISTS sales_offer_snapshots (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  session_id INTEGER NOT NULL REFERENCES sales_sessions(id) ON DELETE CASCADE,
+  config_id INTEGER,
+  quote_id INTEGER,
+  reason TEXT NOT NULL,
+  snapshot_json TEXT NOT NULL,
+  snapshot_sha256 TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX IF NOT EXISTS idx_sales_offer_snapshots_session ON sales_offer_snapshots(session_id);
+CREATE TRIGGER IF NOT EXISTS sales_offer_snapshots_immutable BEFORE UPDATE ON sales_offer_snapshots
+BEGIN
+  SELECT RAISE(ABORT, 'Instantané d''offre enregistré : il n''est plus modifiable.');
+END;
+`,
+  },
 ];
 
 /** Migrations en attente (pour sauvegarder la base avant de les appliquer). */
