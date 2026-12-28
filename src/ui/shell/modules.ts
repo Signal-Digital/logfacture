@@ -48,8 +48,8 @@ export const MODULES: ModuleDef[] = [
     ] },
   { id: 'finances', label: 'Finances', group: 'Gestion', path: '/finances', key: '9', domain: 'finances',
     tabs: [
-      { label: 'Encaissements', to: '/finances', match: ['/finances'] },
-      { label: 'Rapports', to: '/finances/rapports', match: ['/finances/rapports'] },
+      { label: 'Synthèse', to: '/finances', match: ['/finances'] },
+      { label: 'Trésorerie', to: '/finances/tresorerie', match: ['/finances/tresorerie'] },
       { label: 'Micro-entreprise', to: '/finances/micro-entreprise', match: ['/finances/micro-entreprise'] },
     ] },
   { id: 'parametres', label: 'Paramètres', group: null, path: '/parametres', key: ',', domain: 'parametres' },

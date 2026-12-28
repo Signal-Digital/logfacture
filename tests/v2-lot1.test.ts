@@ -92,7 +92,8 @@ describe('navigation V2', () => {
     const m = moduleOf('/facturation/factures/3')!;
     expect(m.id).toBe('facturation');
     expect(activeTab(m, '/facturation/factures/3')?.label).toBe('Factures');
-    expect(activeTab(moduleOf('/finances/rapports')!, '/finances/rapports')?.label).toBe('Rapports');
+    expect(activeTab(moduleOf('/finances/rapports')!, '/finances/rapports')?.label).toBe('Synthèse');
+    expect(activeTab(moduleOf('/finances/tresorerie')!, '/finances/tresorerie')?.label).toBe('Trésorerie');
   });
   it('recherche des réglages', () => {
     expect(searchSettings('tva').map((s) => s.id)).toEqual(['facturation']);

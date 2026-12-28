@@ -1,0 +1,9 @@
+/* Finances (V2) — compléments propres au module ; la base vient de src/ui/ds/ds.css (classes v-*). */
+.fin-mid { margin-top: var(--s6); }
+.fin-f { flex: 1; }
+.fin-acts { white-space: nowrap; }
+.fin-legacy { margin-top: var(--s6); }
+.fin-chart { margin-top: var(--s6); }
+.fin-fig { margin: 0; }
+.fin-linkbtn { background: none; border: 0; padding: 0; color: var(--accent-text); cursor: pointer; font: inherit; display: inline-flex; align-items: center; gap: 4px; }
+.fin-linkbtn:hover { text-decoration: underline; }
