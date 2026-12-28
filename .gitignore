@@ -10,3 +10,4 @@ test-output/
 # Tests de parcours (lot 0)
 playwright-report/
 test-results/
+.claude/worktrees/

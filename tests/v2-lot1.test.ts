@@ -61,7 +61,6 @@ describe('objectifs', () => {
     vi.setSystemTime(new Date(PILOT_NOW));
     const ctx = await newCtx();
     await loadDemoData(ctx.db, { allowed: true });
-    vi.useRealTimers();
     const month = (await ctx.db.get<{ m: string }>("SELECT substr(accepted_at, 1, 7) AS m FROM quotes WHERE status = 'accepte' LIMIT 1"))!.m;
     const signed = (await ctx.db.get<{ v: number }>("SELECT SUM(total_ht_cents) AS v FROM quotes WHERE status = 'accepte'"))!.v;
     expect(await actualFor(ctx.db, 'ca_signe', 'mois', `${month}-01`)).toBe(signed);
@@ -72,6 +71,7 @@ describe('objectifs', () => {
     expect(list).toHaveLength(1);
     expect(list[0]).toMatchObject({ target: 500000, actual: signed });
     await expect(saveObjective(ctx.db, { period_kind: 'mois', period_start: `${month}-01`, metric: 'rdv', target: 0 })).rejects.toThrow();
+    vi.useRealTimers();
   });
 });
 

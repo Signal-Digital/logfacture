@@ -890,7 +890,8 @@ details.adv > .v-kv, details.adv > .v-tbl { margin-top: 8px; }
 .v-side a.v-nav-i, .v-side button.v-nav-i { text-decoration: none; border: 0; background: transparent; font: inherit; width: 100%; }
 .v-side button.v-nav-i { text-align: left; }
 .v-dev-tag { font-size: var(--fs-cap); font-weight: 600; color: var(--danger); background: var(--danger-soft); padding: 3px 8px; border-radius: var(--r-xs); white-space: nowrap; }
-.v-app a { color: inherit; }
+.v-app a:not(.v-btn) { color: inherit; }
+.v-app a.v-btn { text-decoration: none; }
 .v-main > .content { overflow: visible; }
 .v-set { display: grid; grid-template-columns: 240px minmax(0, 1fr); min-height: 100%; }
 .v-set-nav { border-right: 1px solid var(--border); padding: var(--s4) var(--s2); display: flex; flex-direction: column; gap: 2px; position: sticky; top: 0; align-self: start; max-height: calc(100vh - var(--topbar)); overflow: auto; }

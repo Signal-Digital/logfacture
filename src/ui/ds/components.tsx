@@ -267,7 +267,7 @@ export function NavItem({ to, icon, label, shortcut, active, count }: { to: stri
     <Link to={to} aria-current={active ? 'page' : undefined} className="v-nav-i" title={shortcut ? `${label} (${shortcut})` : label} aria-keyshortcuts={shortcut?.replace('⌘', 'Meta+')}>
       {icon}
       <span>{label}</span>
-      {count ? <span className="v-cnt hot" aria-label={`${count} à traiter`}>{count}</span> : shortcut ? <kbd aria-hidden="true">{shortcut}</kbd> : null}
+      {count ? <span className="v-cnt hot">{count}<span className="v-sr"> à traiter</span></span> : shortcut ? <kbd aria-hidden="true">{shortcut}</kbd> : null}
     </Link>
   );
 }

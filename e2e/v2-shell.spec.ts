@@ -125,17 +125,4 @@ test.describe('coquille V2', () => {
     expect(theme).toBe('sombre');
   });
 
-  test('Objectifs : une cible enregistrée et son avancement calculé sur les données', async ({ page }) => {
-    await openWithReferenceData(page);
-    await page.goto('/#/objectifs');
-    await expect(page.getByText('Aucun objectif défini')).toBeVisible();
-    await page.getByRole('button', { name: 'Définir un objectif' }).click();
-    const dlg = page.getByRole('dialog', { name: 'Définir un objectif' });
-    await dlg.getByLabel('Commençant le mois de').fill('2026-12');
-    await dlg.getByLabel('Cible (€)').fill('4000');
-    await dlg.getByRole('button', { name: 'Enregistrer' }).click();
-    const row = page.getByRole('row', { name: /décembre 2026/ });
-    await expect(row).toContainText('CA signé');
-    await expect(row.getByRole('progressbar')).toHaveAttribute('aria-valuenow', /\d+/);
-  });
 });

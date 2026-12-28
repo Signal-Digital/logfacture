@@ -1,0 +1,18 @@
+.obj-period { margin-bottom: var(--s4); gap: var(--s2); }
+.obj-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: var(--s3); margin-bottom: var(--s6); }
+.obj-card { position: relative; border: 1px solid var(--border); border-radius: var(--r-md); padding: var(--s4); background: var(--surface); }
+.obj-card .obj-v { margin: 6px 0 8px; gap: 6px; }
+.obj-card .obj-v .v-num:first-child { font-size: var(--fs-kpi); font-weight: 600; letter-spacing: -.02em; }
+.obj-card .obj-foot { margin-top: 8px; color: var(--text-2); }
+.obj-card .obj-del { position: absolute; right: 6px; bottom: 6px; width: 26px; height: 26px; }
+.obj-prov { height: 20px; font-size: 11.5px; }
+.obj-prov.reel { background: var(--success-soft); color: var(--success); }
+.obj-prov.saisi { background: var(--surface-2); color: var(--text-2); }
+.obj-prov.estimation { background: var(--info-soft); color: var(--info); }
+.obj-daily { margin-top: var(--s6); }
+.obj-form { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: var(--s3); }
+.obj-effort { list-style: none; padding: 0; margin: 0 0 var(--s3); display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--s2); }
+.obj-effort li { border: 1px solid var(--border); border-radius: var(--r-md); padding: 10px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.obj-effort li.over { border-color: var(--warning); background: var(--warning-soft); }
+.obj-ef-v { font-size: var(--fs-h2); font-weight: 600; }
+.v-input-affix { position: relative; } .v-input-affix .v-input { padding-right: 30px; } .v-input-affix span { position: absolute; right: 10px; top: 8px; color: var(--text-3); }
