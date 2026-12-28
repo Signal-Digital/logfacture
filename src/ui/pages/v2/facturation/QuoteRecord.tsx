@@ -316,8 +316,8 @@ function TransformDialog({ quote, state, onClose }: { quote: QuoteFull; state: T
             <label className="v-row v-sm"><input type="checkbox" checked={withProject} onChange={(e) => setWithProject(e.target.checked)} />Créer aussi le projet</label>
             {withProject && (
               <div className="v-row v-gap3 fac-dep">
-                <div className="v-field" style={{ flex: 1 }}><label htmlFor="tr-pj-name">Nom du projet</label><input id="tr-pj-name" className="v-input" value={projectName} onChange={(e) => setProjectName(e.target.value)} /></div>
-                <div className="v-field" style={{ flex: 1 }}><label htmlFor="tr-pj-tpl">Modèle</label>
+                <div className="v-field fac-f"><label htmlFor="tr-pj-name">Nom du projet</label><input id="tr-pj-name" className="v-input" value={projectName} onChange={(e) => setProjectName(e.target.value)} /></div>
+                <div className="v-field fac-f"><label htmlFor="tr-pj-tpl">Modèle</label>
                   <select id="tr-pj-tpl" className="v-select" value={tpl} onChange={(e) => setTpl(e.target.value ? Number(e.target.value) : '')}>
                     <option value="">Sans modèle</option>
                     {templates.data?.map((t) => <option key={t.id} value={t.id}>{t.name} ({t.tasks.length} tâches)</option>)}

@@ -302,14 +302,14 @@ function PaymentDialog({ inv, onClose }: { inv: InvoiceFull; onClose: () => void
       <div className="v-stack">
         <p className="v-sm v-muted">Reste dû : <b className="v-num">{formatEuro(inv.balance.due_cents)}</b></p>
         <div className="v-row v-gap3">
-          <div className="v-field" style={{ flex: 1 }}><label htmlFor="pay-amount">Montant reçu (€)</label><input id="pay-amount" className="v-input" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} aria-invalid={!!err} data-autofocus /></div>
-          <div className="v-field" style={{ flex: 1 }}><label htmlFor="pay-date">Date de réception</label><input id="pay-date" type="date" className="v-input" value={date} max={today()} onChange={(e) => setDate(e.target.value || today())} /></div>
+          <div className="v-field fac-f"><label htmlFor="pay-amount">Montant reçu (€)</label><input id="pay-amount" className="v-input" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} aria-invalid={!!err} data-autofocus /></div>
+          <div className="v-field fac-f"><label htmlFor="pay-date">Date de réception</label><input id="pay-date" type="date" className="v-input" value={date} max={today()} onChange={(e) => setDate(e.target.value || today())} /></div>
         </div>
         <div className="v-row v-gap3">
-          <div className="v-field" style={{ flex: 1 }}><label htmlFor="pay-method">Moyen de paiement</label>
+          <div className="v-field fac-f"><label htmlFor="pay-method">Moyen de paiement</label>
             <select id="pay-method" className="v-select" value={method} onChange={(e) => setMethod(e.target.value)}>{methods.map((m) => <option key={m.key} value={m.key}>{m.label}</option>)}</select>
           </div>
-          <div className="v-field" style={{ flex: 1 }}><label htmlFor="pay-ref">Référence</label><input id="pay-ref" className="v-input" value={reference} onChange={(e) => setReference(e.target.value)} placeholder="N° de chèque, libellé du virement" /></div>
+          <div className="v-field fac-f"><label htmlFor="pay-ref">Référence</label><input id="pay-ref" className="v-input" value={reference} onChange={(e) => setReference(e.target.value)} placeholder="N° de chèque, libellé du virement" /></div>
         </div>
         <div className="v-field"><label htmlFor="pay-note">Note</label><input id="pay-note" className="v-input" value={notes} onChange={(e) => setNotes(e.target.value)} /></div>
         <p className="v-sm" aria-live="polite">{err ? <span className="fac-err-t">{err}</span> : cents > 0 && remaining > 0 ? <>Paiement partiel : il restera <b className="v-num">{formatEuro(remaining)}</b> à encaisser.</> : cents > 0 && remaining === 0 ? 'La facture sera soldée.' : null}</p>

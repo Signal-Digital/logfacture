@@ -38,3 +38,4 @@
 .fac-draft-box .v-input { width: 100%; }
 .fac-amounts .v-kv { grid-template-columns: 120px 1fr; }
 .fac-amounts dd.big { font-size: 18px; font-weight: 600; }
+.fac-f { flex: 1; }
