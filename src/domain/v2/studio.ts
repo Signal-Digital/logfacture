@@ -512,6 +512,12 @@ export async function draftConclusion(db: Db, sessionId: number): Promise<Conclu
   };
 }
 
+/** Brouillon de conclusion (sauvegarde automatique) : aucune relance n'est créée avant l'enregistrement. */
+export async function saveConclusionDraft(db: Db, sessionId: number, c: Conclusion): Promise<void> {
+  // Session terminée entre-temps : la conclusion enregistrée fait foi, rien n'est réécrit.
+  await db.run("UPDATE sales_sessions SET conclusion_json = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND status NOT IN ('terminee','annulee')", [JSON.stringify(c), sessionId]);
+}
+
 /** Les 4 critères cochés = RDV qualifié (le budget exige une enveloppe annoncée par le prospect). */
 export function conclusionQualified(c: Conclusion): boolean {
   const k = c.criteria;

@@ -37,6 +37,7 @@ const ContractsPage = lz(() => import('../pages/Contracts'), 'ContractsPage');
 const PaymentsPage = lz(() => import('../pages/Payments'), 'PaymentsPage');
 const ReportsPage = lz(() => import('../pages/Reports'), 'ReportsPage');
 const MicroPage = lz(() => import('../pages/MicroPage'), 'MicroPage');
+const StudioPage = lz(() => import('../pages/v2/studio/StudioPage'), 'StudioPage');
 const SettingsV2 = lz(() => import('../pages/v2/SettingsV2'), 'SettingsV2');
 const TemplateDesigner = lz(() => import('../pages/TemplateDesigner'), 'TemplateDesigner');
 
@@ -88,6 +89,8 @@ export function moduleRoutes(): RouteObject[] {
     { path: 'messagerie/appels', element: F(<CallsTab />) },
     { path: 'messagerie/activites', element: F(<ActivitiesPage />) },
     { path: 'opportunites', element: F(<PipelinePage />) },
+    { path: 'opportunites/:id/studio', element: F(<StudioPage />, { legacy: false, crumb: 'Sales Studio' }) },
+    { path: 'opportunites/:id/studio/:etape', element: F(<StudioPage />, { legacy: false, crumb: 'Sales Studio' }) },
     { path: 'clients', element: F(<CompaniesPage />) },
     { path: 'clients/clients', element: F(<CompaniesPage kind="client" />) },
     { path: 'clients/prospects', element: F(<CompaniesPage kind="prospect" />) },
