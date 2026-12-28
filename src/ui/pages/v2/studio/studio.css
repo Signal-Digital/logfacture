@@ -1,0 +1,41 @@
+/* Sales Studio (lot 4) : compléments propres au module (les classes v-ss-*, v-cfg, v-line, v-sum… viennent du design system). */
+.ss-page .v-ss-bar { flex-wrap: wrap; }
+.v-ss-step.ss-off { cursor: default; color: var(--text-3); }
+.v-ss-step.ss-off:hover { background: transparent; }
+.v-ss-bar a.v-ss-step { text-decoration: none; }
+.ss-wide { width: 100%; }
+.ss-r { text-align: right; }
+.ss-label { font-size: var(--fs-sm); font-weight: 500; color: var(--text-2); }
+.ss-block { margin: var(--s3) 0 var(--s2); padding-bottom: var(--s4); border-bottom: 1px solid var(--border); }
+.ss-fixed-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: var(--s3); }
+.ss-chip { border: 0; background: transparent; cursor: pointer; font: inherit; }
+.ss-chip:focus-visible, .ss-cat-btn:focus-visible, .ss-config-b:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.v-q .v-cap { display: block; margin-top: 4px; }
+.ss-fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+.v-panel.ss-fieldset { border: 1px solid var(--border); }
+.ss-legend { display: flex; width: 100%; box-sizing: border-box; justify-content: space-between; padding-left: 16px; padding-right: 16px; }
+.ss-check { cursor: pointer; }
+.ss-check input { margin-top: 2px; accent-color: var(--accent); }
+.ss-cat-btn { width: 100%; border: 0; background: transparent; text-align: left; color: var(--text); font: inherit; }
+.ss-sugg { padding-bottom: 8px; margin-bottom: 8px; border-bottom: 1px solid var(--border); }
+.ss-configs { margin-bottom: var(--s4); gap: var(--s2); }
+.ss-config { display: inline-flex; align-items: center; gap: 6px; padding: 2px 4px 2px 2px; border-radius: var(--r-sm); box-shadow: inset 0 0 0 1px var(--border); }
+.ss-config.cur { box-shadow: inset 0 0 0 1px var(--accent); background: var(--selected); }
+.ss-config-b { border: 0; background: transparent; color: var(--text); font: inherit; font-size: var(--fs-sm); padding: 4px 8px; cursor: pointer; border-radius: 4px; }
+.v-line .v-input.ss-warn { border-color: var(--warning); }
+.v-line .v-input[aria-invalid='true'] { border-color: var(--danger); }
+.ss-kick { font-size: var(--fs-cap); text-transform: uppercase; letter-spacing: .06em; color: var(--accent-text); font-weight: 600; }
+.ss-strike { text-decoration: line-through; }
+.ss-missing { margin: 4px 0 0; padding-left: 18px; }
+.ss-recap { white-space: pre-wrap; font-family: inherit; background: var(--surface-2); border-radius: var(--r-sm); padding: 10px 12px; margin: 0 0 8px; color: var(--text); }
+.ss-snaps { margin: 0; padding-left: 18px; } .ss-snaps li { margin: 4px 0; }
+.ss-pre { white-space: pre-wrap; }
+.ss-follow { margin-bottom: 8px; align-items: flex-end; }
+.ss-qedit { margin: 0 0 12px; padding-left: 0; list-style: none; } .ss-qedit li { padding: 8px 0; border-bottom: 1px solid var(--border); align-items: flex-end; }
+/* Mode un écran : vue client seule, plein écran. */
+.ss-mono { position: fixed; inset: 0; z-index: 1000; background: var(--bg); overflow: auto; display: flex; flex-direction: column; }
+.ss-mono-body { flex: 1; padding: 32px; max-width: 1280px; margin: 0 auto; width: 100%; box-sizing: border-box; }
+.ss-mono-hud { display: flex; gap: 12px; align-items: center; justify-content: center; padding: 10px; border-top: 1px solid var(--border); background: var(--surface); color: var(--text-2); }
+.ss-mono-end { margin: auto; max-width: 520px; text-align: center; padding: 32px; color: var(--text); }
+.ss-mono-end svg { color: var(--accent); }
+.ss-mono-end p { color: var(--text-2); }

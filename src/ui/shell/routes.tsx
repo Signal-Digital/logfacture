@@ -52,6 +52,7 @@ const MicroPage = lz(() => import('../pages/MicroPage'), 'MicroPage');
 const AccueilPage = lz(() => import('../pages/v2/accueil/Accueil'), 'AccueilPage');
 const MessageriePage = lz(() => import('../pages/v2/messagerie/Messagerie'), 'MessageriePage');
 const LegacyMessagerieHub = lz(() => import('../pages/v2/messagerie/Messagerie'), 'LegacyMessagerieHub');
+const StudioPage = lz(() => import('../pages/v2/studio/StudioPage'), 'StudioPage');
 const SettingsV2 = lz(() => import('../pages/v2/SettingsV2'), 'SettingsV2');
 const TemplateDesigner = lz(() => import('../pages/TemplateDesigner'), 'TemplateDesigner');
 
@@ -128,6 +129,8 @@ export function moduleRoutes(): RouteObject[] {
     { path: 'clients/ancienne', element: F(<CompaniesPage />, { crumb: 'Ancienne interface' }) },
     { path: 'clients/:id', element: F(<RelationRecord />, { legacy: false, crumb: 'Fiche relation' }) },
     { path: 'clients/:id/ancienne', element: F(<CompanyDetail />, { crumb: 'Ancienne fiche entreprise' }) },
+    { path: 'opportunites/:id/studio', element: F(<StudioPage />, { legacy: false, crumb: 'Sales Studio' }) },
+    { path: 'opportunites/:id/studio/:etape', element: F(<StudioPage />, { legacy: false, crumb: 'Sales Studio' }) },
     { path: 'projets', element: F(<ProjectsPage />) },
     { path: 'projets/:id', element: F(<ProjectDetail />, { crumb: 'Fiche projet' }) },
     { path: 'facturation', element: <Navigate to="/facturation/devis" replace /> },
