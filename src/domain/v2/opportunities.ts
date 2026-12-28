@@ -403,12 +403,18 @@ export async function createDeal(db: Db, input: DealInput): Promise<number> {
     if (stage.kind !== 'open') throw new BusinessError('Une nouvelle opportunité commence dans une étape en cours.');
     const max = await t.get<{ p: number }>('SELECT COALESCE(MAX(position), 0) AS p FROM opportunities WHERE stage_id = ?', [stage.id]);
     const known = input.amount_cents != null;
+    // Contact : celui choisi ; à défaut, l'unique interlocuteur de l'entreprise (jamais un choix arbitraire parmi plusieurs).
+    let contactId = input.contact_id ?? null;
+    if (contactId == null && !('contact_id' in input)) {
+      const cs = await t.all<{ id: number }>('SELECT id FROM contacts WHERE company_id = ? AND archived_at IS NULL LIMIT 2', [input.company_id]);
+      if (cs.length === 1) contactId = cs[0].id;
+    }
     const r = await t.run(
       `INSERT INTO opportunities (company_id, contact_id, title, stage_id, amount_cents, amount_known, probability, expected_close_date, notes, need,
          source_campaign_id, candidate_id, status, position, is_auto)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, 0)`,
       [
-        input.company_id, input.contact_id ?? null, input.title.trim(), stage.id, known ? input.amount_cents : 0, known ? 1 : 0, stage.default_probability,
+        input.company_id, contactId, input.title.trim(), stage.id, known ? input.amount_cents : 0, known ? 1 : 0, stage.default_probability,
         input.expected_close_date || null, input.notes ?? null, input.need ?? null, input.source_campaign_id ?? null, input.candidate_id ?? null, (max?.p ?? 0) + 1,
       ],
     );

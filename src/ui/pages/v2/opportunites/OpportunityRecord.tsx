@@ -149,7 +149,7 @@ export function OpportunityRecord() {
                   <aside>
                     <div className="v-panel opp-panel"><div className="v-panel-h"><h2 className="v-strong v-sm opp-m0">Contact</h2></div>
                       <div className="v-panel-b v-sm">{contact ? (<><div className="v-strong">{contact.name}</div>{contact.job_title && <div className="v-muted">{contact.job_title}</div>}<div className="v-muted">{[contact.email, contact.phone].filter(Boolean).join(' · ')}</div></>)
-                        : <div className="v-muted">Aucun contact rattaché.{company?.email || company?.phone ? ` Entreprise : ${[company.email, company.phone].filter(Boolean).join(' · ')}` : ''}</div>}</div>
+                        : <div className="v-muted">Aucun contact rattaché.{company?.email || company?.phone ? ` Entreprise : ${[company.email, company.phone].filter(Boolean).join(' · ')}` : ''}{' '}<button type="button" className="v-btn v-btn-ghost v-btn-sm" onClick={() => setDialog('edit')}>Rattacher un contact</button></div>}</div>
                     </div>
                     {project && (
                       <div className="v-panel opp-panel"><div className="v-panel-h"><h2 className="v-strong v-sm opp-m0">Projet</h2></div>
@@ -195,24 +195,59 @@ function ActionDialog({ deal, onClose }: { deal: Deal; onClose: () => void }) {
   const [type, setType] = useState<ActivityType>('relance');
   const [title, setTitle] = useState(`Relancer — ${deal.title}`);
   const [due, setDue] = useState('');
-  const valid = title.trim() !== '';
+  const [time, setTime] = useState('09:00');
+  const [duration, setDuration] = useState('60');
+  const [mode, setMode] = useState('');
+  const [location, setLocation] = useState('');
+  const isMeeting = type === 'rdv' || type === 'reunion';
+  const valid = title.trim() !== '' && (!isMeeting || (due !== '' && /^\d{2}:\d{2}$/.test(time)));
+  const changeType = (t: ActivityType) => {
+    setType(t);
+    if (title.startsWith('Relancer — ') || title.startsWith('Rendez-vous — ')) setTitle(t === 'rdv' ? `Rendez-vous — ${deal.title}` : `Relancer — ${deal.title}`);
+  };
   const save = async () => {
     const ok = await run(async () => {
-      await createActivity(ctx.db, { type, title, company_id: deal.company_id, opportunity_id: deal.id, contact_id: deal.contact_id, due_at: due ? `${due}T09:00:00` : null });
+      await createActivity(ctx.db, {
+        type, title, company_id: deal.company_id, opportunity_id: deal.id, contact_id: deal.contact_id,
+        due_at: due ? `${due}T${/^\d{2}:\d{2}$/.test(time) ? time : '09:00'}:00` : null,
+        ...(isMeeting ? { duration_min: Number(duration) || null, meeting_mode: (mode || null) as any, location: location.trim() || null } : {}),
+      });
       return true;
-    }, 'Action planifiée', { invalidate: [...OPP_DOMAINS, 'messagerie'] });
+    }, isMeeting ? 'Rendez-vous planifié' : 'Action planifiée', { invalidate: [...OPP_DOMAINS, 'messagerie'] });
     if (ok) onClose();
   };
   return (
     <Dialog title="Planifier une action" onClose={onClose} footer={<><Button onClick={onClose}>Annuler</Button><Button variant="primary" disabled={!valid} onClick={save}>Planifier</Button></>}>
       <div className="v-stack">
         <div className="v-field"><label htmlFor="act-type">Type</label>
-          <select id="act-type" className="v-select" value={type} onChange={(e) => setType(e.target.value as ActivityType)}>
+          <select id="act-type" className="v-select" value={type} onChange={(e) => changeType(e.target.value as ActivityType)}>
             {ACTIVITY_TYPES.filter((t) => t.key !== 'note').map((t) => <option key={t.key} value={t.key}>{t.label}</option>)}
           </select>
         </div>
         <div className="v-field"><label htmlFor="act-title">Intitulé</label><input id="act-title" className="v-input" value={title} onChange={(e) => setTitle(e.target.value)} /></div>
-        <div className="v-field"><label htmlFor="act-due">Échéance</label><input id="act-due" type="date" className="v-input" value={due} onChange={(e) => setDue(e.target.value)} /></div>
+        <div className="v-grid-2b">
+          <div className="v-field"><label htmlFor="act-due">{isMeeting ? 'Date' : 'Échéance'}</label><input id="act-due" type="date" className="v-input" value={due} onChange={(e) => setDue(e.target.value)} /></div>
+          <div className="v-field"><label htmlFor="act-time">Heure</label><input id="act-time" type="time" step={300} className="v-input" value={time} onChange={(e) => setTime(e.target.value)} /></div>
+        </div>
+        {isMeeting && (
+          <>
+            <div className="v-grid-2b">
+              <div className="v-field"><label htmlFor="act-mode">Mode</label>
+                <select id="act-mode" className="v-select" value={mode} onChange={(e) => setMode(e.target.value)}>
+                  <option value="">Non précisé</option><option value="visio">Visio</option><option value="physique">En présentiel</option><option value="telephone">Téléphone</option>
+                </select>
+              </div>
+              <div className="v-field"><label htmlFor="act-dur">Durée</label>
+                <select id="act-dur" className="v-select" value={duration} onChange={(e) => setDuration(e.target.value)}>
+                  {[15, 30, 45, 60, 90, 120].map((m) => <option key={m} value={m}>{m < 60 ? `${m} min` : `${m / 60} h${m % 60 ? ' 30' : ''}`}</option>)}
+                </select>
+              </div>
+            </div>
+            <div className="v-field"><label htmlFor="act-loc">{mode === 'visio' ? 'Lien de visio' : mode === 'telephone' ? 'Numéro' : 'Adresse ou informations pratiques'}</label>
+              <input id="act-loc" className="v-input" value={location} onChange={(e) => setLocation(e.target.value)} /></div>
+            {!due && <span className="v-help">La date est obligatoire pour un rendez-vous.</span>}
+          </>
+        )}
       </div>
     </Dialog>
   );

@@ -74,7 +74,7 @@ function OfferWorkspace({ opp, session, configs, config, catalog, limit, discove
 
   let sum: OfferSummary | null = null;
   let calcError: string | null = null;
-  try { sum = computeOffer(lines, settings, limit); } catch (e: any) { calcError = e?.message ?? 'Calcul impossible'; }
+  try { sum = computeOffer(lines, settings, limit, appSettings.vat.regime); } catch (e: any) { calcError = e?.message ?? 'Calcul impossible'; }
 
   const added = new Set(lines.map((l) => (l.service_id ? `s${l.service_id}` : l.offer_key ? `o${l.offer_key}` : '')));
   const filtered = useMemo(() => {

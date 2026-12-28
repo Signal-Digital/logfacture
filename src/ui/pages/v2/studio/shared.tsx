@@ -2,10 +2,11 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { Check, HardDrive } from 'lucide-react';
-import { useApp } from '../../../core/app';
+import { useApp, useQ } from '../../../core/app';
 import { errorMessage } from '../../../core/app';
 import { ErrorState, PageHeader, Skeleton } from '../../../ds/components';
-import { STUDIO_STEPS, type SalesSession, type StepState, type WorkStep } from '@/domain/v2/studio';
+import { STUDIO_STEPS, commercialState, type SalesSession, type StepState, type WorkStep } from '@/domain/v2/studio';
+import { groupLabel, stageGroup } from '@/domain/v2/opportunities';
 
 export const studioPath = (oppId: number, step?: string) => `/opportunites/${oppId}/studio${step ? `/${step}` : ''}`;
 
@@ -113,7 +114,10 @@ export function StepBar({ oppId, current, progress }: { oppId: number; current: 
   );
 }
 
-export function StudioHeader({ session, opp, actions }: { session: SalesSession | null; opp: { id: number; title: string; company_id: number; company_name: string; stage_name: string | null; contact_name: string | null }; actions?: ReactNode }) {
+export function StudioHeader({ session, opp, actions }: { session: SalesSession | null; opp: { id: number; title: string; company_id: number; company_name: string; stage_name: string | null; stage_kind?: string | null; stage_status_key?: string | null; contact_name: string | null }; actions?: ReactNode }) {
+  // Même libellé d'étape que la fiche opportunité et le pipeline (7 étapes validées).
+  const stage = opp.stage_name ? groupLabel(stageGroup({ name: opp.stage_name, kind: opp.stage_kind ?? 'open', status_key: opp.stage_status_key ?? null })) : null;
+  const state = useQ('opportunites', ['studio', opp.id, 'etat', session?.id ?? 0], (c) => (session ? commercialState(c.db, session.id) : Promise.resolve(null)));
   return (
     <PageHeader
       title={opp.title}
@@ -121,7 +125,8 @@ export function StudioHeader({ session, opp, actions }: { session: SalesSession 
         <span className="v-row v-wrap">
           <Link className="v-acc" to={`/clients/${opp.company_id}`}>{opp.company_name}</Link>
           {opp.contact_name && <><span className="v-faint" aria-hidden="true">·</span>{opp.contact_name}</>}
-          {opp.stage_name && <><span className="v-faint" aria-hidden="true">·</span>étape : {opp.stage_name}</>}
+          {stage && <><span className="v-faint" aria-hidden="true">·</span>étape : {stage}</>}
+          {state.data && <><span className="v-faint" aria-hidden="true">·</span>état : {state.data.label}</>}
           <span className="v-faint" aria-hidden="true">·</span>
           Sales Studio{session ? (session.status === 'terminee' ? ' · session terminée' : ' · session en cours') : ''}
         </span>

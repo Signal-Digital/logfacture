@@ -280,8 +280,11 @@ describe('facturation', () => {
 
   it('franchise en base : TVA à 0 obligatoire et mention légale', async () => {
     const { db, companyId } = await setup('franchise');
+    // Un brouillon saisi à 20 % est ramené à 0 % (régime actuel) ; un taux non nul restant bloque toujours l'émission.
     const bad = await createInvoiceDraft(db, { company_id: companyId, lines: [line('Audit', 1000, 49000, 2000)] });
-    await expect(issueInvoice(db, bad)).rejects.toThrow();
+    expect((await getInvoice(db, bad))!.lines[0].vat_rate_bp).toBe(0);
+    await db.run('UPDATE invoice_lines SET vat_rate_bp = 2000 WHERE invoice_id = ?', [bad]);
+    await expect(issueInvoice(db, bad)).rejects.toMatchObject({ details: expect.arrayContaining([expect.stringMatching(/Franchise en base/)]) });
     const ok = await createInvoiceDraft(db, { company_id: companyId, lines: [line('Audit', 1000, 49000, 0)] });
     await issueInvoice(db, ok);
     const inv = (await getInvoice(db, ok))!;

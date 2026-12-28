@@ -38,13 +38,29 @@ function ConclusionForm({ opp, session, initial }: { opp: StudioOpp; session: Sa
     void refresh(opp.id, 'progress');
   }, 900);
 
+  const [busy, setBusy] = useState(false);
   const save = async (complete: boolean) => {
-    if (complete && !(await confirm({ title: 'Terminer la session ?', message: 'La conclusion est enregistrée, les relances datées sont créées et la session reste consultable dans l’historique. Elle ne sera plus modifiable.', confirmLabel: 'Terminer la session' }))) return;
-    const r = await run(() => saveConclusion(ctx.db, session.id, c, { complete }), complete ? 'Session terminée' : 'Conclusion enregistrée', { invalidate: ['opportunites', 'messagerie', 'accueil'] });
-    if (r) {
-      setC(r);
-      void refresh(opp.id);
-      if (complete) navigate(studioPath(opp.id, 'historique'));
+    if (busy) return; // un seul enregistrement à la fois (double clic)
+    setBusy(true);
+    try {
+      if (complete && !(await confirm({ title: 'Terminer la session ?', message: 'La conclusion est enregistrée, les relances datées sont créées et la session reste consultable dans l’historique. Elle ne sera plus modifiable.', confirmLabel: 'Terminer la session' }))) return;
+      if (complete) {
+        // Montant proposé et pas encore confirmé : la question est posée explicitement avant la clôture.
+        const p = await conclusionProposals(ctx.db, session.id, qualified).catch(() => null);
+        if (p?.amount && await confirm({
+          title: 'Mettre à jour le montant de l’opportunité ?',
+          message: `${p.amount.from ?? 'Montant inconnu'} → ${formatEuro(p.amount.to_cents)} HT (offre retenue, ponctuel)${p.amount.recurring_monthly_cents ? `, abonnement ${formatEuro(p.amount.recurring_monthly_cents)}/mois en plus` : ''}. « Annuler » conserve le montant actuel.`,
+          confirmLabel: 'Mettre à jour le montant',
+        })) await run(() => applyAmountProposal(ctx.db, session.id, p.amount!.to_cents), 'Montant mis à jour', { invalidate: ['opportunites'] });
+      }
+      const r = await run(() => saveConclusion(ctx.db, session.id, c, { complete }), complete ? 'Session terminée' : 'Conclusion enregistrée', { invalidate: ['opportunites', 'messagerie', 'accueil', 'clients'] });
+      if (r) {
+        setC(r);
+        void refresh(opp.id);
+        if (complete) navigate(studioPath(opp.id, 'historique'));
+      }
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -127,8 +143,8 @@ function ConclusionForm({ opp, session, initial }: { opp: StudioOpp; session: Sa
           <p className="v-cap v-faint">Aucun envoi depuis cet écran : collez-le dans votre messagerie.</p>
         </section>
         <div className="v-row v-wrap" style={{ gap: 8 }}>
-          <Button onClick={() => save(false)}>Enregistrer la conclusion</Button>
-          <Button variant="primary" onClick={() => save(true)}>Terminer la session</Button>
+          <Button disabled={busy} onClick={() => save(false)}>Enregistrer la conclusion</Button>
+          <Button variant="primary" disabled={busy} onClick={() => save(true)}>Terminer la session</Button>
         </div>
       </aside>
     </div>

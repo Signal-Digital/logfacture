@@ -160,6 +160,37 @@ export async function updateSessionMeeting(db: Db, id: number, p: { meeting_at?:
   if ('mode' in p) { sets.push('mode = ?'); vals.push(p.mode ?? null); }
   if (!sets.length) return;
   await db.run(`UPDATE sales_sessions SET ${sets.join(', ')}, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?`, [...vals, id]);
+  await syncMeetingActivity(db, id);
+}
+
+/**
+ * Le rendez-vous de l'agenda (activité « rdv » à faire de l'opportunité) suit
+ * la date, l'heure et le mode saisis dans la session : une seule source pour la
+ * fiche opportunité, l'agenda, l'accueil et le Sales Studio. Sans rendez-vous
+ * planifié, une date à venir en crée un (une seule fois : il est retrouvé
+ * ensuite). Une date passée ne crée rien.
+ */
+async function syncMeetingActivity(db: Db, sessionId: number): Promise<void> {
+  const s = await getSession(db, sessionId);
+  if (!s?.opportunity_id || !s.company_id || !s.meeting_at) return;
+  const at = s.meeting_at.length === 16 ? `${s.meeting_at}:00` : s.meeting_at;
+  const rdv = await db.get<{ id: number; due_at: string | null; meeting_mode: string | null }>(
+    "SELECT id, due_at, meeting_mode FROM activities WHERE type = 'rdv' AND status IN ('a_faire','en_cours') AND opportunity_id = ? ORDER BY due_at IS NULL, due_at LIMIT 1",
+    [s.opportunity_id],
+  );
+  if (rdv) {
+    if (rdv.due_at === at && (rdv.meeting_mode ?? null) === (s.mode ?? null)) return;
+    await db.run("UPDATE activities SET due_at = ?, meeting_mode = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?", [at, s.mode ?? null, rdv.id]);
+    if (rdv.due_at !== at) await logEvent(db, { entity: 'opportunite', id: s.opportunity_id, action: 'rdv_deplace', summary: `Rendez-vous déplacé au ${at.slice(8, 10)}/${at.slice(5, 7)}/${at.slice(0, 4)} à ${at.slice(11, 16).replace(':', ' h ')} (Sales Studio)`, companyId: s.company_id });
+    return;
+  }
+  if (at.slice(0, 16) <= new Date().toISOString().slice(0, 16)) return;
+  const o = await db.get<{ title: string; contact_id: number | null }>('SELECT title, contact_id FROM opportunities WHERE id = ?', [s.opportunity_id]);
+  const r = await db.run(
+    "INSERT INTO activities (type, title, company_id, contact_id, opportunity_id, due_at, duration_min, meeting_mode, status) VALUES ('rdv', ?, ?, ?, ?, ?, 60, ?, 'a_faire')",
+    [`Rendez-vous — ${o?.title ?? s.title}`, s.company_id, o?.contact_id ?? null, s.opportunity_id, at, s.mode ?? null],
+  );
+  await logEvent(db, { entity: 'opportunite', id: s.opportunity_id, action: 'rdv_planifie', summary: `Rendez-vous planifié depuis le Sales Studio (activité ${r.lastInsertId})`, companyId: s.company_id });
 }
 
 export async function cancelSession(db: Db, id: number): Promise<void> {
@@ -552,15 +583,30 @@ export async function saveConclusion(db: Db, sessionId: number, input: Conclusio
   const chosen = await chosenOfferConfig(db, sessionId);
   if (chosen && chosen.lines.length) await snapshotOffer(db, chosen.id, 'conclusion', s.quote_id);
   const outcome = c.outcome || (conclusionQualified(c) ? 'qualifie' : null);
+  if (opts.complete && s.opportunity_id) {
+    // Le rendez-vous de la session a eu lieu (heure passée) : il est marqué fait, la prochaine action
+    // devient la relance. Un rendez-vous encore à venir n'est jamais clôturé par une session de préparation.
+    const d = new Date();
+    const nowLocal = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}T${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:59`;
+    const at = s.meeting_at ? (s.meeting_at.length === 16 ? `${s.meeting_at}:00` : s.meeting_at) : null;
+    const held = await db.all<{ id: number }>(
+      `SELECT id FROM activities WHERE type = 'rdv' AND status IN ('a_faire','en_cours') AND opportunity_id = ? AND due_at IS NOT NULL AND due_at <= ?${at ? ' AND due_at = ?' : ''}`,
+      at ? [s.opportunity_id, nowLocal, at] : [s.opportunity_id, nowLocal],
+    );
+    for (const a of held) await db.run("UPDATE activities SET status = 'fait', done_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?", [a.id]);
+  }
   await db.run(
     `UPDATE sales_sessions SET conclusion_json = ?, outcome = ?, current_step = 'conclusion', status = ?, completed_at = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?`,
     [JSON.stringify(c), outcome, opts.complete ? 'terminee' : 'conclusion', opts.complete ? new Date().toISOString() : null, sessionId],
   );
-  await logEvent(db, {
-    entity: 'opportunite', id: s.opportunity_id, action: 'sales_studio',
-    summary: opts.complete ? `Sales Studio : session terminée${conclusionQualified(c) ? ' · RDV qualifié' : ''}${follow.length ? ` · ${follow.length} relance(s)` : ''}` : 'Sales Studio : conclusion enregistrée',
-    companyId: s.company_id,
-  });
+  // Une seule entrée de journal par session : à la clôture (les enregistrements intermédiaires restent dans la session).
+  if (opts.complete) {
+    await logEvent(db, {
+      entity: 'opportunite', id: s.opportunity_id, action: 'sales_studio',
+      summary: `Sales Studio : session terminée${conclusionQualified(c) ? ' · RDV qualifié' : ''}${follow.length ? ` · ${follow.length} relance(s)` : ''}`,
+      companyId: s.company_id,
+    });
+  }
   return c;
 }
 
@@ -633,4 +679,27 @@ export async function sessionProgress(db: Db, sessionId: number): Promise<Record
     devis: !q ? 'vide' : q.status === 'brouillon' ? 'partiel' : 'complet',
     conclusion: s.status === 'terminee' ? 'complet' : s.conclusion_json ? 'partiel' : 'vide',
   };
+}
+
+// ---------- État commercial affiché (P1.4 de la recette) ----------
+
+/**
+ * État commercial de la session, distinct de l'étape du pipeline : un brouillon
+ * de devis n'est jamais présenté (ni compté) comme un devis envoyé.
+ */
+export async function commercialState(db: Db, sessionId: number): Promise<{ key: string; label: string }> {
+  const s = await getSession(db, sessionId);
+  if (!s) return { key: 'aucun', label: 'Offre à préparer' };
+  const q = s.quote_id ? await db.get<{ status: string }>('SELECT status FROM quotes WHERE id = ?', [s.quote_id]) : undefined;
+  if (q) {
+    if (q.status === 'accepte') return { key: 'devis_accepte', label: 'Devis accepté' };
+    if (q.status === 'refuse') return { key: 'devis_refuse', label: 'Devis refusé' };
+    if (['envoye', 'attente_signature'].includes(q.status)) return { key: 'devis_envoye', label: 'Devis envoyé' };
+    if (q.status === 'brouillon') return { key: 'devis_prepare', label: 'Devis préparé (brouillon, non envoyé)' };
+  }
+  const shown = await db.get<{ n: number }>("SELECT COUNT(*) AS n FROM sales_offer_snapshots WHERE session_id = ? AND reason = 'vue_client'", [sessionId]);
+  if ((shown?.n ?? 0) > 0) return { key: 'offre_presentee', label: 'Offre présentée' };
+  const cfg = await db.get<{ n: number }>("SELECT COUNT(*) AS n FROM sales_offer_configs WHERE session_id = ? AND lines_json <> '[]'", [sessionId]);
+  if ((cfg?.n ?? 0) > 0) return { key: 'offre_preparee', label: 'Offre préparée' };
+  return { key: 'aucun', label: 'Offre à préparer' };
 }

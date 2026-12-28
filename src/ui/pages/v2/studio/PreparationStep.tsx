@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
 import { ChevronRight } from 'lucide-react';
 import { useApp, useQ } from '../../../core/app';
 import { QueryView } from '../../../ds/components';
-import { formatDate, formatDateTime } from '@/lib/format';
+import { formatDateTime } from '@/lib/format';
 import { buildBrief, CHECKLIST, parseChecklist, setChecklistItem, updateSessionMeeting, type BriefItem, type SalesSession } from '@/domain/v2/studio';
 import { studioPath, Unknown, useAutosave, useSave, useStudioRefresh } from './shared';
 import type { StudioOpp } from './StudioPage';
@@ -77,10 +77,14 @@ export function PreparationStep({ opp, session }: { opp: StudioOpp; session: Sal
 }
 
 function MeetingPanel({ session, plannedAt }: { opp: StudioOpp; session: SalesSession; plannedAt: { at: string | null; title: string; mode: string | null; location: string | null } | null }) {
-  const { ctx } = useApp();
+  const { ctx, queryClient } = useApp();
   const [at, setAt] = useState(session.meeting_at ? session.meeting_at.slice(0, 16) : '');
   const [mode, setMode] = useState(session.mode ?? '');
-  useAutosave({ at, mode }, (v) => updateSessionMeeting(ctx.db, session.id, { meeting_at: v.at || null, mode: (v.mode || null) as SalesSession['mode'] }));
+  // Le rendez-vous de l'agenda suit la session : fiche opportunité, accueil et agenda sont rafraîchis.
+  useAutosave({ at, mode }, async (v) => {
+    await updateSessionMeeting(ctx.db, session.id, { meeting_at: v.at || null, mode: (v.mode || null) as SalesSession['mode'] });
+    for (const k of ['opportunites', 'clients', 'accueil', 'messagerie']) void queryClient.invalidateQueries({ queryKey: [k] });
+  });
   return (
     <div className="v-panel">
       <div className="v-panel-h"><b>Rendez-vous</b></div>
@@ -98,7 +102,7 @@ function MeetingPanel({ session, plannedAt }: { opp: StudioOpp; session: SalesSe
             <option value="">Non précisé</option><option value="visio">Visio</option><option value="physique">En présentiel</option><option value="telephone">Téléphone</option>
           </select>
         </div>
-        {session.meeting_at && <span className="v-cap v-faint">Enregistré : {formatDate(session.meeting_at)}</span>}
+        {session.meeting_at && <span className="v-cap v-faint">Enregistré : {formatDateTime(session.meeting_at)} · le rendez-vous de l’agenda est mis à jour</span>}
       </div>
     </div>
   );

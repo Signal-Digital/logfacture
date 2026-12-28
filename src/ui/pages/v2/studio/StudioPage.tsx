@@ -27,6 +27,8 @@ export interface StudioOpp {
   company_name: string;
   company_city: string | null;
   stage_name: string | null;
+  stage_kind?: string | null;
+  stage_status_key?: string | null;
   contact_name: string | null;
   contact_id: number | null;
   status: string;
@@ -34,7 +36,7 @@ export interface StudioOpp {
 
 async function loadOpp(db: any, id: number): Promise<StudioOpp | null> {
   const o = await db.get(
-    `SELECT o.id, o.title, o.company_id, o.contact_id, o.status, c.name AS company_name, c.city AS company_city, st.name AS stage_name,
+    `SELECT o.id, o.title, o.company_id, o.contact_id, o.status, c.name AS company_name, c.city AS company_city, st.name AS stage_name, st.kind AS stage_kind, st.status_key AS stage_status_key,
             TRIM(COALESCE(ct.first_name, '') || ' ' || COALESCE(ct.last_name, '')) AS contact_name
        FROM opportunities o JOIN companies c ON c.id = o.company_id
        LEFT JOIN pipeline_stages st ON st.id = o.stage_id LEFT JOIN contacts ct ON ct.id = o.contact_id

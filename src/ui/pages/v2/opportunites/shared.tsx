@@ -85,16 +85,21 @@ export function DealFormDialog({ deal, companyId, onClose, onCreated }: { deal?:
   const [amount, setAmount] = useState(deal && deal.known ? centsToInput(deal.amount_cents) : '');
   const [date, setDate] = useState(deal?.expected_close_date ?? '');
   const [need, setNeed] = useState(deal?.need ?? '');
+  const contacts = useQ('opportunites', ['contacts-entreprise', company], (c) => c.db.all<{ id: number; name: string; job_title: string | null; is_primary: number }>(
+    "SELECT id, TRIM(COALESCE(first_name, '') || ' ' || last_name) AS name, job_title, is_primary FROM contacts WHERE company_id = ? AND archived_at IS NULL ORDER BY is_primary DESC, last_name COLLATE NOCASE", [company]), { enabled: company !== '' });
+  const [contact, setContact] = useState<number | '' | null>(deal ? deal.contact_id ?? '' : null);
+  // Un seul interlocuteur : proposé d'office ; plusieurs : à choisir (aucune sélection arbitraire).
+  const contactValue: number | '' = contact ?? (contacts.data?.length === 1 ? contacts.data[0].id : '');
   const cents = parseEuros(amount);
   const amountOk = cents === null || Number.isFinite(cents);
   const valid = title.trim() !== '' && company !== '' && amountOk;
   const save = async () => {
     if (deal) {
-      const ok = await run(async () => { await updateDeal(ctx.db, deal.id, { title, amount_cents: cents, expected_close_date: date || null, need: need.trim() || null }); return true; }, 'Opportunité enregistrée', { invalidate: OPP_DOMAINS });
+      const ok = await run(async () => { await updateDeal(ctx.db, deal.id, { title, amount_cents: cents, contact_id: contactValue === '' ? null : contactValue, expected_close_date: date || null, need: need.trim() || null }); return true; }, 'Opportunité enregistrée', { invalidate: OPP_DOMAINS });
       if (ok) onClose();
       return;
     }
-    const id = await run(() => createDeal(ctx.db, { company_id: Number(company), title, amount_cents: cents, stage_id: stage === '' ? null : stage, expected_close_date: date || null, need: need.trim() || null }), 'Opportunité créée', { invalidate: OPP_DOMAINS });
+    const id = await run(() => createDeal(ctx.db, { company_id: Number(company), contact_id: contactValue === '' ? null : contactValue, title, amount_cents: cents, stage_id: stage === '' ? null : stage, expected_close_date: date || null, need: need.trim() || null }), 'Opportunité créée', { invalidate: OPP_DOMAINS });
     if (id) { onClose(); onCreated?.(id); }
   };
   return (
@@ -129,6 +134,14 @@ export function DealFormDialog({ deal, companyId, onClose, onCreated }: { deal?:
             <input id="opp-date" type="date" className="v-input" value={date} onChange={(e) => setDate(e.target.value)} />
           </div>
         </div>
+        {company !== '' && (
+          <div className="v-field"><label htmlFor="opp-contact">Contact</label>
+            <select id="opp-contact" className="v-select" value={contactValue} onChange={(e) => setContact(e.target.value ? Number(e.target.value) : '')}>
+              <option value="">{contacts.data?.length ? 'Aucun contact rattaché' : 'Aucun contact dans la fiche entreprise'}</option>
+              {contacts.data?.map((k) => <option key={k.id} value={k.id}>{k.name}{k.job_title ? ` — ${k.job_title}` : ''}{k.is_primary ? ' (principal)' : ''}</option>)}
+            </select>
+          </div>
+        )}
         <div className="v-field"><label htmlFor="opp-need">Besoin</label>
           <textarea id="opp-need" className="v-textarea" rows={3} value={need} onChange={(e) => setNeed(e.target.value)} placeholder="Ce que le client cherche à obtenir (déclaratif)" />
         </div>

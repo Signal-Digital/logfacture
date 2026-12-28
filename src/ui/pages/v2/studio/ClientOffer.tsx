@@ -13,7 +13,7 @@ import { SummaryRows } from './OfferStep';
 
 export function ClientOffer({ companyName, label, lines, sum, franchise }: { companyName: string; label: string; lines: OfferLine[]; sum: OfferSummary; franchise: boolean }) {
   const lineTotal = (l: OfferLine) => {
-    try { return computeOffer([{ ...l, recurring: false }]); } catch { return null; }
+    try { return computeOffer([{ ...l, recurring: false }], undefined, undefined, franchise ? 'franchise' : null); } catch { return null; }
   };
   return (
     <div className="v-client-frame" data-testid="vue-client">

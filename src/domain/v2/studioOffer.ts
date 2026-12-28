@@ -14,6 +14,7 @@
  */
 import type { Db } from '@/lib/db';
 import { computeTotals, depositAmount, type Totals } from '@/lib/money';
+import { applyVatRegime } from '@/domain/docCommon';
 import { sha256Hex } from '@/lib/crypto';
 import { formatEuro, formatRate } from '@/lib/format';
 import { BusinessError, assert } from '../context';
@@ -111,11 +112,17 @@ function toDocLine(l: OfferLine): DocLine {
 }
 
 /** Lignes du devis (prestations ponctuelles uniquement), au format du moteur de devis. */
-export function offerDocLines(lines: OfferLine[]): DocLine[] {
-  return lines.filter((l) => !l.recurring).map(toDocLine);
+export function offerDocLines(lines: OfferLine[], vatRegime?: string | null): DocLine[] {
+  return applyVatRegime(lines.filter((l) => !l.recurring).map(toDocLine), vatRegime);
 }
 
-export function computeOffer(lines: OfferLine[], settings: OfferSettings = DEFAULT_OFFER_SETTINGS, limitBp = DEFAULT_DISCOUNT_LIMIT_BP): OfferSummary {
+/**
+ * Seule source de calcul de l'offre (configurateur, vue client, devis). Le
+ * régime de TVA ACTUEL s'applique : en franchise, toutes les lignes sont à
+ * 0 %, même si elles ont été ajoutées avant la configuration du régime.
+ */
+export function computeOffer(lines: OfferLine[], settings: OfferSettings = DEFAULT_OFFER_SETTINGS, limitBp = DEFAULT_DISCOUNT_LIMIT_BP, vatRegime?: string | null): OfferSummary {
+  lines = applyVatRegime(lines, vatRegime);
   const ponctual = offerDocLines(lines);
   const totals = computeTotals(ponctual);
   const gross = totals.lines.reduce((a, r) => a + r.gross_cents, 0);
@@ -254,22 +261,28 @@ interface ConfigRow {
   updated_at: string | null;
 }
 
-function parseConfig(r: ConfigRow): OfferConfig {
+async function vatRegime(db: Db): Promise<string> {
+  return (await getSetting(db, 'vat')).regime;
+}
+
+function parseConfig(r: ConfigRow, regime: string | null): OfferConfig {
   let lines: OfferLine[] = [];
   let settings: OfferSettings = { ...DEFAULT_OFFER_SETTINGS };
   try { lines = JSON.parse(r.lines_json) ?? []; } catch { lines = []; }
   try { settings = { ...DEFAULT_OFFER_SETTINGS, ...(r.settings_json ? JSON.parse(r.settings_json) : {}) }; } catch { /* valeurs par défaut */ }
+  lines = applyVatRegime(lines, regime);
   return { id: r.id, session_id: r.session_id, label: r.label, lines, settings, chosen: r.chosen === 1, total_ht_cents: r.total_ht_cents, recurring_cents: r.recurring_cents, created_at: r.created_at, updated_at: r.updated_at };
 }
 
 export async function listOfferConfigs(db: Db, sessionId: number): Promise<OfferConfig[]> {
   const rows = await db.all<ConfigRow>('SELECT * FROM sales_offer_configs WHERE session_id = ? ORDER BY id', [sessionId]);
-  return rows.map(parseConfig);
+  const regime = await vatRegime(db);
+  return rows.map((r) => parseConfig(r, regime));
 }
 
 export async function getOfferConfig(db: Db, id: number): Promise<OfferConfig | undefined> {
   const r = await db.get<ConfigRow>('SELECT * FROM sales_offer_configs WHERE id = ?', [id]);
-  return r ? parseConfig(r) : undefined;
+  return r ? parseConfig(r, await vatRegime(db)) : undefined;
 }
 
 /** Configuration retenue : celle marquée « choisie », sinon la seule existante. */
@@ -287,7 +300,7 @@ async function assertSessionOpen(db: Db, sessionId: number) {
 export async function createOfferConfig(db: Db, sessionId: number, input: { label?: string; lines?: OfferLine[]; settings?: Partial<OfferSettings> } = {}): Promise<number> {
   await assertSessionOpen(db, sessionId);
   const n = await db.get<{ n: number }>('SELECT COUNT(*) AS n FROM sales_offer_configs WHERE session_id = ?', [sessionId]);
-  const lines = input.lines ?? [];
+  const lines = applyVatRegime(input.lines ?? [], await vatRegime(db));
   lines.forEach(validateLine);
   const terms = (await getSetting(db, 'payment')).payment_terms_text || null;
   const settings: OfferSettings = { ...DEFAULT_OFFER_SETTINGS, payment_terms: terms, ...input.settings };
@@ -306,7 +319,7 @@ export async function updateOfferConfig(db: Db, id: number, patch: { label?: str
   const cur = await getOfferConfig(db, id);
   assert(cur, 'Proposition introuvable.');
   await assertSessionOpen(db, cur.session_id);
-  const lines = patch.lines ?? cur.lines;
+  const lines = applyVatRegime(patch.lines ?? cur.lines, await vatRegime(db));
   lines.forEach(validateLine);
   const settings: OfferSettings = { ...cur.settings, ...patch.settings };
   validateSettings(settings);
@@ -466,7 +479,7 @@ export async function prepareQuoteDraft(db: Db, sessionId: number): Promise<{ qu
     payment_terms: c.settings.payment_terms?.trim() || s.payment.payment_terms_text,
     special_conditions: conditions,
   };
-  const lines = offerDocLines(c.lines);
+  const lines = offerDocLines(c.lines, s.vat.regime);
   let quoteId: number;
   let created = false;
   const existing = session.quote_id ? await db.get<{ id: number; status: string }>('SELECT id, status FROM quotes WHERE id = ?', [session.quote_id]) : undefined;

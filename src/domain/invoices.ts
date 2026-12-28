@@ -18,6 +18,7 @@ import { logEvent } from './audit';
 import { BusinessError, assert } from './context';
 import { buildClientSnapshot, convertToClient, type ClientSnapshot } from './companies';
 import {
+  applyVatRegime,
   checkBeforeIssue,
   legalMentions,
   loadLines,
@@ -187,8 +188,9 @@ export async function createInvoiceDraft(
   return db.tx(async (t) => {
     const c = await t.get('SELECT id FROM companies WHERE id = ?', [input.company_id]);
     assert(c, 'Client introuvable.');
-    const lines = input.lines ?? [];
     const kind = input.kind ?? 'facture';
+    // Un avoir reprend les taux de la facture rectifiée ; les autres brouillons suivent le régime actuel.
+    const lines = kind === 'avoir' ? input.lines ?? [] : applyVatRegime(input.lines ?? [], s.vat.regime);
     const totals = computeTotals(lines, { type: input.global_discount_type ?? 'none', value: input.global_discount_value ?? 0 });
     const r = await t.run(
       `INSERT INTO invoices (uuid, kind, company_id, contact_id, quote_id, project_id, contract_id, credited_invoice_id, title,
@@ -218,13 +220,16 @@ export async function saveInvoiceDraft(db: Db, id: number, header: InvoiceHeader
     if (inv.status !== 'brouillon') throw new BusinessError('Facture émise : elle ne peut plus être modifiée. Utilisez un avoir pour la rectifier.');
     const keys = HEADER_FIELDS.filter((k) => k in header);
     const merged: any = { ...inv, ...header };
-    const currentLines = lines ?? (await loadLines(t, 'invoice_lines', 'invoice_id', id));
+    const regime = inv.kind === 'avoir' ? null : (await getAllSettings(t)).vat.regime;
+    const stored = lines ? null : await loadLines(t, 'invoice_lines', 'invoice_id', id);
+    const currentLines = applyVatRegime(lines ?? stored!, regime);
+    if (!lines && stored!.some((l, i) => l.vat_rate_bp !== currentLines[i].vat_rate_bp)) lines = currentLines;
     const totals = computeTotals(currentLines, { type: merged.global_discount_type, value: merged.global_discount_value });
     const sets = [...keys.map((k) => `${k} = ?`), 'total_ht_cents = ?', 'total_vat_cents = ?', 'total_ttc_cents = ?', "updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')"];
     await t.run(`UPDATE invoices SET ${sets.join(', ')} WHERE id = ?`, [
       ...keys.map((k) => (header as any)[k] ?? null), totals.total_ht_cents, totals.total_vat_cents, totals.total_ttc_cents, id,
     ]);
-    if (lines) await saveLines(t, 'invoice_lines', 'invoice_id', id, lines);
+    if (lines) await saveLines(t, 'invoice_lines', 'invoice_id', id, currentLines);
   });
 }
 

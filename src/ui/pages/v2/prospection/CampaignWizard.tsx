@@ -12,6 +12,7 @@ import {
   FAMILY_LABELS, SEGMENTS, TEMPLATE_CHOICES, createCampaign, getCampaign, updateCampaign, validateCampaign, type Campaign, type CampaignInput,
 } from '@/domain/prospecting/campaigns';
 import { REGIONS, zoneLabel, type CampaignZone, type Family } from '@/domain/prospecting/segments';
+import { ALL_DEPARTMENTS, DEPARTMENT_NAMES } from '@/domain/prospecting/naf';
 import { SCORE_RULE } from '@/domain/v2/prospection';
 import { SuspensionBanner } from './common';
 
@@ -142,14 +143,32 @@ function Wizard({ initial }: { initial: Campaign | null }) {
                     </select>
                   </div>
                 )}
-                {v.zone.mode === 'departements' && (
-                  <div className="v-field">
-                    <label htmlFor="wz-dep">Départements</label>
-                    <input id="wz-dep" className="v-input" value={(v.zone.departments ?? []).join(', ')} placeholder="21, 71"
-                      onChange={(e) => setZone({ mode: 'departements', departments: e.target.value.split(/[\s,;]+/).map((x) => x.trim().toUpperCase()).filter((x) => /^(\d{2,3}|2A|2B)$/.test(x)) })} />
-                    <span className="v-help">Numéros séparés par des virgules.</span>
-                  </div>
-                )}
+                {v.zone.mode === 'departements' && (() => {
+                  const deps = v.zone.departments ?? [];
+                  return (
+                    <div className="v-field">
+                      <label htmlFor="wz-dep">Ajouter un département</label>
+                      <select id="wz-dep" className="v-select" value="" onChange={(e) => {
+                        const d = e.target.value;
+                        if (d && !deps.includes(d)) setZone({ mode: 'departements', departments: [...deps, d] });
+                      }}>
+                        <option value="">Choisir dans la liste…</option>
+                        {ALL_DEPARTMENTS.filter((d) => !deps.includes(d)).map((d) => <option key={d} value={d}>{d} — {DEPARTMENT_NAMES[d] ?? d}</option>)}
+                      </select>
+                      {deps.length ? (
+                        <ul className="v-row" style={{ listStyle: 'none', padding: 0, margin: '6px 0 0', flexWrap: 'wrap', gap: 6 }} aria-label="Départements choisis">
+                          {deps.map((d) => (
+                            <li key={d}>
+                              <Button size="sm" variant="ghost" aria-label={`Retirer ${d} ${DEPARTMENT_NAMES[d] ?? ''}`} onClick={() => setZone({ mode: 'departements', departments: deps.filter((x) => x !== d) })}>
+                                {d} — {DEPARTMENT_NAMES[d] ?? d} ✕
+                              </Button>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : <span className="v-help">Aucun département choisi : la campagne ne peut pas être enregistrée.</span>}
+                    </div>
+                  );
+                })()}
               </>
             )
           )}

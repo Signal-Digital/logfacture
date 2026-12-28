@@ -15,6 +15,7 @@ import { logEvent } from './audit';
 import { BusinessError, assert } from './context';
 import { buildClientSnapshot, convertToClient, type ClientSnapshot } from './companies';
 import {
+  applyVatRegime,
   checkBeforeIssue,
   legalMentions,
   loadLines,
@@ -157,7 +158,7 @@ export async function createQuote(db: Db, input: QuoteHeaderInput & { company_id
       const opps = await t.all<{ id: number }>("SELECT id FROM opportunities WHERE company_id = ? AND status = 'open' AND archived_at IS NULL", [input.company_id]);
       if (opps.length === 1) input = { ...input, opportunity_id: opps[0].id };
     }
-    const lines = input.lines ?? [];
+    const lines = applyVatRegime(input.lines ?? [], s.vat.regime);
     const totals = computeTotals(lines, { type: input.global_discount_type ?? 'none', value: input.global_discount_value ?? 0 });
     const r = await t.run(
       `INSERT INTO quotes (uuid, number, company_id, contact_id, opportunity_id, project_id, title, issue_date, validity_date,
@@ -203,14 +204,18 @@ export async function saveQuoteDraft(db: Db, id: number, header: QuoteHeaderInpu
     if (q.status !== 'brouillon') throw new BusinessError('Ce devis n\'est plus un brouillon : créez une nouvelle version pour le modifier.');
     const keys = HEADER_FIELDS.filter((k) => k in header);
     const merged: any = { ...q, ...header };
-    const currentLines = lines ?? (await loadLines(t, 'quote_lines', 'quote_id', id));
+    const regime = (await getAllSettings(t)).vat.regime;
+    const stored = lines ? null : await loadLines(t, 'quote_lines', 'quote_id', id);
+    const currentLines = applyVatRegime(lines ?? stored!, regime);
+    // Brouillon saisi avant le passage en franchise : les taux sont remis à 0 % à l'enregistrement.
+    if (!lines && stored!.some((l, i) => l.vat_rate_bp !== currentLines[i].vat_rate_bp)) lines = currentLines;
     const totals = computeTotals(currentLines, { type: merged.global_discount_type, value: merged.global_discount_value });
     depositAmount(totals.total_ttc_cents, merged.deposit_type, merged.deposit_value); // valide l'acompte
     const sets = [...keys.map((k) => `${k} = ?`), 'total_ht_cents = ?', 'total_vat_cents = ?', 'total_ttc_cents = ?', "updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')"];
     await t.run(`UPDATE quotes SET ${sets.join(', ')} WHERE id = ?`, [
       ...keys.map((k) => (header as any)[k] ?? null), totals.total_ht_cents, totals.total_vat_cents, totals.total_ttc_cents, id,
     ]);
-    if (lines) await saveLines(t, 'quote_lines', 'quote_id', id, lines);
+    if (lines) await saveLines(t, 'quote_lines', 'quote_id', id, currentLines);
   });
 }
 

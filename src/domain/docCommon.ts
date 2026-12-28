@@ -35,6 +35,17 @@ export function emptyLine(vatRateBp: number): DocLine {
   return { kind: 'item', designation: '', description: '', quantity_milli: 1000, unit: 'forfait', unit_price_cents: 0, discount_type: 'none', discount_value: 0, vat_rate_bp: vatRateBp, is_recurring: 0 };
 }
 
+/**
+ * Régime de TVA appliqué aux lignes d'un document en préparation : en franchise
+ * en base, toute prestation est à 0 % (art. 293 B du CGI), quel que soit le taux
+ * mémorisé dans le catalogue ou saisi avant la configuration du régime. Les
+ * documents finalisés ne passent jamais par ici.
+ */
+export function applyVatRegime<T extends { kind?: string | null; vat_rate_bp: number }>(lines: T[], regime: string | null | undefined): T[] {
+  if (regime !== 'franchise') return lines;
+  return lines.map((l) => (!l.kind || l.kind === 'item') && l.vat_rate_bp !== 0 ? { ...l, vat_rate_bp: 0 } : l);
+}
+
 export function normalizeLines(lines: DocLine[]): DocLine[] {
   return lines.map((l, i) => ({
     kind: l.kind ?? 'item',

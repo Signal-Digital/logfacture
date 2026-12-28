@@ -49,6 +49,8 @@ export interface Activity {
   invoice_id: number | null;
   due_at: string | null;
   duration_min: number | null;
+  meeting_mode?: 'visio' | 'physique' | 'telephone' | null;
+  location?: string | null;
   priority: Priority;
   status: ActivityStatus;
   done_at: string | null;
@@ -68,7 +70,7 @@ export interface ActivityRow extends Activity {
 
 export type ActivityInput = Partial<Omit<Activity, 'id' | 'created_at' | 'updated_at' | 'done_at' | 'reminded_at'>> & { type: ActivityType; title: string };
 
-const FIELDS = ['type', 'title', 'notes', 'company_id', 'contact_id', 'opportunity_id', 'project_id', 'quote_id', 'invoice_id', 'due_at', 'duration_min', 'priority', 'status', 'remind_at', 'position'] as const;
+const FIELDS = ['type', 'title', 'notes', 'company_id', 'contact_id', 'opportunity_id', 'project_id', 'quote_id', 'invoice_id', 'due_at', 'duration_min', 'meeting_mode', 'location', 'priority', 'status', 'remind_at', 'position'] as const;
 
 function validate(input: Partial<ActivityInput>) {
   if ('title' in input) assert(String(input.title ?? '').trim(), "L'intitulé est obligatoire.");
