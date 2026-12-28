@@ -1,4 +1,4 @@
-name: Windows et Mac — tests et installateurs (V2 : Signal Desk Dev isolé)
+name: "Windows et Mac — tests et installateurs (V2 : Signal Desk Dev isolé)"
 
 on:
   push:
