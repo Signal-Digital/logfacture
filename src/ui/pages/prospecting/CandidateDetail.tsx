@@ -106,7 +106,7 @@ export function CandidateDetailPage() {
       <div className="grid-3" style={{ alignItems: 'start' }}>
         <div className="col" style={{ gap: 16 }}>
           <Card title="Entreprise">
-            <dl className="col small" style={{ gap: 6, margin: 0 }}>
+            <div className="col small" style={{ gap: 6, margin: 0 }}>
               <div><span className="muted">Raison sociale : </span>{c.name}</div>
               {c.enseigne && <div><span className="muted">Enseigne : </span>{c.enseigne}</div>}
               <div><span className="muted">SIREN : </span>{c.siren} {c.source_ref && <a href="#" onClick={(e) => { e.preventDefault(); platform.openUrl(c.source_ref!); }}>annuaire <ExternalLink size={11} /></a>}</div>
@@ -116,7 +116,7 @@ export function CandidateDetailPage() {
               <div><span className="muted">Adresse : </span>{c.address}</div>
               {data.executives.length > 0 && <div><span className="muted">Dirigeant(s) : </span>{data.executives.map((e) => `${e.first_name} ${e.last_name}${e.role ? ` (${e.role})` : ''}`).join(', ')}</div>}
               <div className="tiny muted">Source : {c.source}, détectée le {formatDate(c.found_at)}{c.purge_after ? ` — conservée jusqu'au ${formatDate(c.purge_after)} si non convertie` : ''}</div>
-            </dl>
+            </div>
           </Card>
           <Card title="Site et coordonnées" actions={<Button size="sm" variant="ghost" onClick={() => setContactEdit(true)}>Modifier</Button>}>
             <div className="col small" style={{ gap: 6 }}>

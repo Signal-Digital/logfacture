@@ -103,7 +103,7 @@ function SendingBudgetLine() {
 const listToText = (l: (string | number)[]) => l.join(', ');
 const textToList = (t: string) => t.split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean);
 
-function SettingsTab() {
+export function SettingsTab() {
   const { settings, ctx, run, reloadSettings } = useApp();
   const [v, setV] = useState<ProspectingSettings>(settings.prospecting);
   const [deps, setDeps] = useState(listToText(settings.prospecting.departments));
@@ -394,7 +394,7 @@ function clamp(n: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, Math.round(n)));
 }
 
-function RgpdTab() {
+export function RgpdTab() {
   const { ctx, run, confirm, toast, settings } = useApp();
   const [kind, setKind] = useState<OptoutKind>('email');
   const [value, setValue] = useState('');
@@ -494,7 +494,7 @@ function RgpdTab() {
   );
 }
 
-function JournalTab() {
+export function JournalTab() {
   const { ctx, run, confirm, settings } = useApp();
   const { data, loading } = useData((c) => listHttpLog(c.db), []);
   const days = settings.prospecting.http_log_days;
@@ -532,7 +532,7 @@ function JournalTab() {
 }
 
 /** Repartir de zéro : efface les résultats de l'agent (pas le CRM ni la liste d'opposition), après une sauvegarde de sécurité. */
-function ResetAgentCard() {
+export function ResetAgentCard() {
   const { ctx, run, confirm, platform, toast, invalidate } = useApp();
   const { data: p } = useData((c) => agentResetPreview(c.db), []);
   if (!p) return null;

@@ -67,7 +67,7 @@ export function TodayPage() {
                 {g.money ? formatEuro(g.done) : g.done}
                 <span className="goal-target"> / {g.money ? formatEuro(g.target) : g.target}</span>
               </div>
-              <Progress value={pct} />
+              <Progress value={pct} label={`${g.label} · ${g.period}`} />
               <div className="goal-foot">{g.reached ? <><Check size={14} /> Objectif atteint</> : `${Math.round(pct)} %`}</div>
             </div>
           );

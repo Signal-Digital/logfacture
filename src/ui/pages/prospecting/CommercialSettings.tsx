@@ -46,16 +46,16 @@ export function CommercialSettingsCard() {
           {v.offers.map((o, i) => (
             <div key={i} className="col" style={{ gap: 6, padding: '10px 0', borderBottom: '1px solid var(--border)' }}>
               <div className="row wrap">
-                <input className="input" style={{ maxWidth: 240 }} value={o.label} placeholder="Nom de l'offre" onChange={(e) => setOffer(i, { label: e.target.value })} />
-                <select className="input" style={{ maxWidth: 200 }} value={o.family} onChange={(e) => setOffer(i, { family: e.target.value as CommercialOffer['family'] })}>
+                <input className="input" style={{ maxWidth: 240 }} aria-label="Nom de l'offre" value={o.label} placeholder="Nom de l'offre" onChange={(e) => setOffer(i, { label: e.target.value })} />
+                <select className="input" style={{ maxWidth: 200 }} aria-label="Type de clientèle de l'offre" value={o.family} onChange={(e) => setOffer(i, { family: e.target.value as CommercialOffer['family'] })}>
                   <option value="direct">Clients directs</option>
                   <option value="partenaire">Partenaires</option>
                 </select>
-                <input className="input" style={{ maxWidth: 150 }} type="number" min={0} value={o.price_from_eur ?? ''} placeholder="À partir de (€)" onChange={(e) => setOffer(i, { price_from_eur: e.target.value ? Number(e.target.value) : null })} />
+                <input className="input" style={{ maxWidth: 150 }} type="number" min={0} aria-label="Prix à partir de (€)" value={o.price_from_eur ?? ''} placeholder="À partir de (€)" onChange={(e) => setOffer(i, { price_from_eur: e.target.value ? Number(e.target.value) : null })} />
                 <Checkbox checked={o.validated} onChange={(b) => setOffer(i, { validated: b })} label="Validée (citable)" />
                 <Button size="sm" variant="ghost" icon={Trash2} aria-label="Retirer" onClick={() => set({ offers: v.offers.filter((_, n) => n !== i) })} />
               </div>
-              <input className="input" value={o.summary} placeholder="Phrase reprise dans les messages : « Je propose … »" onChange={(e) => setOffer(i, { summary: e.target.value })} />
+              <input className="input" aria-label="Phrase reprise dans les messages" value={o.summary} placeholder="Phrase reprise dans les messages : « Je propose … »" onChange={(e) => setOffer(i, { summary: e.target.value })} />
             </div>
           ))}
         </div>
@@ -65,8 +65,8 @@ export function CommercialSettingsCard() {
           {v.references.map((r, i) => (
             <div key={i} className="col" style={{ gap: 6, padding: '10px 0', borderBottom: '1px solid var(--border)' }}>
               <div className="row wrap">
-                <input className="input" style={{ maxWidth: 260 }} value={r.label} placeholder="Projet ou client (ex. le site de la boulangerie Dupont)" onChange={(e) => setRef(i, { label: e.target.value })} />
-                <select className="input" style={{ maxWidth: 200 }} value={r.family} onChange={(e) => setRef(i, { family: e.target.value as CommercialReference['family'] })}>
+                <input className="input" style={{ maxWidth: 260 }} aria-label="Projet ou client de référence" value={r.label} placeholder="Projet ou client (ex. le site de la boulangerie Dupont)" onChange={(e) => setRef(i, { label: e.target.value })} />
+                <select className="input" style={{ maxWidth: 200 }} aria-label="Type de clientèle de la référence" value={r.family} onChange={(e) => setRef(i, { family: e.target.value as CommercialReference['family'] })}>
                   <option value="tous">Toutes les campagnes</option>
                   <option value="direct">Clients directs</option>
                   <option value="partenaire">Partenaires</option>

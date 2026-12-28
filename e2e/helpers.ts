@@ -8,16 +8,20 @@ export const REFERENCE_NOW = new Date('2026-12-23T10:00:00');
  * Ouvre Signal Desk en mode démonstration avec le jeu de données fictif de
  * référence. Option `fakeServices` : services connectés SIMULÉS (aucune connexion).
  */
-export async function openWithReferenceData(page: Page, opts: { fakeServices?: boolean } = {}): Promise<ReferenceDataset> {
+export async function openWithReferenceData(page: Page, opts: { fakeServices?: boolean; theme?: 'clair' | 'sombre' } = {}): Promise<ReferenceDataset> {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   // Aucune requête hors du serveur local de développement.
   await page.route(/^(?!http:\/\/127\.0\.0\.1:1420\/)(?!data:)(?!blob:).*/, (route) => route.abort());
   await page.clock.setFixedTime(REFERENCE_NOW);
-  await page.addInitScript((fake) => {
+  await page.addInitScript(({ fake, theme }) => {
     (window as any).__signalDeskDemoSeed = async (ctx: any) => {
       const { seedReferenceDataset } = await import('/tests/fixtures/reference-dataset.ts' as string);
       const ref = await seedReferenceDataset(ctx.db);
+      if (theme) {
+        const { patchSetting } = await import('/src/domain/settings.ts' as string);
+        await patchSetting(ctx.db, 'appearance', { theme });
+      }
       if (fake) {
         const { fakeServices } = await import('/tests/fakeServices.ts' as string);
         const svc = fakeServices();
@@ -26,9 +30,9 @@ export async function openWithReferenceData(page: Page, opts: { fakeServices?: b
       }
       return ref;
     };
-  }, !!opts.fakeServices);
+  }, { fake: !!opts.fakeServices, theme: opts.theme ?? null });
   await page.goto('/#/');
-  await expect(page.locator('.topbar')).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator('header.v-top')).toBeVisible({ timeout: 30_000 });
   expect(errors, 'erreurs JavaScript').toEqual([]);
   return page.evaluate(() => (window as any).__signalDeskDemoData);
 }

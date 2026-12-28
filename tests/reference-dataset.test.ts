@@ -30,7 +30,7 @@ describe('jeu de données de référence (fictif)', () => {
     expect(sent!.n).toBe(0);
   });
 
-  it('fictif uniquement : noms « Exemple », adresses en .exemple ou exemple-*.fr, SIREN fictifs', async () => {
+  it('fictif uniquement : noms « Exemple », adresses en .invalid (pilote : exemple-*.fr, réécrites en .invalid au chargement de démonstration), SIREN fictifs', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date(PILOT_NOW));
     const ctx = await newCtx();
@@ -39,7 +39,7 @@ describe('jeu de données de référence (fictif)', () => {
     expect(companies.length).toBeGreaterThanOrEqual(3);
     for (const c of companies) {
       expect(c.name).toMatch(/Exemple/);
-      if (c.email) expect(c.email).toMatch(/\.exemple$|@[a-z-]*exemple[a-z-]*\.fr$/);
+      if (c.email) expect(c.email).toMatch(/\.invalid$|@[a-z-]*exemple[a-z-]*\.fr$/);
       if (c.siren) expect(c.siren).toMatch(/^9{8}\d$|^9000000\d\d$/);
     }
     const cands = await ctx.db.all<{ name: string; siren: string; email: string | null }>('SELECT name, siren, email FROM prospect_candidates');

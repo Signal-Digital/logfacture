@@ -171,7 +171,7 @@ function LedgerCard() {
     <Card
       title={<span className="row"><BookOpen size={17} /> Livre des recettes</span>}
       actions={<div className="row" style={{ gap: 6 }}>
-        <select className="input" value={year} onChange={(e) => setYear(Number(e.target.value))} style={{ width: 'auto' }}>
+        <select className="input" aria-label="Année" value={year} onChange={(e) => setYear(Number(e.target.value))} style={{ width: 'auto' }}>
           {(years ?? [year]).map((y) => <option key={y} value={y}>{y}</option>)}
         </select>
         <Button size="sm" icon={FileText} onClick={() => save('pdf')}>PDF</Button>

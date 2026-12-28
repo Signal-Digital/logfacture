@@ -2,9 +2,11 @@
  * Démarrage : plateforme, base de données (migrations + données initiales),
  * verrouillage éventuel, routes et tâches de fond locales.
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+const SignatureScreenLazy = lazy(async () => ({ default: (await import('./pages/SignatureScreen')).SignatureScreen }));
+const SignatureScreen = () => <Suspense fallback={<div className="loading-screen">Chargement…</div>}><SignatureScreenLazy /></Suspense>;
 import { backgroundTasksDisabled } from '@/platform/channel';
-import { createHashRouter, Navigate, RouterProvider } from 'react-router-dom';
+import { createHashRouter, RouterProvider } from 'react-router-dom';
 import { initPlatform, type Platform } from '@/platform';
 import { initDatabase } from '@/domain/seed';
 import { getAllSettings, patchSetting, type AllSettings } from '@/domain/settings';
@@ -14,32 +16,10 @@ import { runRecurring } from '@/domain/contracts';
 import { unlock } from '@/domain/security';
 import { logEvent } from '@/domain/audit';
 import { AppProvider, useApp } from './core/app';
-import { Layout } from './Layout';
-import { Dashboard } from './pages/Dashboard';
-import { CompaniesPage } from './pages/Companies';
-import { CompanyDetail } from './pages/CompanyDetail';
-import { AgentPage } from './pages/prospecting/AgentPage';
-import { TodayPage } from './pages/Today';
-import { MicroPage } from './pages/MicroPage';
-import { SignaturesPage } from './pages/Signatures';
-import { ContractBuilderPage } from './pages/ContractBuilder';
-import { CandidateDetailPage } from './pages/prospecting/CandidateDetail';
+import { Shell as AppShell } from './shell/Shell';
+import { moduleRoutes } from './shell/routes';
 import { agentRunner, autoRunDue } from '@/domain/prospecting/runner';
 import { inboxStatus, syncInbox } from '@/domain/prospecting/inbox';
-import { PipelinePage } from './pages/Pipeline';
-import { ActivitiesPage } from './pages/Activities';
-import { QuotesPage, QuoteNew, QuoteDetail } from './pages/Quotes';
-import { InvoicesPage, InvoiceNew, InvoiceDetail } from './pages/Invoices';
-import { PaymentsPage } from './pages/Payments';
-import { CatalogPage } from './pages/Catalog';
-import { ProjectsPage, ProjectDetail } from './pages/Projects';
-import { ContractsPage } from './pages/Contracts';
-import { DocumentsPage } from './pages/Documents';
-import { TemplatesPage } from './pages/Templates';
-import { TemplateDesigner } from './pages/TemplateDesigner';
-import { ReportsPage } from './pages/Reports';
-import { SettingsPage } from './pages/Settings';
-import { SignatureScreen } from './pages/SignatureScreen';
 import logoUrl from '../../assets/logo.svg';
 
 function applyTheme(theme: AllSettings['appearance']['theme']) {
@@ -248,7 +228,7 @@ function signatureRouter() {
 let routerLockRef: { lock: () => void; canLock: boolean } = { lock: () => undefined, canLock: false };
 
 function LayoutWithLock() {
-  return <Layout onLock={() => routerLockRef.lock()} canLock={routerLockRef.canLock} />;
+  return <AppShell onLock={() => routerLockRef.lock()} canLock={routerLockRef.canLock} />;
 }
 
 function getRouter(lock: () => void, canLock: boolean) {
@@ -259,40 +239,7 @@ function getRouter(lock: () => void, canLock: boolean) {
     {
       path: '/',
       element: <LayoutWithLock />,
-      children: [
-        { index: true, element: <TodayPage /> },
-        { path: 'tableau-de-bord', element: <Dashboard /> },
-        { path: 'micro-entreprise', element: <MicroPage /> },
-        { path: 'signatures', element: <SignaturesPage /> },
-        { path: 'signatures/nouveau', element: <ContractBuilderPage /> },
-        { path: 'prospects', element: <CompaniesPage kind="prospect" /> },
-        { path: 'entreprises', element: <CompaniesPage /> },
-        { path: 'entreprises/:id', element: <CompanyDetail /> },
-        { path: 'contacts', element: <Navigate to="/entreprises?onglet=contacts" replace /> },
-        { path: 'clients', element: <CompaniesPage kind="client" /> },
-        { path: 'pipeline', element: <PipelinePage /> },
-        { path: 'agent', element: <AgentPage /> },
-        { path: 'agent/prospects/:id', element: <CandidateDetailPage /> },
-        { path: 'activites', element: <ActivitiesPage /> },
-        { path: 'devis', element: <QuotesPage /> },
-        { path: 'devis/nouveau', element: <QuoteNew /> },
-        { path: 'devis/:id', element: <QuoteDetail /> },
-        { path: 'factures', element: <InvoicesPage /> },
-        { path: 'factures/nouvelle', element: <InvoiceNew /> },
-        { path: 'factures/:id', element: <InvoiceDetail /> },
-        { path: 'paiements', element: <PaymentsPage /> },
-        { path: 'catalogue', element: <CatalogPage /> },
-        { path: 'projets', element: <ProjectsPage /> },
-        { path: 'projets/:id', element: <ProjectDetail /> },
-        { path: 'contrats', element: <ContractsPage /> },
-        { path: 'documents', element: <DocumentsPage /> },
-        { path: 'modeles', element: <TemplatesPage /> },
-        { path: 'modeles/:id', element: <TemplateDesigner /> },
-        { path: 'rapports', element: <ReportsPage /> },
-        { path: 'parametres', element: <SettingsPage /> },
-        { path: 'parametres/:section', element: <SettingsPage /> },
-        { path: '*', element: <Navigate to="/" replace /> },
-      ],
+      children: moduleRoutes(),
     },
   ]);
   return router;

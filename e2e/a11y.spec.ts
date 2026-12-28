@@ -28,14 +28,31 @@ const SCREENS: [string, (r: any) => string][] = [
   ['agent-campagnes', (r) => `/#/agent?onglet=campagnes&campagne=${r.pilot.direct}`],
   ['agent-prospect', (r) => `/#/agent/prospects/${r.pilot.ids.D1}`],
   ['parametres', () => '/#/parametres'],
+  // Écrans et vues de la V2 (seuil : zéro violation critique ou sérieuse).
+  ['v2-accueil', () => '/#/accueil'],
+  ['v2-objectifs', () => '/#/objectifs'],
+  ['v2-messagerie', () => '/#/messagerie'],
+  ['v2-clients', () => '/#/clients'],
+  ['v2-finances-rapports', () => '/#/finances/rapports'],
+  ['v2-parametres-prospection', () => '/#/parametres/prospection'],
+  ['v2-parametres-diagnostics', () => '/#/parametres/diagnostics'],
+  ['v2-palette', () => '/#/accueil?palette=1'],
 ];
+const THEMES = ['clair', 'sombre'] as const;
 
 test.describe('accessibilité (axe-core, seuil : aucune nouvelle violation critique ou sérieuse)', () => {
-  for (const [name, url] of SCREENS) {
+  for (const theme of THEMES) for (const [screen, url] of SCREENS) {
+    const name = theme === 'clair' ? screen : `${screen}@sombre`;
     test(`écran ${name}`, async ({ page }) => {
-      const ref = await openWithReferenceData(page);
+      const ref = await openWithReferenceData(page, { theme });
       await page.goto(url(ref));
       await page.waitForLoadState('networkidle');
+      if (screen === 'v2-palette') {
+        await page.getByRole('button', { name: /Rechercher, aller à, créer/ }).click();
+        await page.getByRole('combobox', { name: 'Rechercher ou lancer une commande' }).fill('exemple');
+        await expect(page.getByRole('option').first()).toBeVisible();
+      }
+      await expect(page.locator('html')).toHaveAttribute('data-theme', theme === 'sombre' ? 'dark' : 'light');
       await page.waitForTimeout(300);
       const res = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
       const counts: Record<string, number> = {};

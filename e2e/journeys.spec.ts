@@ -33,7 +33,7 @@ test.describe('parcours de référence (0.13, données fictives)', () => {
     await expect(page.getByText('Accepté').first()).toBeVisible();
     await page.getByRole('button', { name: 'Facturer' }).click();
     await page.getByRole('dialog').getByRole('button', { name: 'Créer le brouillon' }).click();
-    await page.waitForURL(/#\/factures\/\d+$/);
+    await page.waitForURL(/factures\/\d+$/);
     const invoiceId = Number(new URL(page.url()).hash.split('/').pop());
     await page.getByRole('button', { name: 'Émettre' }).click();
     await page.getByRole('dialog').getByRole('button', { name: 'Émettre' }).click();

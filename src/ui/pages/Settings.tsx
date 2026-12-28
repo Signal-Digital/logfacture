@@ -107,7 +107,7 @@ function SaveBar({ dirty, onSave }: { dirty: boolean; onSave: () => void }) {
   );
 }
 
-function CompanySection() {
+export function CompanySection() {
   const { value: c, set, save, dirty } = useSection('company');
   const { ctx, platform, run, settings } = useApp();
   const issues = checkAdministrativeSetup({ ...settings, company: c });
@@ -169,7 +169,7 @@ function CompanySection() {
   );
 }
 
-function VatSection() {
+export function VatSection() {
   const { value: v, set, save, dirty } = useSection('vat');
   const [newRate, setNewRate] = useState('');
   return (
@@ -213,7 +213,7 @@ function VatSection() {
   );
 }
 
-function PaymentSection() {
+export function PaymentSection() {
   const { value: p, set, save, dirty } = useSection('payment');
   const ibanError = p.iban ? validateIban(p.iban) : null;
   return (
@@ -243,7 +243,7 @@ function PaymentSection() {
   );
 }
 
-function NumberingSection() {
+export function NumberingSection() {
   const { value: n, set, save, dirty } = useSection('numbering');
   const t = today();
   const ex = (f: string) => { try { return fmtDocNumber(f, 1, t, n.min_digits); } catch { return '—'; } };
@@ -264,7 +264,7 @@ function NumberingSection() {
   );
 }
 
-function QuoteSection() {
+export function QuoteSection() {
   const { value: q, set, save, dirty } = useSection('quotes');
   const legal = useSection('legal');
   return (
@@ -290,7 +290,7 @@ function QuoteSection() {
   );
 }
 
-function PipelineSection() {
+export function PipelineSection() {
   const { ctx, run, confirm } = useApp();
   const { data: stages } = useData((c) => listStages(c.db));
   const [edit, setEdit] = useState<Partial<Stage> | null>(null);
@@ -336,7 +336,7 @@ function PipelineSection() {
   );
 }
 
-function ProjectsSection() {
+export function ProjectsSection() {
   const { ctx, run, confirm } = useApp();
   const { data: statuses } = useData((c) => listProjectStatuses(c.db));
   const { data: templates } = useData((c) => listProjectTemplates(c.db));
@@ -390,7 +390,7 @@ function ProjectsSection() {
   );
 }
 
-function AutomationSection() {
+export function AutomationSection() {
   const { value: a, set, save, dirty } = useSection('automation');
   return (
     <Card title="Automatisations locales">
@@ -411,7 +411,7 @@ function AutomationSection() {
   );
 }
 
-function EmailSection() {
+export function EmailSection() {
   const { value: e, set, save, dirty } = useSection('email');
   const nav = useNavigate();
   return (
@@ -426,7 +426,7 @@ function EmailSection() {
   );
 }
 
-function BackupSection() {
+export function BackupSection() {
   const { platform, ctx, run, confirm, toast, settings } = useApp();
   const { value: b, set, save, dirty } = useSection('backup');
   const dir = b.directory || platform.info.default_backup_dir;
@@ -578,7 +578,7 @@ function BackupSection() {
   );
 }
 
-function SecuritySection() {
+export function SecuritySection() {
   const { ctx, run, reloadSettings } = useApp();
   const { data: hasPw, reload } = useData((c) => isPasswordSet(c.db));
   const [cur, setCur] = useState('');
@@ -607,7 +607,7 @@ function SecuritySection() {
         <div className="col">
           <div className="row">
             <span className="small">Verrouiller après</span>
-            <select className="input sm" style={{ width: 180 }} value={s.auto_lock_minutes} disabled={!hasPw} onChange={(e) => set({ auto_lock_minutes: Number(e.target.value) })}>
+            <select className="input sm" aria-label="Verrouiller après" style={{ width: 180 }} value={s.auto_lock_minutes} disabled={!hasPw} onChange={(e) => set({ auto_lock_minutes: Number(e.target.value) })}>
               <option value={0}>Jamais</option><option value={5}>5 minutes</option><option value={10}>10 minutes</option><option value={15}>15 minutes</option><option value={30}>30 minutes</option><option value={60}>1 heure</option>
             </select>
             <span className="small">d'inactivité</span>
@@ -630,7 +630,7 @@ function SecuritySection() {
   );
 }
 
-function AppearanceSection() {
+export function AppearanceSection() {
   const { value: a, set, save, dirty } = useSection('appearance');
   return (
     <Card title="Apparence">
@@ -642,7 +642,7 @@ function AppearanceSection() {
   );
 }
 
-function HelpSection() {
+export function HelpSection() {
   const { platform } = useApp();
   return (
     <div className="col" style={{ gap: 16 }}>

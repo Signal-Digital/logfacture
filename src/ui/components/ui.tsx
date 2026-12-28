@@ -1,5 +1,5 @@
 /** Composants d'interface de base. */
-import { useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import { AlertTriangle, CheckCircle2, Info, X, XCircle, type LucideIcon } from 'lucide-react';
 
 type BtnVariant = 'default' | 'primary' | 'accent' | 'danger' | 'ghost';
@@ -44,9 +44,19 @@ export function Button({
 }
 
 export function Field({ label, required, help, error, children, className = '' }: { label?: ReactNode; required?: boolean; help?: ReactNode; error?: string | null; children: ReactNode; className?: string }) {
+  // Accessibilité (V2) : le libellé est relié aux champs qu'il décrit et qui n'ont pas déjà un nom accessible.
+  const labelId = useId();
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!label || !box.current) return;
+    for (const el of Array.from(box.current.querySelectorAll<HTMLElement>('input:not([type="hidden"]), select, textarea'))) {
+      const labelled = el.hasAttribute('aria-label') || (el.getAttribute('aria-labelledby') ?? '') !== '' || (el.id && box.current.ownerDocument.querySelector(`label[for="${CSS.escape(el.id)}"]`)) || el.closest('label');
+      if (!labelled) el.setAttribute('aria-labelledby', labelId);
+    }
+  });
   return (
-    <div className={`field ${className}`}>
-      {label && <label className={required ? 'req' : ''}>{label}</label>}
+    <div className={`field ${className}`} ref={box}>
+      {label && <label id={labelId} className={required ? 'req' : ''}>{label}</label>}
       {children}
       {error ? <span className="error">{error}</span> : help ? <span className="help">{help}</span> : null}
     </div>
@@ -238,9 +248,9 @@ export function Avatar({ name, size }: { name: string; size?: 'lg' }) {
   return <div className={`avatar ${size ?? ''}`}>{initials(name)}</div>;
 }
 
-export function Progress({ value }: { value: number }) {
+export function Progress({ value, label = 'Progression' }: { value: number; label?: string }) {
   return (
-    <div className="progress" role="progressbar" aria-valuenow={Math.round(value)} aria-valuemin={0} aria-valuemax={100}>
+    <div className="progress" role="progressbar" aria-label={label} aria-valuenow={Math.round(value)} aria-valuemin={0} aria-valuemax={100}>
       <div style={{ width: `${Math.max(0, Math.min(100, value))}%` }} />
     </div>
   );

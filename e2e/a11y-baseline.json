@@ -1,48 +1,40 @@
 {
-  "tableau-de-bord": {
-    "color-contrast": 3,
-    "label-content-name-mismatch": 2
-  },
-  "entreprises": {
-    "color-contrast": 12,
-    "label-content-name-mismatch": 2
-  },
-  "pipeline": {
-    "color-contrast": 4,
-    "label-content-name-mismatch": 2
-  },
-  "devis": {
-    "color-contrast": 7,
-    "label-content-name-mismatch": 2
-  },
-  "devis-detail": {
-    "color-contrast": 13,
-    "label-content-name-mismatch": 2
-  },
-  "factures": {
-    "color-contrast": 5,
-    "label-content-name-mismatch": 2
-  },
-  "facture-detail": {
-    "color-contrast": 12,
-    "label-content-name-mismatch": 2
-  },
-  "paiements": {
-    "color-contrast": 5,
-    "label-content-name-mismatch": 2
-  },
-  "agent-campagnes": {
-    "color-contrast": 9,
-    "label-content-name-mismatch": 2
-  },
-  "agent-prospect": {
-    "color-contrast": 17,
-    "definition-list": 1,
-    "label-content-name-mismatch": 2
-  },
-  "parametres": {
-    "color-contrast": 3,
-    "label-content-name-mismatch": 2,
-    "label": 16
-  }
+  "tableau-de-bord": {},
+  "entreprises": {},
+  "pipeline": {},
+  "devis": {},
+  "devis-detail": {},
+  "factures": {},
+  "facture-detail": {},
+  "paiements": {},
+  "agent-campagnes": {},
+  "agent-prospect": {},
+  "parametres": {},
+  "v2-accueil": {},
+  "v2-objectifs": {},
+  "v2-messagerie": {},
+  "v2-clients": {},
+  "v2-finances-rapports": {},
+  "v2-parametres-prospection": {},
+  "v2-parametres-diagnostics": {},
+  "v2-palette": {},
+  "tableau-de-bord@sombre": {},
+  "entreprises@sombre": {},
+  "pipeline@sombre": {},
+  "devis@sombre": {},
+  "devis-detail@sombre": {},
+  "factures@sombre": {},
+  "facture-detail@sombre": {},
+  "paiements@sombre": {},
+  "agent-campagnes@sombre": {},
+  "agent-prospect@sombre": {},
+  "parametres@sombre": {},
+  "v2-accueil@sombre": {},
+  "v2-objectifs@sombre": {},
+  "v2-messagerie@sombre": {},
+  "v2-clients@sombre": {},
+  "v2-finances-rapports@sombre": {},
+  "v2-parametres-prospection@sombre": {},
+  "v2-parametres-diagnostics@sombre": {},
+  "v2-palette@sombre": {}
 }
