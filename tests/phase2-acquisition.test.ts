@@ -474,7 +474,7 @@ describe('migration 13', () => {
     await db.run("INSERT INTO prospecting_optout (kind, value, reason) VALUES ('email', 'stop@exemple.fr', 'Réponse STOP')");
     const calls: [number, number][] = [];
     await initDatabase(db, { beforeMigrate: async (from, to) => { calls.push([from, to]); } });
-    expect(calls).toEqual([[12, 14]]);
+    expect(calls).toEqual([[12, migrations[migrations.length - 1].version]]); // V2 : cible = dernière migration (14 en 0.13)
     const c = (await db.get<any>('SELECT * FROM prospect_candidates WHERE id = ?', [cid]))!;
     expect(c).toMatchObject({ name: 'Boulangerie Ancienne', status: 'qualifie', score: 72, campaign_id: null, family: null, score_v2: null });
     expect((await db.get<any>('SELECT campaign_id, body FROM outreach_drafts'))).toEqual({ campaign_id: null, body: 'Texte' });

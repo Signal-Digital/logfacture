@@ -1018,6 +1018,191 @@ CREATE TABLE IF NOT EXISTS meeting_qualifications (
 );
 `,
   },
+  {
+    version: 15,
+    name: 'V2 socle : modèle unifié (relation, opportunités, rendez-vous, interactions) et tables des nouveaux modules',
+    // Lot 1 de la V2 : AJOUTS UNIQUEMENT. Aucune colonne supprimée ni renommée,
+    // aucune ligne existante modifiée (les nouvelles colonnes valent NULL et sont
+    // déduites à la lecture : relation = kind, montant connu = montant > 0).
+    sql: `
+ALTER TABLE companies ADD COLUMN relationship_status TEXT CHECK (relationship_status IS NULL OR relationship_status IN ('prospect','client','ancien_client','partenaire'));
+ALTER TABLE companies ADD COLUMN do_not_contact INTEGER;
+
+ALTER TABLE opportunities ADD COLUMN amount_known INTEGER;
+ALTER TABLE opportunities ADD COLUMN source_campaign_id INTEGER REFERENCES campaigns(id) ON DELETE SET NULL;
+ALTER TABLE opportunities ADD COLUMN candidate_id INTEGER REFERENCES prospect_candidates(id) ON DELETE SET NULL;
+ALTER TABLE opportunities ADD COLUMN need TEXT;
+CREATE INDEX IF NOT EXISTS idx_opp_candidate ON opportunities(candidate_id);
+
+ALTER TABLE meeting_qualifications ADD COLUMN opportunity_id INTEGER REFERENCES opportunities(id) ON DELETE SET NULL;
+
+ALTER TABLE activities ADD COLUMN meeting_mode TEXT CHECK (meeting_mode IS NULL OR meeting_mode IN ('visio','physique','telephone'));
+ALTER TABLE activities ADD COLUMN location TEXT;
+ALTER TABLE activities ADD COLUMN parent_id INTEGER REFERENCES activities(id) ON DELETE CASCADE;
+ALTER TABLE activities ADD COLUMN estimate_minutes INTEGER;
+ALTER TABLE activities ADD COLUMN category TEXT CHECK (category IS NULL OR category IN ('production','administratif','commercial'));
+CREATE INDEX IF NOT EXISTS idx_activities_opportunity ON activities(opportunity_id);
+
+ALTER TABLE quotes ADD COLUMN sales_session_id INTEGER;
+
+CREATE TABLE IF NOT EXISTS objectives (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  period_kind TEXT NOT NULL CHECK (period_kind IN ('mois','trimestre','annee')),
+  period_start TEXT NOT NULL,
+  metric TEXT NOT NULL,
+  target INTEGER NOT NULL CHECK (target >= 0),
+  assumptions_json TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  UNIQUE (period_kind, period_start, metric)
+);
+
+CREATE TABLE IF NOT EXISTS time_entries (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id INTEGER REFERENCES projects(id) ON DELETE CASCADE,
+  activity_id INTEGER REFERENCES activities(id) ON DELETE SET NULL,
+  date TEXT NOT NULL,
+  minutes INTEGER NOT NULL DEFAULT 0 CHECK (minutes >= 0),
+  category TEXT CHECK (category IS NULL OR category IN ('production','administratif','commercial')),
+  note TEXT,
+  source TEXT NOT NULL DEFAULT 'manuel' CHECK (source IN ('manuel','minuteur')),
+  started_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX IF NOT EXISTS idx_time_project ON time_entries(project_id, date);
+
+CREATE TABLE IF NOT EXISTS expenses (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  date TEXT NOT NULL,
+  label TEXT NOT NULL CHECK (length(trim(label)) > 0),
+  amount_cents INTEGER NOT NULL CHECK (amount_cents >= 0),
+  category TEXT,
+  project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL,
+  company_id INTEGER REFERENCES companies(id) ON DELETE SET NULL,
+  recurring TEXT CHECK (recurring IS NULL OR recurring IN ('mensuel','trimestriel','annuel')),
+  receipt_path TEXT,
+  notes TEXT,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX IF NOT EXISTS idx_expenses_date ON expenses(date);
+
+CREATE TABLE IF NOT EXISTS cash_snapshots (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  date TEXT NOT NULL,
+  balance_cents INTEGER NOT NULL,
+  note TEXT,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+
+CREATE TABLE IF NOT EXISTS sales_sessions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  company_id INTEGER REFERENCES companies(id) ON DELETE SET NULL,
+  opportunity_id INTEGER REFERENCES opportunities(id) ON DELETE SET NULL,
+  candidate_id INTEGER REFERENCES prospect_candidates(id) ON DELETE SET NULL,
+  title TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'preparation' CHECK (status IN ('preparation','decouverte','offre','conclusion','terminee','annulee')),
+  meeting_at TEXT,
+  mode TEXT CHECK (mode IS NULL OR mode IN ('visio','physique','telephone')),
+  quote_id INTEGER REFERENCES quotes(id) ON DELETE SET NULL,
+  outcome TEXT,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX IF NOT EXISTS idx_sales_sessions_opp ON sales_sessions(opportunity_id);
+
+CREATE TABLE IF NOT EXISTS sales_discovery_answers (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  session_id INTEGER NOT NULL REFERENCES sales_sessions(id) ON DELETE CASCADE,
+  question_key TEXT NOT NULL,
+  question TEXT NOT NULL,
+  answer TEXT,
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  UNIQUE (session_id, question_key)
+);
+
+CREATE TABLE IF NOT EXISTS sales_offer_configs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  session_id INTEGER NOT NULL REFERENCES sales_sessions(id) ON DELETE CASCADE,
+  label TEXT NOT NULL,
+  lines_json TEXT NOT NULL DEFAULT '[]',
+  total_ht_cents INTEGER NOT NULL DEFAULT 0,
+  recurring_cents INTEGER NOT NULL DEFAULT 0,
+  chosen INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+
+CREATE TABLE IF NOT EXISTS sales_notes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  session_id INTEGER NOT NULL REFERENCES sales_sessions(id) ON DELETE CASCADE,
+  body TEXT NOT NULL,
+  private INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+
+CREATE TABLE IF NOT EXISTS sales_decks (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  title TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'modele' CHECK (kind IN ('modele','session')),
+  session_id INTEGER REFERENCES sales_sessions(id) ON DELETE CASCADE,
+  template_deck_id INTEGER REFERENCES sales_decks(id) ON DELETE SET NULL,
+  snapshot_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+
+CREATE TABLE IF NOT EXISTS sales_slides (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  deck_id INTEGER NOT NULL REFERENCES sales_decks(id) ON DELETE CASCADE,
+  position INTEGER NOT NULL DEFAULT 0,
+  layout TEXT NOT NULL DEFAULT 'texte',
+  title TEXT,
+  blocks_json TEXT NOT NULL DEFAULT '[]',
+  notes TEXT,
+  hidden INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX IF NOT EXISTS idx_sales_slides_deck ON sales_slides(deck_id, position);
+
+CREATE TABLE IF NOT EXISTS references_verified (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  client_name TEXT NOT NULL,
+  company_id INTEGER REFERENCES companies(id) ON DELETE SET NULL,
+  sector TEXT,
+  description TEXT,
+  url TEXT,
+  result TEXT,
+  proof TEXT,
+  publishable INTEGER NOT NULL DEFAULT 0,
+  verified_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+
+-- Historique unifié en LECTURE SEULE : rien n'est copié, les écritures restent dans les tables d'origine.
+CREATE VIEW IF NOT EXISTS v_interactions AS
+  SELECT 'activite' AS source, a.id AS source_id, a.company_id, NULL AS candidate_id, a.opportunity_id,
+         a.type AS kind, a.title, a.notes AS detail, COALESCE(a.done_at, a.due_at, a.created_at) AS at
+    FROM activities a WHERE a.company_id IS NOT NULL
+  UNION ALL
+  SELECT 'email_envoye', d.id, COALESCE(d.company_id, c.company_id), d.candidate_id, NULL,
+         d.channel, COALESCE(d.subject, ''), d.recipient, d.sent_at
+    FROM outreach_drafts d LEFT JOIN prospect_candidates c ON c.id = d.candidate_id
+   WHERE d.status = 'envoye' AND d.sent_at IS NOT NULL
+  UNION ALL
+  SELECT 'email_recu', m.id, c.company_id, m.candidate_id, NULL,
+         COALESCE(m.category, m.kind), m.subject, m.snippet, COALESCE(m.received_at, m.created_at)
+    FROM inbox_messages m LEFT JOIN prospect_candidates c ON c.id = m.candidate_id
+  UNION ALL
+  SELECT 'journal', l.id, l.company_id, NULL, NULL, l.action, l.summary, NULL, l.at
+    FROM audit_log l WHERE l.company_id IS NOT NULL
+  UNION ALL
+  SELECT 'signature', e.id, q.company_id, NULL, q.opportunity_id, e.event, COALESCE(q.number, 'Devis'), e.details, e.at
+    FROM signature_events e JOIN quotes q ON q.id = e.quote_id
+  UNION ALL
+  SELECT 'document', d.id, d.company_id, NULL, NULL, d.doc_type, d.title, d.file_name, d.created_at
+    FROM documents d WHERE d.company_id IS NOT NULL AND d.archived_at IS NULL;
+`,
+  },
 ];
 
 /** Migrations en attente (pour sauvegarder la base avant de les appliquer). */

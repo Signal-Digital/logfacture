@@ -2,7 +2,9 @@
  * État global de l'interface : plateforme, contexte métier, paramètres,
  * rafraîchissement des données, notifications (toasts), confirmations.
  */
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { QueryClientProvider, keepPreviousData, useQuery, type QueryClient } from '@tanstack/react-query';
+import { affectedDomains, createQueryClient, invalidateDomains, type Domain } from './query';
 import type { Platform } from '@/platform';
 import type { Ctx } from '@/domain/context';
 import { BusinessError } from '@/domain/context';
@@ -29,11 +31,16 @@ interface AppState {
   ctx: Ctx;
   settings: AllSettings;
   version: number;
-  invalidate(): void;
+  /** Cache des requêtes (TanStack Query). */
+  queryClient: QueryClient;
+  /** Invalide les domaines indiqués ; sans argument, le module actif (et les anciens écrans). */
+  invalidate(domains?: Domain[]): void;
+  /** Module actif (défini par la coquille d'après la route). */
+  setActiveDomain(d: Domain | null): void;
   reloadSettings(): Promise<void>;
   toast(text: string, kind?: Toast['kind'], details?: string[]): void;
   /** Exécute une action, affiche les erreurs métier de façon lisible et rafraîchit les données. */
-  run<T>(fn: () => Promise<T>, success?: string): Promise<T | undefined>;
+  run<T>(fn: () => Promise<T>, success?: string, opts?: { invalidate?: Domain[] }): Promise<T | undefined>;
   confirm(opts: ConfirmOptions): Promise<string | false>;
 }
 
@@ -55,8 +62,11 @@ export function errorMessage(e: unknown): { text: string; details?: string[] } {
   return { text: clean || 'Erreur inattendue' };
 }
 
-export function AppProvider({ platform, initialSettings, children }: { platform: Platform; initialSettings: AllSettings; children: ReactNode }) {
+export function AppProvider({ platform, initialSettings, children, queryClient: qcProp }: { platform: Platform; initialSettings: AllSettings; children: ReactNode; queryClient?: QueryClient }) {
   const [version, setVersion] = useState(0);
+  const [queryClient] = useState(() => qcProp ?? createQueryClient());
+  const activeDomain = useRef<Domain | null>(null);
+  const setActiveDomain = useCallback((d: Domain | null) => { activeDomain.current = d; }, []);
   const [settings, setSettings] = useState(initialSettings);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [dialog, setDialog] = useState<(ConfirmOptions & { resolve: (v: string | false) => void }) | null>(null);
@@ -68,13 +78,16 @@ export function AppProvider({ platform, initialSettings, children }: { platform:
     setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), kind === 'error' ? 9000 : 4000);
   }, []);
 
-  const invalidate = useCallback(() => setVersion((v) => v + 1), []);
+  const invalidate = useCallback((domains?: Domain[]) => {
+    setVersion((v) => v + 1);
+    void invalidateDomains(queryClient, affectedDomains(activeDomain.current, domains));
+  }, [queryClient]);
   const reloadSettings = useCallback(async () => {
     setSettings(await getAllSettings(platform.ctx.db));
   }, [platform]);
 
   const run = useCallback(
-    async <T,>(fn: () => Promise<T>, success?: string) => {
+    async <T,>(fn: () => Promise<T>, success?: string, opts?: { invalidate?: Domain[] }) => {
       try {
         const r = await fn();
         if (success) toast(success, 'success');
@@ -85,7 +98,7 @@ export function AppProvider({ platform, initialSettings, children }: { platform:
         console.error(e);
         return undefined;
       } finally {
-        invalidate();
+        invalidate(opts?.invalidate);
       }
     },
     [toast, invalidate],
@@ -94,11 +107,12 @@ export function AppProvider({ platform, initialSettings, children }: { platform:
   const confirm = useCallback((opts: ConfirmOptions) => new Promise<string | false>((resolve) => setDialog({ ...opts, resolve })), []);
 
   const value = useMemo<AppState>(
-    () => ({ platform, ctx: platform.ctx, settings, version, invalidate, reloadSettings, toast, run, confirm }),
-    [platform, settings, version, invalidate, reloadSettings, toast, run, confirm],
+    () => ({ platform, ctx: platform.ctx, settings, version, queryClient, invalidate, setActiveDomain, reloadSettings, toast, run, confirm }),
+    [platform, settings, version, queryClient, invalidate, setActiveDomain, reloadSettings, toast, run, confirm],
   );
 
   return (
+    <QueryClientProvider client={queryClient}>
     <Ctx_.Provider value={value}>
       {children}
       <div className="toasts" role="status" aria-live="polite">
@@ -120,6 +134,7 @@ export function AppProvider({ platform, initialSettings, children }: { platform:
       </div>
       {dialog && <ConfirmDialog opts={dialog} onClose={(v) => { dialog.resolve(v); setDialog(null); }} />}
     </Ctx_.Provider>
+    </QueryClientProvider>
   );
 }
 
@@ -161,34 +176,29 @@ function ConfirmDialog({ opts, onClose }: { opts: ConfirmOptions; onClose: (v: s
   );
 }
 
-/** Charge des données ; se recharge quand les dépendances changent ou après toute action (invalidate). */
+/**
+ * Requête à clé d'un module V2 : mise en cache, rechargée seulement quand son
+ * domaine est invalidé (invalidation ciblée).
+ */
+export function useQ<T>(domain: Domain, key: unknown[], fn: (ctx: Ctx) => Promise<T>, opts: { enabled?: boolean } = {}) {
+  const { ctx } = useApp();
+  const q = useQuery({ queryKey: [domain, ...key], queryFn: () => fn(ctx), enabled: opts.enabled ?? true, placeholderData: keepPreviousData });
+  return { data: q.data, loading: q.isPending, fetching: q.isFetching, error: q.error ? errorMessage(q.error).text : null, reload: () => void q.refetch() };
+}
+
+/**
+ * Anciens écrans (0.13) : même interface qu'avant, désormais servie par le
+ * cache (domaine « legacy »). Les données précédentes restent affichées
+ * pendant le rechargement (plus de clignotement).
+ */
 export function useData<T>(fn: (ctx: Ctx) => Promise<T>, deps: unknown[] = []): { data: T | undefined; loading: boolean; error: string | null; reload: () => void } {
-  const { ctx, version } = useApp();
-  const [data, setData] = useState<T | undefined>(undefined);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [local, setLocal] = useState(0);
+  const { ctx } = useApp();
+  const id = useId();
+  const q = useQuery({ queryKey: ['legacy', id, ...deps], queryFn: () => fn(ctx), placeholderData: keepPreviousData, staleTime: 0 });
   useEffect(() => {
-    let alive = true;
-    setLoading(true);
-    fn(ctx)
-      .then((d) => {
-        if (alive) {
-          setData(d);
-          setError(null);
-        }
-      })
-      .catch((e) => {
-        if (alive) setError(errorMessage(e).text);
-        console.error(e);
-      })
-      .finally(() => alive && setLoading(false));
-    return () => {
-      alive = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ctx, version, local, ...deps]);
-  return { data, loading, error, reload: () => setLocal((x) => x + 1) };
+    if (q.error) console.error(q.error);
+  }, [q.error]);
+  return { data: q.data, loading: q.isPending || (q.isFetching && q.isPlaceholderData), error: q.error ? errorMessage(q.error).text : null, reload: () => void q.refetch() };
 }
 
 /** Avertit avant de quitter la page si des modifications ne sont pas enregistrées. */

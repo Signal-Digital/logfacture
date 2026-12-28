@@ -565,7 +565,7 @@ describe('migration 14', () => {
     await db.run("INSERT INTO inbox_messages (message_key, candidate_id, from_email, subject, snippet, kind, status) VALUES ('k1', ?, 'a@b.fr', 'Re', 'Oui', 'reponse', 'a_traiter')", [cid]);
     const calls: [number, number][] = [];
     await initDatabase(db, { beforeMigrate: async (from, to) => { calls.push([from, to]); } });
-    expect(calls).toEqual([[13, 14]]);
+    expect(calls).toEqual([[13, migrations[migrations.length - 1].version]]); // V2 : cible = dernière migration (14 en 0.13)
     expect(await db.get<any>('SELECT name, score, score_v2, reviewed_at FROM prospect_candidates WHERE id = ?', [cid])).toEqual({ name: 'Ancien', score: 72, score_v2: 64, reviewed_at: null });
     expect(await db.get<any>('SELECT kind, category, snippet FROM inbox_messages')).toEqual({ kind: 'reponse', category: null, snippet: 'Oui' });
     expect(await db.get<any>('SELECT status, manual_review FROM campaigns')).toEqual({ status: 'active', manual_review: 1 });
