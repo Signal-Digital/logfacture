@@ -2,7 +2,7 @@
  * Routes de la V2. Chaque écran est chargé à la demande (React.lazy) : le
  * démarrage ne charge que la coquille et le module affiché.
  */
-import { lazy, type ComponentType } from 'react';
+import { lazy, type ComponentType, Suspense } from 'react';
 import { Navigate, useLocation, useParams, useSearchParams, type RouteObject } from 'react-router-dom';
 import { ModuleFrame } from './ModuleFrame';
 import { legacySettingsSection, legacyTarget } from './modules';
@@ -64,6 +64,9 @@ const FinancesSynthesePage = lz(() => import('../pages/v2/finances/Synthese'), '
 const TresoreriePage = lz(() => import('../pages/v2/finances/Tresorerie'), 'TresoreriePage');
 const MicroV2Page = lz(() => import('../pages/v2/finances/Micro'), 'MicroV2Page');
 const SettingsV2 = lz(() => import('../pages/v2/SettingsV2'), 'SettingsV2');
+const DecksPage = lz(() => import('../pages/v2/present/DecksPage'), 'DecksPage');
+const DeckPage = lz(() => import('../pages/v2/present/DecksPage'), 'DeckPage');
+const PresenterPage = lz(() => import('../pages/v2/present/Presenter'), 'PresenterPage');
 const TemplateDesigner = lz(() => import('../pages/TemplateDesigner'), 'TemplateDesigner');
 
 const F = (el: JSX.Element, opts: { crumb?: string; legacy?: boolean; flush?: boolean } = {}) => <ModuleFrame {...opts}>{el}</ModuleFrame>;
@@ -147,6 +150,8 @@ export function moduleRoutes(): RouteObject[] {
     { path: 'projets/ancienne', element: F(<ProjectsPage />, { crumb: 'Ancienne interface' }) },
     { path: 'projets/ancienne/:id', element: F(<ProjectDetail />, { crumb: 'Fiche projet (ancienne interface)' }) },
     { path: 'projets/:id', element: F(<ProjectRecordV2 />, { legacy: false, crumb: 'Fiche projet' }) },
+    { path: 'opportunites/presentations', element: F(<DecksPage />, { legacy: false, crumb: 'Supports de présentation' }) },
+    { path: 'opportunites/presentations/:id', element: F(<DeckPage />, { legacy: false, crumb: 'Éditeur de support' }) },
     { path: 'facturation', element: <Navigate to="/facturation/devis" replace /> },
     { path: 'facturation/devis', element: F(<QuotesListPage />, { legacy: false }) },
     { path: 'facturation/devis/ancienne', element: F(<QuotesPage />, { crumb: 'Ancienne liste des devis' }) },
@@ -172,4 +177,9 @@ export function moduleRoutes(): RouteObject[] {
     ...LEGACY_PATHS.map((path) => ({ path, element: <LegacyRedirect /> })),
     { path: '*', element: <Navigate to="/accueil" replace /> },
   ];
+}
+
+/** Projection plein écran : hors coquille (aucune navigation ni information interne autour). */
+export function bareRoutes(): RouteObject[] {
+  return [{ path: '/projeter/:deckId', element: <Suspense fallback={null}><PresenterPage /></Suspense> }];
 }

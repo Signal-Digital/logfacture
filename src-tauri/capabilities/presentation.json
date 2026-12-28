@@ -1,0 +1,13 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "presentation-public",
+  "description": "Fenêtre publique de présentation : afficheur seul. Elle n'a accès qu'aux événements de synchronisation (aucune commande, aucun fichier, aucune base).",
+  "windows": [
+    "presentation-public"
+  ],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:event:allow-emit-to"
+  ]
+}

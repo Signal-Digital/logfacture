@@ -1302,6 +1302,70 @@ CREATE TABLE IF NOT EXISTS project_template_deliverables (
 ALTER TABLE time_entries ADD COLUMN ended_at TEXT;
 `,
   },
+  {
+    version: 22,
+    name: 'V2 Sales Studio (lot 5) : présentation, versions de support et projections non modifiables',
+    // AJOUTS UNIQUEMENT : colonnes NULL par défaut, tables nouvelles et déclencheurs d'immuabilité.
+    sql: `
+ALTER TABLE sales_decks ADD COLUMN accent TEXT;
+ALTER TABLE sales_decks ADD COLUMN archived_at TEXT;
+
+CREATE TABLE IF NOT EXISTS sales_deck_versions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  deck_id INTEGER NOT NULL REFERENCES sales_decks(id) ON DELETE CASCADE,
+  version INTEGER NOT NULL,
+  content_json TEXT NOT NULL,
+  sha256 TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  UNIQUE (deck_id, version)
+);
+CREATE TRIGGER IF NOT EXISTS sales_deck_versions_immutable BEFORE UPDATE ON sales_deck_versions
+BEGIN
+  SELECT RAISE(ABORT, 'Version de support présentée : elle n''est plus modifiable.');
+END;
+
+CREATE TABLE IF NOT EXISTS sales_projections (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  deck_id INTEGER NOT NULL,
+  deck_version_id INTEGER NOT NULL REFERENCES sales_deck_versions(id),
+  session_id INTEGER REFERENCES sales_sessions(id) ON DELETE SET NULL,
+  mode TEXT NOT NULL CHECK (mode IN ('deux_ecrans','un_ecran')),
+  offer_json TEXT,
+  current_index INTEGER NOT NULL DEFAULT 0,
+  started_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  ended_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_sales_projections_session ON sales_projections(session_id);
+CREATE INDEX IF NOT EXISTS idx_sales_projections_deck ON sales_projections(deck_id);
+CREATE TRIGGER IF NOT EXISTS sales_projections_fixed BEFORE UPDATE OF deck_id, deck_version_id, mode, offer_json, started_at ON sales_projections
+BEGIN
+  SELECT RAISE(ABORT, 'Projection enregistrée : support, mode et offre ne sont plus modifiables.');
+END;
+CREATE TRIGGER IF NOT EXISTS sales_projections_closed BEFORE UPDATE ON sales_projections WHEN OLD.ended_at IS NOT NULL
+BEGIN
+  SELECT RAISE(ABORT, 'Projection terminée : elle n''est plus modifiable.');
+END;
+
+CREATE TABLE IF NOT EXISTS sales_projection_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  projection_id INTEGER NOT NULL REFERENCES sales_projections(id),
+  kind TEXT NOT NULL CHECK (kind IN ('diapositive','ecran_noir','mode','incident','reprise','fin')),
+  slide_index INTEGER,
+  slide_title TEXT,
+  detail TEXT,
+  at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX IF NOT EXISTS idx_sales_projection_events ON sales_projection_events(projection_id, id);
+CREATE TRIGGER IF NOT EXISTS sales_projection_events_no_update BEFORE UPDATE ON sales_projection_events
+BEGIN
+  SELECT RAISE(ABORT, 'Journal de projection : non modifiable.');
+END;
+CREATE TRIGGER IF NOT EXISTS sales_projection_events_no_delete BEFORE DELETE ON sales_projection_events
+BEGIN
+  SELECT RAISE(ABORT, 'Journal de projection : non supprimable.');
+END;
+`,
+  },
 ];
 
 /** Migrations en attente (pour sauvegarder la base avant de les appliquer). */
