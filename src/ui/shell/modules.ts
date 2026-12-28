@@ -25,7 +25,12 @@ export const MODULES: ModuleDef[] = [
       { label: 'Tableau de bord', to: '/accueil/tableau-de-bord', match: ['/accueil/tableau-de-bord'] },
     ] },
   { id: 'objectifs', label: 'Objectifs', group: 'Pilotage', path: '/objectifs', key: '2', domain: 'objectifs' },
-  { id: 'prospection', label: 'Prospection', group: 'Acquisition et ventes', path: '/prospection', key: '3', domain: 'prospection' },
+  { id: 'prospection', label: 'Prospection', group: 'Acquisition et ventes', path: '/prospection', key: '3', domain: 'prospection',
+    tabs: [
+      { label: 'Campagnes', to: '/prospection', match: ['/prospection'] },
+      { label: 'Pistes', to: '/prospection/pistes', match: ['/prospection/pistes'] },
+      { label: 'Performances', to: '/prospection/performances', match: ['/prospection/performances'] },
+    ] },
   { id: 'messagerie', label: 'Messagerie', group: 'Acquisition et ventes', path: '/messagerie', key: '4', domain: 'messagerie',
     tabs: [
       { label: 'Messages', to: '/messagerie', match: ['/messagerie'] },
@@ -81,7 +86,11 @@ export const MOD_LABEL = IS_MAC ? '⌘' : 'Ctrl';
  * Anciennes adresses (0.13) → nouvelles. Les anciens écrans continuent de
  * naviguer vers leurs adresses : la redirection conserve paramètres et requête.
  */
-const AGENT_TAB_TARGET: Record<string, string> = { messages: '/messagerie', appels: '/messagerie/appels' };
+const AGENT_TAB_TARGET: Record<string, string> = {
+  messages: '/messagerie', appels: '/messagerie/appels',
+  prospects: '/prospection/pistes', campagnes: '/prospection', rapports: '/prospection/performances',
+  reglages: '/parametres/prospection', services: '/parametres/prospection', rgpd: '/parametres/prospection', journal: '/parametres/diagnostics',
+};
 const SETTINGS_SECTION: Record<string, string> = {
   entreprise: 'entreprise', tva: 'facturation', paiement: 'facturation', numerotation: 'facturation', devis: 'facturation',
   pipeline: 'general', projets: 'general', automatisations: 'general', emails: 'email', sauvegardes: 'sauvegardes',
@@ -105,6 +114,8 @@ export function legacyTarget(pathname: string, search: string): string | null {
     case 'agent': {
       if (b === 'prospects' && c) return `/prospection/pistes/${c}` + qs();
       const tab = q.get('onglet') ?? '';
+      const camp = q.get('campagne');
+      if (tab === 'campagnes' && camp && /^\d+$/.test(camp)) { const p = new URLSearchParams(q); p.delete('onglet'); p.delete('campagne'); return `/prospection/campagnes/${camp}` + qs(p); }
       if (AGENT_TAB_TARGET[tab]) { const p = new URLSearchParams(q); p.delete('onglet'); return AGENT_TAB_TARGET[tab] + qs(p); }
       return '/prospection' + qs();
     }

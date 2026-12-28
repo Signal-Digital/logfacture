@@ -25,8 +25,8 @@ const SCREENS: [string, (r: any) => string][] = [
   ['factures', () => '/#/factures'],
   ['facture-detail', (r) => `/#/factures/${r.invoicePartial}`],
   ['paiements', () => '/#/paiements'],
-  ['agent-campagnes', (r) => `/#/agent?onglet=campagnes&campagne=${r.pilot.direct}`],
-  ['agent-prospect', (r) => `/#/agent/prospects/${r.pilot.ids.D1}`],
+  ['agent-campagnes', (r) => `/#/prospection/ancienne?onglet=campagnes&campagne=${r.pilot.direct}`],
+  ['agent-prospect', (r) => `/#/prospection/ancienne/pistes/${r.pilot.ids.D1}`],
   ['parametres', () => '/#/parametres'],
   // Écrans et vues de la V2 (seuil : zéro violation critique ou sérieuse).
   ['v2-accueil', () => '/#/accueil'],

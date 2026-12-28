@@ -72,7 +72,7 @@ test.describe('coquille V2', () => {
       [`/#/entreprises/${ref.companies.cabinet}`, new RegExp(`#/clients/${ref.companies.cabinet}$`), 'Clients'],
       ['/#/pipeline', /#\/opportunites$/, 'Opportunités'],
       ['/#/agent?onglet=messages', /#\/messagerie$/, 'Messagerie'],
-      [`/#/agent?onglet=campagnes&campagne=${ref.pilot.direct}`, new RegExp(`#/prospection\\?onglet=campagnes&campagne=${ref.pilot.direct}$`), 'Prospection'],
+      [`/#/agent?onglet=campagnes&campagne=${ref.pilot.direct}`, new RegExp(`#/prospection/campagnes/${ref.pilot.direct}$`), 'Prospection'],
       ['/#/paiements', /#\/finances$/, 'Finances'],
       ['/#/catalogue', /#\/parametres\/catalogue$/, 'Paramètres'],
       ['/#/parametres/tva', /#\/parametres\/facturation$/, 'Paramètres'],

@@ -13,6 +13,7 @@ export function fakeServices(handler: (req: ApiRequest) => { status: number; bod
     async secretSet(n, v) { secrets.set(n, v); },
     async secretHas(n) { return secrets.has(n); },
     async secretDelete(n) { secrets.delete(n); },
+    async secretVerify(n, v) { return secrets.get(n) === v.trim(); },
     async api(req) { calls.push(req); return handler(req); },
     async smtpSend(m) {
       mails.push(m);

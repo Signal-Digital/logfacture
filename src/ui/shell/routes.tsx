@@ -17,6 +17,11 @@ const Dashboard = lz(() => import('../pages/Dashboard'), 'Dashboard');
 const ObjectivesPage = lz(() => import('../pages/v2/Objectives'), 'ObjectivesPage');
 const AgentPage = lz(() => import('../pages/prospecting/AgentPage'), 'AgentPage');
 const CandidateDetailPage = lz(() => import('../pages/prospecting/CandidateDetail'), 'CandidateDetailPage');
+const CampaignsPage = lz(() => import('../pages/v2/prospection/Campaigns'), 'CampaignsPage');
+const CampaignWizardPage = lz(() => import('../pages/v2/prospection/CampaignWizard'), 'CampaignWizardPage');
+const CampaignDetailPage = lz(() => import('../pages/v2/prospection/CampaignDetail'), 'CampaignDetailPage');
+const PistesPage = lz(() => import('../pages/v2/prospection/Pistes'), 'PistesPage');
+const PerformancesPage = lz(() => import('../pages/v2/prospection/Performances'), 'PerformancesPage');
 const MessagesTab = lz(() => import('../pages/prospecting/AgentTabs'), 'MessagesTab');
 const CallsTab = lz(() => import('../pages/prospecting/CallsTab'), 'CallsTab');
 const ActivitiesPage = lz(() => import('../pages/Activities'), 'ActivitiesPage');
@@ -82,8 +87,16 @@ export function moduleRoutes(): RouteObject[] {
     { path: 'accueil', element: F(<TodayPage />) },
     { path: 'accueil/tableau-de-bord', element: F(<Dashboard />) },
     { path: 'objectifs', element: F(<ObjectivesPage />, { legacy: false }) },
-    { path: 'prospection', element: F(<AgentPage />) },
-    { path: 'prospection/pistes/:id', element: F(<CandidateDetailPage />, { crumb: 'Fiche piste' }) },
+    { path: 'prospection', element: F(<CampaignsPage />, { legacy: false }) },
+    { path: 'prospection/campagnes/nouvelle', element: F(<CampaignWizardPage />, { legacy: false, crumb: 'Nouvelle campagne' }) },
+    { path: 'prospection/campagnes/:id', element: F(<CampaignDetailPage />, { legacy: false, crumb: 'Fiche campagne' }) },
+    { path: 'prospection/campagnes/:id/modifier', element: F(<CampaignWizardPage />, { legacy: false, crumb: 'Modifier la campagne' }) },
+    { path: 'prospection/pistes', element: F(<PistesPage />, { legacy: false }) },
+    { path: 'prospection/pistes/:id', element: F(<PistesPage />, { legacy: false }) },
+    { path: 'prospection/performances', element: F(<PerformancesPage />, { legacy: false }) },
+    // Ancienne interface de l'agent (0.13), conservée pendant la transition.
+    { path: 'prospection/ancienne', element: F(<AgentPage />, { crumb: 'Ancienne interface' }) },
+    { path: 'prospection/ancienne/pistes/:id', element: F(<CandidateDetailPage />, { crumb: 'Fiche piste (ancienne interface)' }) },
     { path: 'messagerie', element: F(<MessagesTab />) },
     { path: 'messagerie/appels', element: F(<CallsTab />) },
     { path: 'messagerie/activites', element: F(<ActivitiesPage />) },
