@@ -56,6 +56,13 @@ const AccueilPage = lz(() => import('../pages/v2/accueil/Accueil'), 'AccueilPage
 const MessageriePage = lz(() => import('../pages/v2/messagerie/Messagerie'), 'MessageriePage');
 const LegacyMessagerieHub = lz(() => import('../pages/v2/messagerie/Messagerie'), 'LegacyMessagerieHub');
 const StudioPage = lz(() => import('../pages/v2/studio/StudioPage'), 'StudioPage');
+const QuotesListPage = lz(() => import('../pages/v2/facturation/QuotesList'), 'QuotesListPage');
+const QuoteRecordPage = lz(() => import('../pages/v2/facturation/QuoteRecord'), 'QuoteRecordPage');
+const InvoicesListPage = lz(() => import('../pages/v2/facturation/InvoicesList'), 'InvoicesListPage');
+const InvoiceRecordPage = lz(() => import('../pages/v2/facturation/InvoiceRecord'), 'InvoiceRecordPage');
+const FinancesSynthesePage = lz(() => import('../pages/v2/finances/Synthese'), 'FinancesSynthesePage');
+const TresoreriePage = lz(() => import('../pages/v2/finances/Tresorerie'), 'TresoreriePage');
+const MicroV2Page = lz(() => import('../pages/v2/finances/Micro'), 'MicroV2Page');
 const SettingsV2 = lz(() => import('../pages/v2/SettingsV2'), 'SettingsV2');
 const TemplateDesigner = lz(() => import('../pages/TemplateDesigner'), 'TemplateDesigner');
 
@@ -141,17 +148,24 @@ export function moduleRoutes(): RouteObject[] {
     { path: 'projets/ancienne/:id', element: F(<ProjectDetail />, { crumb: 'Fiche projet (ancienne interface)' }) },
     { path: 'projets/:id', element: F(<ProjectRecordV2 />, { legacy: false, crumb: 'Fiche projet' }) },
     { path: 'facturation', element: <Navigate to="/facturation/devis" replace /> },
-    { path: 'facturation/devis', element: F(<QuotesPage />) },
+    { path: 'facturation/devis', element: F(<QuotesListPage />, { legacy: false }) },
+    { path: 'facturation/devis/ancienne', element: F(<QuotesPage />, { crumb: 'Ancienne liste des devis' }) },
     { path: 'facturation/devis/nouveau', element: F(<QuoteNew />, { crumb: 'Nouveau devis' }) },
-    { path: 'facturation/devis/:id', element: F(<QuoteDetail />, { crumb: 'Devis' }) },
-    { path: 'facturation/factures', element: F(<InvoicesPage />) },
+    { path: 'facturation/devis/:id', element: F(<QuoteRecordPage />, { crumb: 'Devis', legacy: false }) },
+    { path: 'facturation/devis/:id/modifier', element: F(<QuoteDetail />, { crumb: 'Devis' }) },
+    { path: 'facturation/factures', element: F(<InvoicesListPage />, { legacy: false }) },
+    { path: 'facturation/factures/ancienne', element: F(<InvoicesPage />, { crumb: 'Ancienne liste des factures' }) },
     { path: 'facturation/factures/nouvelle', element: F(<InvoiceNew />, { crumb: 'Nouvelle facture' }) },
-    { path: 'facturation/factures/:id', element: F(<InvoiceDetail />, { crumb: 'Facture' }) },
+    { path: 'facturation/factures/:id', element: F(<InvoiceRecordPage />, { crumb: 'Facture', legacy: false }) },
+    { path: 'facturation/factures/:id/modifier', element: F(<InvoiceDetail />, { crumb: 'Facture' }) },
     { path: 'facturation/contrats', element: F(<ContractsHub />) },
     { path: 'facturation/contrats/nouveau', element: F(<ContractBuilderPage />, { crumb: 'Nouveau contrat' }) },
-    { path: 'finances', element: F(<PaymentsPage />) },
-    { path: 'finances/rapports', element: F(<ReportsPage />) },
-    { path: 'finances/micro-entreprise', element: F(<MicroPage />) },
+    { path: 'finances', element: F(<FinancesSynthesePage />, { legacy: false }) },
+    { path: 'finances/tresorerie', element: F(<TresoreriePage />, { legacy: false }) },
+    { path: 'finances/micro-entreprise', element: F(<MicroV2Page />, { legacy: false }) },
+    { path: 'finances/micro-entreprise/ancienne', element: F(<MicroPage />, { crumb: 'Réglages et livre des recettes' }) },
+    { path: 'finances/paiements', element: F(<PaymentsPage />, { crumb: 'Encaissements' }) },
+    { path: 'finances/rapports', element: F(<ReportsPage />, { crumb: 'Rapports' }) },
     { path: 'parametres', element: <Navigate to="/parametres/general" replace /> },
     { path: 'parametres/modeles/:id', element: F(<TemplateDesigner />, { crumb: 'Modèle' }) },
     { path: 'parametres/:section', element: <SettingsRoute /> },
