@@ -1,0 +1,32 @@
+# Tables et colonnes de la 0.13.1 (schéma 11) dont l'empreinte doit rester identique.
+# Format : table|colonnes|condition (facultative). Utilisé par controles.sh et par les tests.
+quotes|id,uuid,number,version,status,company_id,contact_id,opportunity_id,project_id,title,issue_date,validity_date,client_snapshot,seller_snapshot,global_discount_type,global_discount_value,deposit_type,deposit_value,payment_terms,special_conditions,footer_notes,notes_internal,template_id,total_ht_cents,total_vat_cents,total_ttc_cents,sent_at,accepted_at,refused_at,cancelled_at,accepted_version_id,archived_at,created_at,updated_at,origin,external_ref|
+quote_lines|id,quote_id,position,kind,service_id,designation,description,quantity_milli,unit,unit_price_cents,discount_type,discount_value,vat_rate_bp,is_recurring|
+quote_versions|id,quote_id,version,snapshot,snapshot_sha256,pdf_path,pdf_sha256,reason,created_at|
+invoices|id,uuid,number,kind,status,company_id,contact_id,quote_id,project_id,contract_id,credited_invoice_id,title,issue_date,due_date,service_date,client_snapshot,seller_snapshot,global_discount_type,global_discount_value,payment_terms,legal_mentions,footer_notes,notes_internal,template_id,total_ht_cents,total_vat_cents,total_ttc_cents,totals_json,pdf_path,pdf_sha256,issued_at,cancelled_at,archived_at,created_at,updated_at|
+invoice_lines|id,invoice_id,position,kind,service_id,designation,description,quantity_milli,unit,unit_price_cents,discount_type,discount_value,vat_rate_bp,is_recurring|
+payments|id,invoice_id,amount_cents,paid_at,method,reference,notes,created_at|
+payment_reminders|id,invoice_id,level,channel,subject,body,created_at|
+contracts|id,company_id,service_id,title,description,amount_cents,vat_rate_bp,periodicity,start_date,next_invoice_date,renewal_date,end_date,termination_terms,status,auto_issue,payment_terms_days,quote_id,project_id,notes,archived_at,created_at,updated_at|
+contract_invoice_runs|id,contract_id,period_start,period_end,invoice_id,created_at|
+number_sequences|series,year,last_number|
+documents|id,title,doc_type,file_path,file_name,mime,size,sha256,company_id,project_id,quote_id,invoice_id,contract_id,year,version,parent_document_id,locked,notes,archived_at,created_at|
+agreements|id,title,company_id,quote_id,document_id,signed_document_id,status,signature_channel,signer_name,signer_email,sent_at,signed_at,notes,archived_at,created_at,updated_at,data,periodic_contract_id|
+signatures|id,uuid,quote_id,quote_version_id,request_id,signer_name,signer_role,signer_email,consent_text,acceptance_mention,signed_at,method,signature_image_path,signature_image_sha256,original_pdf_path,original_sha256,signed_pdf_path,signed_sha256,user_agent,created_at|
+signature_requests|id,token,quote_id,quote_version_id,channel,status,expires_at,created_at|
+signature_events|id,request_id,signature_id,quote_id,event,details,at|
+services|id,name,description,category,unit_price_cents,unit,vat_rate_bp,duration_label,is_recurring,archived_at,created_at,updated_at|
+doc_templates|id,name,doc_type,engine,background_type,background_path,background_pages,docx_path,layout_json,is_default_quote,is_default_invoice,is_builtin,archived_at,created_at,updated_at|
+email_templates|id,key,name,category,subject,body,updated_at|
+prospecting_optout|id,kind,value,reason,created_at|
+projects|id,company_id,name,service_type,status_id,start_date,due_date,contract_amount_cents,quote_id,opportunity_id,notes,completed_at,archived_at,created_at,updated_at|
+project_statuses|id,name,position,is_closed,color|
+project_templates|id,name,description,service_type,created_at|
+project_template_tasks|id,template_id,title,offset_days,position|
+pipeline_stages|id,name,position,kind,default_probability,color,archived_at,status_key|
+api_usage|id,at,service,purpose,model,input_tokens,output_tokens,cost_usd_micro,ok,error|
+settings|key,value|key NOT LIKE '\_%' ESCAPE '\' AND key <> 'prospecting'
+companies|id,name,kind,is_individual,legal_form,siren,siret,vat_number,sector,address_line1,address_line2,postal_code,city,country,phone,email,website,gbp_url,source,commercial_status,potential_cents,notes,next_action,next_action_date,became_client_at,merged_into_id,archived_at,created_at,lost_reason,status_changed_at|id = :client
+contacts|id,company_id,first_name,last_name,job_title,email,phone,mobile,is_primary,notes,archived_at,created_at|company_id = :client
+opportunities|id,company_id,contact_id,title,stage_id,amount_cents,probability,expected_close_date,status,lost_reason,notes,position,closed_at,archived_at,created_at,is_auto|company_id = :client
+activities|id,type,title,notes,company_id,contact_id,opportunity_id,project_id,quote_id,invoice_id,due_at,duration_min,priority,status,done_at,remind_at,reminded_at,position,created_at|company_id = :client

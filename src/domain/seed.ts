@@ -20,8 +20,11 @@ export interface InitOptions {
 export async function initDatabase(db: Db, opts: InitOptions = {}): Promise<{ firstRun: boolean }> {
   const p = await pendingMigrations(db);
   if (p.pending > 0 && p.current > 0 && opts.beforeMigrate) await opts.beforeMigrate(p.current, p.target);
+  const upgrading013 = p.pending > 0 && p.current > 0 && p.current < FIRST_V2_SCHEMA;
+  // Réglages de l'agent tels qu'avant toute migration (certaines migrations 0.13 les modifient déjà).
+  const before013 = upgrading013 ? await getSetting(db, 'prospecting') : null;
   await migrate(db);
-  if (p.pending > 0 && p.current > 0 && p.current < FIRST_V2_SCHEMA) await suspendAgentAfterUpgrade(db, p.current, p.target);
+  if (upgrading013) await suspendAgentAfterUpgrade(db, p.current, p.target, before013!);
   const seeded = await db.get<{ value: string }>("SELECT value FROM settings WHERE key = '_seeded'");
   if (seeded) {
     await ensureEmailTemplates(db);
@@ -84,7 +87,7 @@ async function ensureEmailTemplates(db: Db) {
   }
 }
 
-/** Première version de schéma propre à Signal Desk 2.0 (les bases 0.13 sont en version 14). */
+/** Première version de schéma propre à Signal Desk 2.0 (la 0.13.1 est en version 11 ; 12 à 14 sont des versions intermédiaires de développement). */
 export const FIRST_V2_SCHEMA = 15;
 
 /**
@@ -94,8 +97,8 @@ export const FIRST_V2_SCHEMA = 15;
  * Les valeurs précédentes sont conservées dans `_migration_v2` et le journal ;
  * la réactivation reste une décision manuelle dans les réglages de l'agent.
  */
-export async function suspendAgentAfterUpgrade(db: Db, from: number, to: number): Promise<void> {
-  const before = await getSetting(db, 'prospecting');
+export async function suspendAgentAfterUpgrade(db: Db, from: number, to: number, beforeMigration?: { enabled: boolean; auto_daily_run: boolean; sending_paused: boolean }): Promise<void> {
+  const before = beforeMigration ?? await getSetting(db, 'prospecting');
   const previous = { enabled: before.enabled, auto_daily_run: before.auto_daily_run, sending_paused: before.sending_paused };
   await db.tx(async (t) => {
     await patchSetting(t, 'prospecting', { enabled: false, auto_daily_run: false, sending_paused: true });

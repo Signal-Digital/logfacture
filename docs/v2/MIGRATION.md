@@ -3,10 +3,13 @@
 > **Statut : non exécutée.** La mise en production et la migration des données
 > réelles restent soumises à l'autorisation explicite du fondateur. Rien dans
 > ce document n'a été fait sur la base réelle.
+>
+> **Migration sélective (repartir de zéro commercialement)** : suivre d'abord
+> `MIGRATION_SELECTIVE.md`, dont l'étape 7 renvoie ici.
 
 ## Ce que fait la migration
 
-- Elle passe la base de la version de schéma **14** (Signal Desk 0.13.1) à la
+- Elle passe la base de la version de schéma **11** (Signal Desk 0.13.1) à la
   version **22**. Les numéros 15, 17, 19, 20 et 22 existent ; 16, 18 et 21
   n'existent pas, et ces trous sont normaux.
 - Elle n'utilise que des **ajouts** : nouvelles tables, nouvelles colonnes
@@ -15,7 +18,7 @@
   `tests/v2-lot8-rollback.test.ts` le vérifie à chaque compilation ; il échoue
   si l'on introduit un `DROP`, un `RENAME`, un `UPDATE` ou un `DELETE`.
 - Avant d'appliquer la moindre migration, l'application crée une sauvegarde
-  `avant-migration-v14-v22` dans le dossier de sauvegardes par défaut. Si cette
+  `avant-migration-v11-v22` dans le dossier de sauvegardes par défaut. Si cette
   sauvegarde échoue, la migration n'a pas lieu et l'application s'arrête avec
   un message explicite. Ce comportement est testé dans `phase1-reliability.test.ts`.
 - La migration est transactionnelle et s'exécute au premier lancement.
@@ -66,14 +69,14 @@ les installateurs 7 jours comme artefacts de l'exécution.
 ## Installation et premier lancement
 
 1. Installer Signal Desk 2.0 (production) par-dessus la 0.13.1, sans désinstaller.
-2. Lancer l'application. Elle crée la sauvegarde `avant-migration-v14-v22`,
+2. Lancer l'application. Elle crée la sauvegarde `avant-migration-v11-v22`,
    puis applique les migrations. Si la sauvegarde échoue, rien n'est migré.
 3. **Garde-fou automatique** : dans la même ouverture, parce que la base vient
-   de la 0.13 (schéma 14), Signal Desk 2.0 désactive l'agent de prospection,
+   de la 0.13 (schéma 11), Signal Desk 2.0 désactive l'agent de prospection,
    coupe sa tournée automatique et suspend les envois de prospection
    (`suspendAgentAfterUpgrade`, `src/domain/seed.ts`, testé dans
    `tests/v2-migration-suspension.test.ts`). Les valeurs d'avant sont gardées
-   dans le réglage `_migration_v2` et le journal (« Migration v14 → v22 : agent
+   dans le réglage `_migration_v2` et le journal (« Migration v11 → v22 : agent
    de prospection désactivé… »). Aucun autre réglage n'est modifié, et les
    lancements suivants ne re-suspendent pas : la réactivation est manuelle.
    Signal Desk n'a aucun envoi entièrement automatique : chaque email reste
@@ -85,7 +88,7 @@ les installateurs 7 jours comme artefacts de l'exécution.
 
 1. Paramètres → À propos : « Canal : Production », identifiant
    `fr.signaldigital.signaldesk`.
-2. Paramètres → Sauvegardes : la sauvegarde `avant-migration-v14-v22` figure
+2. Paramètres → Sauvegardes : la sauvegarde `avant-migration-v11-v22` figure
    dans la liste. La tester (« Tester »).
 3. Comparer les valeurs de contrôle notées à l'étape 6 : nombre de clients,
    de devis et de factures, dernier numéro de facture, total encaissé.

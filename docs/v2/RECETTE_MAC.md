@@ -87,7 +87,7 @@ La migration réelle reste soumise à votre autorisation. Répétition possible 
 - [ ] Vérifier que vous disposez toujours de l'installateur 0.13.1.
 - [ ] Noter vos valeurs de contrôle (nombre de clients, devis, factures, total facturé de l'année) pour la comparaison après bascule.
 - [ ] Ne **pas** ouvrir votre base réelle avec Signal Desk Dev : l'application est conçue pour ne pas la trouver ; ne la copiez pas dans son dossier.
-- [ ] Lors de la bascule réelle (sur votre autorisation), premier lancement de Signal Desk 2.0 production : Prospection indique « Agent désactivé » et les envois sont suspendus ; le journal contient « Migration v14 → v22 : agent de prospection désactivé… ».
+- [ ] Lors de la bascule réelle (sur votre autorisation), premier lancement de Signal Desk 2.0 production : Prospection indique « Agent désactivé » et les envois sont suspendus ; le journal contient « Migration v11 → v22 : agent de prospection désactivé… ».
 - [ ] Le DMG de production (`SignalDesk-Production-macOS-2.0.0`) ne s'installe **qu'au moment de la bascule** : il remplace la 0.13.1 et ouvre votre base réelle.
 
 ## Résultat

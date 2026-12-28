@@ -59,3 +59,11 @@ professionnel, soit votre autorisation.
 - Renommer réellement les étapes du pipeline (correspondance dans `PIPELINE_7_ETAPES.md`) ou garder le regroupement à l'affichage.
 - Création automatique d'opportunités : désactivée par défaut en 2.0 ; la laisser ainsi ?
 - Autoriser la construction du build de production, puis la migration de vos données réelles.
+
+## Migration sélective (préparée, non exécutée)
+
+- [ ] Inventaire de la base réelle (`01-inventaire.sql`, lecture seule) et confirmation de l'identifiant du client signé.
+- [ ] Choix de l'option pour les statistiques de prospection (voir `MIGRATION_SELECTIVE.md`).
+- [ ] Décision sur la minimisation RGPD facultative (`03-minimisation.sql`).
+- [ ] Exécution de la sélection sur la copie, contrôle des empreintes, remplacement de la base : uniquement sur autorisation.
+- Vérifié jusqu'ici uniquement sur des bases fictives (code 0.13.1 exact puis migration 2.0) ; jamais sur la base réelle.

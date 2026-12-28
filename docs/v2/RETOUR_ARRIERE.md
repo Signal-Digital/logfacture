@@ -32,7 +32,7 @@ Deux voies existent. Préférez **A** : elle ne perd aucune donnée.
 
 1. Installer Signal Desk 0.13.1 (voie A, étapes 1 et 2).
 2. Paramètres → Sauvegardes → « Restaurer depuis un fichier… ».
-   - Choisir la sauvegarde manuelle chiffrée faite avant la migration, ou la sauvegarde automatique `avant-migration-v14-v22`.
+   - Choisir la sauvegarde manuelle chiffrée faite avant la migration, ou la sauvegarde automatique `avant-migration-v11-v22`.
    - La sauvegarde est d'abord entièrement vérifiée ; en cas d'anomalie, rien n'est modifié.
    - Une sauvegarde de sécurité de l'état actuel est ensuite créée dans `sauvegardes-auto`.
    - Les données actuelles sont déplacées, jamais supprimées, dans `anciennes-donnees/<date>`.
