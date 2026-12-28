@@ -4,7 +4,7 @@
 -- Ne modifie rien (ouverture en lecture seule).
 
 .print '== 1. Schéma'
-SELECT MAX(version) AS version_schema, CASE MAX(version) WHEN 11 THEN 'conforme (0.13.1)' ELSE 'ARRÊT : version inattendue' END AS controle, (SELECT COUNT(*) FROM settings WHERE key = '_selection_v2') AS selection_deja_faite FROM schema_migrations;
+SELECT MAX(version) AS version_schema, CASE MAX(version) WHEN 14 THEN 'conforme (0.13.1 phase 3)' ELSE 'ARRÊT : version inattendue' END AS controle, (SELECT COUNT(*) FROM settings WHERE key = '_selection_v2') AS selection_deja_faite FROM schema_migrations;
 
 .print ''
 .print '== 2. Entreprises ayant une activité contractuelle ou financière (choisir le client à conserver)'
@@ -35,6 +35,10 @@ SELECT status AS statut, COUNT(*) AS nombre FROM prospect_candidates GROUP BY st
 .print ''
 .print '== 5. Recherches de l agent (les « campagnes » de la 0.13.1 ; seront désactivées)'
 SELECT id, name AS recherche, CASE active WHEN 1 THEN 'active' ELSE 'inactive' END AS etat, last_run_at AS derniere_tournee FROM prospect_searches ORDER BY id;
+
+.print ''
+.print '== 5 bis. Campagnes (phase 3 ; seront archivées)'
+SELECT status AS statut, COUNT(*) AS nombre FROM campaigns GROUP BY status ORDER BY status;
 
 .print ''
 .print '== 6. Messages de prospection par statut (planifie, brouillon, approuve = seront annulés)'
@@ -72,3 +76,7 @@ SELECT kind AS type, COUNT(*) AS nombre FROM prospecting_optout GROUP BY kind;
 .print ''
 .print '== 12. Agent de prospection (réglages enregistrés)'
 SELECT json_extract(value, '$.enabled') AS agent_active, json_extract(value, '$.auto_daily_run') AS tournee_auto, json_extract(value, '$.sending_paused') AS envois_suspendus FROM settings WHERE key = 'prospecting';
+
+.print ''
+.print '== 13. Automatismes de facturation (seront désactivés)'
+SELECT json_extract(value, '$.recurring_auto_issue') AS facturation_recurrente_auto, json_extract(value, '$.payment_reminders_auto') AS relances_paiement_auto FROM settings WHERE key = 'automation';
