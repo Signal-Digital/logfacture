@@ -7,6 +7,10 @@
  */
 import { defineConfig, devices } from '@playwright/test';
 
+/** Port du serveur de test (E2E_PORT) : permet plusieurs exécutions en parallèle. */
+const PORT = Number(process.env.E2E_PORT ?? 1420);
+process.env.E2E_PORT = String(PORT);
+
 export default defineConfig({
   testDir: '.',
   timeout: 60_000,
@@ -17,7 +21,7 @@ export default defineConfig({
   retries: 0,
   reporter: process.env.CI ? [['list'], ['html', { open: 'never', outputFolder: '../playwright-report' }]] : 'list',
   use: {
-    baseURL: 'http://127.0.0.1:1420',
+    baseURL: `http://127.0.0.1:${PORT}`,
     trace: 'off',
     viewport: { width: 1440, height: 900 },
     locale: 'fr-FR',
@@ -25,9 +29,9 @@ export default defineConfig({
   },
   projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'], viewport: { width: 1440, height: 900 } } }],
   webServer: {
-    command: 'npx vite --host 127.0.0.1 --port 1420 --strictPort',
+    command: `npx vite --host 127.0.0.1 --port ${PORT} --strictPort`,
     cwd: '..',
-    url: 'http://127.0.0.1:1420',
+    url: `http://127.0.0.1:${PORT}`,
     reuseExistingServer: !process.env.CI,
     timeout: 120_000,
   },

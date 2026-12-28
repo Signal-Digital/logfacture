@@ -12,7 +12,8 @@ export async function openWithReferenceData(page: Page, opts: { fakeServices?: b
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   // Aucune requête hors du serveur local de développement.
-  await page.route(/^(?!http:\/\/127\.0\.0\.1:1420\/)(?!data:)(?!blob:).*/, (route) => route.abort());
+  const port = process.env.E2E_PORT ?? '1420';
+  await page.route(new RegExp(`^(?!http://127\\.0\\.0\\.1:${port}/)(?!data:)(?!blob:).*`), (route) => route.abort());
   await page.clock.setFixedTime(REFERENCE_NOW);
   await page.addInitScript(({ fake, theme }) => {
     (window as any).__signalDeskDemoSeed = async (ctx: any) => {
