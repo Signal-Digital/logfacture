@@ -3,7 +3,7 @@
  * secrets, appels à l'API Claude et à Google Places (clé ajoutée côté natif),
  * envoi SMTP. Les tests utilisent des implémentations simulées.
  */
-export type SecretName = 'anthropic_api_key' | 'google_places_api_key' | 'smtp_password';
+export type SecretName = 'anthropic_api_key' | 'google_places_api_key' | 'smtp_password' | 'pagespeed_api_key';
 
 export interface ApiRequest {
   service: 'anthropic' | 'places';
@@ -72,6 +72,13 @@ export interface ConnectedServices {
   secretSet(name: SecretName, value: string): Promise<void>;
   secretHas(name: SecretName): Promise<boolean>;
   secretDelete(name: SecretName): Promise<void>;
+  /**
+   * V2 (lot 2) : relit directement le trousseau et indique si la valeur enregistrée
+   * est exactement `value` (la valeur n'est jamais renvoyée). Absent : vérification impossible.
+   */
+  secretVerify?(name: SecretName, value: string): Promise<boolean>;
+  /** V2 (lot 2) : requête PageSpeed Insights, clé du trousseau ajoutée côté natif. */
+  pageSpeedFetch?(req: import('./net').NetRequest): Promise<import('./net').NetResponse>;
   api(req: ApiRequest): Promise<ApiResponse>;
   smtpSend(message: SmtpMessage): Promise<SmtpSendReport | void>;
   dnsLookup(name: string, rtype: 'MX' | 'TXT' | 'A'): Promise<DnsAnswer>;

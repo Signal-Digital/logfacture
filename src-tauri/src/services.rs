@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 
 /// Seuls ces secrets peuvent être enregistrés.
-pub const SECRET_NAMES: &[&str] = &["anthropic_api_key", "google_places_api_key", "smtp_password"];
+pub const SECRET_NAMES: &[&str] = &["anthropic_api_key", "google_places_api_key", "smtp_password", "pagespeed_api_key"];
 
 fn check_name(name: &str) -> Result<(), String> {
     if SECRET_NAMES.contains(&name) { Ok(()) } else { Err(format!("Secret inconnu : {name}")) }
@@ -77,6 +77,48 @@ pub fn secret_delete(name: &str) -> Result<(), String> {
 /// Valeur d'un secret, pour les autres modules natifs uniquement (jamais renvoyée à l'interface).
 pub fn secret_value(name: &str) -> Result<String, String> {
     secret_get(name)
+}
+
+/// Secret facultatif (absent : `None`), pour les autres modules natifs uniquement.
+pub fn secret_optional(name: &str) -> Result<Option<String>, String> {
+    read_secret(name)
+}
+
+/// V2 (lot 2) : vérifie, en relisant DIRECTEMENT le trousseau (sans le cache),
+/// que le secret enregistré est bien `expected`. La valeur n'est jamais renvoyée.
+pub fn secret_verify(name: &str, expected: &str) -> Result<bool, String> {
+    let v = match entry(name)?.get_password() {
+        Ok(v) => v,
+        Err(keyring::Error::NoEntry) => return Ok(false),
+        Err(e) => return Err(format!("Trousseau indisponible : {e}")),
+    };
+    let ok = !v.is_empty() && v == expected.trim();
+    if ok { cache_put(name, Some(v)); }
+    Ok(ok)
+}
+
+/// Seule adresse à laquelle la clé PageSpeed peut être ajoutée (côté natif).
+pub const PAGESPEED_PREFIX: &str = "https://www.googleapis.com/pagespeedonline/v5/runPagespeed?";
+
+/// Ajoute la clé PageSpeed à une requête PageSpeed Insights ; toute autre adresse est refusée.
+pub fn pagespeed_url_with_key(url: &str, key: &str) -> Result<String, String> {
+    let refused = || "Clé PageSpeed : adresse refusée.".to_string();
+    let query = url.strip_prefix(PAGESPEED_PREFIX).ok_or_else(refused)?;
+    if url.contains('#') || query.split('&').any(|p| p.to_ascii_lowercase().starts_with("key=")) {
+        return Err(refused());
+    }
+    let key = key.trim();
+    if key.is_empty() { return Err("Clé PageSpeed vide.".into()); }
+    let enc: String = url::form_urlencoded::byte_serialize(key.as_bytes()).collect();
+    Ok(format!("{url}&key={enc}"))
+}
+
+/// Efface toute trace d'un secret (en clair ou encodé) d'un texte renvoyé à l'interface.
+pub fn redact_secret(text: &str, secret: &str) -> String {
+    let secret = secret.trim();
+    if secret.is_empty() { return text.to_string(); }
+    let enc: String = url::form_urlencoded::byte_serialize(secret.as_bytes()).collect();
+    text.replace(secret, "***").replace(&enc, "***")
 }
 
 fn secret_get(name: &str) -> Result<String, String> {
@@ -399,6 +441,26 @@ mod tests {
         assert!(!valid_message_id("<a@b>\r\nBcc: x@y.fr"));
         assert!(!valid_message_id("pas-un-id"));
         assert!(build_email(&SmtpMessage { subject: "a\r\nBcc: x@y.fr".into(), ..m }).is_err());
+    }
+
+    /// Lot 2 (AC-NR-11) : la clé PageSpeed n'est ajoutée qu'aux requêtes PageSpeed Insights,
+    /// et elle est effacée de tout ce qui revient à l'interface.
+    #[test]
+    fn cle_pagespeed_ajoutee_cote_natif_seulement() {
+        assert!(SECRET_NAMES.contains(&"pagespeed_api_key"));
+        let u = "https://www.googleapis.com/pagespeedonline/v5/runPagespeed?url=https%3A%2F%2Fexemple.invalid%2F&strategy=mobile";
+        let with = pagespeed_url_with_key(u, " AIza+fictive/clé ").unwrap();
+        assert!(with.starts_with(u));
+        assert!(with.ends_with("&key=AIza%2Bfictive%2Fcl%C3%A9"), "{with}");
+        // Aucune autre adresse, aucune clé déjà présente, aucun fragment.
+        assert!(pagespeed_url_with_key("https://exemple.invalid/?x=1", "k").is_err());
+        assert!(pagespeed_url_with_key("https://www.googleapis.com/pagespeedonline/v5/runPagespeedX?url=a", "k").is_err());
+        assert!(pagespeed_url_with_key(&format!("{u}&key=autre"), "k").is_err());
+        assert!(pagespeed_url_with_key(&format!("{u}#x"), "k").is_err());
+        assert!(pagespeed_url_with_key(u, "  ").is_err());
+        let red = redact_secret(&format!("erreur pour {with} (AIza+fictive/clé)"), "AIza+fictive/clé");
+        assert!(!red.contains("AIza"), "{red}");
+        assert_eq!(redact_secret("rien", ""), "rien");
     }
 
     /// Lot 0 (AC-NR-06) : en développement, l'envoi est refusé avant toute connexion

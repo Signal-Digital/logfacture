@@ -33,6 +33,8 @@ export async function createTauriPlatform(): Promise<Platform> {
       secretSet: (name, value) => invoke<void>('secret_set', { name, value }),
       secretHas: (name) => invoke<boolean>('secret_has', { name }),
       secretDelete: (name) => invoke<void>('secret_delete', { name }),
+      secretVerify: (name, value) => invoke<boolean>('secret_verify', { name, value }),
+      pageSpeedFetch: (req) => invoke<NetResponse>('pagespeed_fetch', { req }),
       api: (req) => invoke<ApiResponse>('api_request', { req }),
       smtpSend: (message) => invoke<SmtpSendReport>('smtp_send', { message }),
       dnsLookup: (name, rtype) => invoke<DnsAnswer>('dns_lookup', { name, rtype }),

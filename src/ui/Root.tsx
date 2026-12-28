@@ -142,6 +142,8 @@ function Shell() {
         const rec = await runRecurring(ctx.db);
         if (rec.prepared && automation.local_notifications) await platform.notify('Factures récurrentes', `${rec.prepared} brouillon(s) préparé(s)${rec.issued ? `, ${rec.issued} émise(s)` : ''}.`);
         await autoBackup();
+        // V2 (lot 2) : clé PageSpeed copiée dans le trousseau, copie en clair effacée après vérification.
+        await import('@/domain/v2/prospection').then((m) => m.migratePageSpeedKey(ctx)).catch((e) => console.error('Clé PageSpeed', e instanceof Error ? e.name : 'erreur'));
         await autoProspecting();
         await autoInbox();
         if (expired || rec.prepared) invalidate();

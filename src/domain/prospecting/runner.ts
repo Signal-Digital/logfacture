@@ -111,7 +111,9 @@ export async function runDailyRound(ctx: Ctx, opts: RoundOptions = {}): Promise<
     const analysedToday = (await db.get<{ n: number }>('SELECT COUNT(*) AS n FROM prospect_candidates WHERE substr(analysed_at, 1, 10) = ?', [day]))?.n ?? 0;
     const quota = Math.max(0, s.daily_candidates - analysedToday);
     const backlog = (await db.get<{ n: number }>("SELECT COUNT(*) AS n FROM prospect_candidates WHERE status = 'nouveau'"))?.n ?? 0;
-    if (quota > backlog && !stop()) {
+    // V2 (AC-PRO-02) : recherche générale désactivée dès qu'une campagne existe, si `legacy_discovery` est faux.
+    const generalSearch = s.legacy_discovery !== false || (await listCampaigns(db)).length === 0;
+    if (generalSearch && quota > backlog && !stop()) {
       progress('Recherche', "Interrogation de l'annuaire des entreprises");
       try {
         const d = await discoverCompanies(ctx, s, quota - backlog, { onProgress: (m) => progress('Recherche', m), shouldStop: stop });

@@ -176,6 +176,12 @@ export interface ProspectingSettings {
   pitch: string;
   /** Envois de prospection et relances suspendus (aucun envoi possible tant que c'est le cas). */
   sending_paused: boolean;
+  /**
+   * V2 (AC-PRO-02) : recherche générale dans l'annuaire, en plus des campagnes.
+   * Vrai par défaut (comportement de la 0.13 inchangé) ; faux : dès qu'une
+   * campagne existe, seule la recherche des campagnes actives est exécutée.
+   */
+  legacy_discovery: boolean;
   /** Plafond de nouveaux contacts (premiers emails) par jour. */
   daily_new_contacts_cap: number;
   /** Plafond global d'emails de prospection par jour, relances comprises. */
@@ -439,6 +445,7 @@ export const DEFAULT_SETTINGS: AllSettings = {
     sender_title: 'développeur web indépendant et consultant SEO',
     pitch: "j'aide les TPE et PME à avoir un site rapide, bien référencé sur Google et qui leur amène des demandes de clients",
     sending_paused: true,
+    legacy_discovery: true,
     daily_new_contacts_cap: 20,
     daily_send_cap: 40,
     send_spacing_seconds: 60,

@@ -82,6 +82,28 @@ async fn net_fetch(state: tauri::State<'_, AppState>, req: net::NetRequest) -> C
     state.net.fetch(req).await
 }
 
+/// Mesure PageSpeed Insights avec la clé du trousseau (ajoutée ici, jamais
+/// transmise à l'interface) ; sans clé enregistrée, requête gratuite sans clé.
+#[tauri::command]
+async fn pagespeed_fetch(state: tauri::State<'_, AppState>, mut req: net::NetRequest) -> CmdResult<net::NetResponse> {
+    let Some(key) = services::secret_optional("pagespeed_api_key")? else {
+        if !req.url.starts_with(services::PAGESPEED_PREFIX) { return Err("Adresse PageSpeed refusée.".into()); }
+        return state.net.fetch(req).await;
+    };
+    req.url = services::pagespeed_url_with_key(&req.url, &key)?;
+    let mut res = state.net.fetch(req).await.map_err(|e| services::redact_secret(&e, &key))?;
+    res.url = services::redact_secret(&res.url, &key);
+    res.redirects = res.redirects.iter().map(|r| services::redact_secret(r, &key)).collect();
+    res.body = services::redact_secret(&res.body, &key);
+    Ok(res)
+}
+
+/// Vérifie la présence exacte d'une valeur dans le trousseau (relecture directe, valeur jamais renvoyée).
+#[tauri::command]
+fn secret_verify(name: String, value: String) -> CmdResult<bool> {
+    services::secret_verify(&name, &value)
+}
+
 #[tauri::command]
 fn secret_set(name: String, value: String) -> CmdResult<()> {
     services::secret_set(&name, &value)
@@ -304,6 +326,8 @@ pub fn run() {
             secret_set,
             secret_has,
             secret_delete,
+            secret_verify,
+            pagespeed_fetch,
             api_request,
             smtp_send,
             dns_lookup,

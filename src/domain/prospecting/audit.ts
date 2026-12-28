@@ -270,7 +270,10 @@ async function fetchText(ctx: Ctx, url: string, purpose: string, s: ProspectingS
 export async function pageSpeed(ctx: Ctx, url: string, key = ''): Promise<{ data: AuditData['pagespeed']; error?: string }> {
   const api = `https://www.googleapis.com/pagespeedonline/v5/runPagespeed?url=${encodeURIComponent(url)}&strategy=mobile&category=performance&category=seo&category=accessibility&locale=fr${key ? `&key=${encodeURIComponent(key)}` : ''}`;
   try {
-    const res = await agentFetch(ctx, { url: api, headers: { accept: 'application/json' }, timeout_ms: 60000, max_bytes: 5_000_000, min_interval_ms: 1500 }, 'Mesure PageSpeed (Google)');
+    // V2 (lot 2) : clé enregistrée dans le trousseau du système, ajoutée côté natif (jamais lue par l'interface).
+    const viaKeychain = !key && !!ctx.services?.pageSpeedFetch && (await ctx.services.secretHas('pagespeed_api_key').catch(() => false));
+    const net = viaKeychain ? { ...ctx, net: { fetch: ctx.services!.pageSpeedFetch! } } : ctx;
+    const res = await agentFetch(net, { url: api, headers: { accept: 'application/json' }, timeout_ms: 60000, max_bytes: 5_000_000, min_interval_ms: 1500 }, 'Mesure PageSpeed (Google)');
     if (res.status === 429) return { data: null, error: 'quota gratuit PageSpeed atteint' };
     if (res.status !== 200) return { data: null, error: `PageSpeed : code ${res.status}` };
     const j = JSON.parse(res.body);
