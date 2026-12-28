@@ -26,7 +26,7 @@ afterAll(() => rmSync(tmp, { recursive: true, force: true }));
 
 /** Script tel que livré, sans les commandes propres à l'outil sqlite3 (lignes « . »). */
 const script = (name: string, clientId?: number) => {
-  let s = readFileSync(join(DIR, name), 'utf8').split('\n').filter((l) => !l.startsWith('.')).join('\n');
+  let s = readFileSync(join(DIR, name), 'utf8').replace(/\r\n/g, '\n').split('\n').filter((l) => !l.startsWith('.')).join('\n');
   if (clientId != null) s = s.replace('__ID_CLIENT_A_CONSERVER__', String(clientId));
   return s;
 };
@@ -38,7 +38,7 @@ const run = (path: string, sql: string) => {
 
 function fingerprints(db: any, client: number): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const line of readFileSync(join(DIR, 'empreintes.txt'), 'utf8').split('\n')) {
+  for (const line of readFileSync(join(DIR, 'empreintes.txt'), 'utf8').replace(/\r\n/g, '\n').split('\n')) {
     if (!line.trim() || line.startsWith('#')) continue;
     const [table, cols, cond] = line.split('|');
     const where = cond ? `WHERE ${cond.replaceAll(':client', String(client))}` : '';
