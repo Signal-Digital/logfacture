@@ -27,7 +27,7 @@ import { findOptout } from '@/domain/prospecting/compliance';
 import { getPage, legalLink, resetOsmBreaker, type FetchedPage } from '@/domain/prospecting/website';
 import { today } from '@/lib/format';
 import { createNodeNet } from '../prototype/exa/nodeNet';
-import { BudgetExceeded, ExaClient } from '../prototype/exa/exa';
+import { BudgetExceeded, EXA_BASE, ExaClient } from '../prototype/exa/exa';
 import { collectContacts, type ContactResult } from '../prototype/exa/contacts';
 import { qualify, type Qualification } from '../prototype/exa/qualify';
 import { discoverWithExa, findSiteWithExa } from '../prototype/exa/methods';
@@ -75,6 +75,7 @@ interface Row {
   name: string;
   city: string | null;
   naf: string | null;
+  legalForm: string;
   candidateId: number;
   old: { site: string | null; url: string | null; email: string | null; emailStatus: string | null; phone: string | null; score: number | null; tier: string | null; status: string; blockers: string[] };
   m1?: { site: string; url: string | null; how: string; via: 'ancien moteur' | 'Exa' | 'aucun'; directories: string[]; contacts: ContactResult | null; q: Qualification };
@@ -94,7 +95,14 @@ describe.skipIf(!run)('prototype Exa : recette sur 100 entreprises réelles', ()
       : execFileSync('security', ['find-generic-password', '-s', 'fr.signaldigital.signaldesk.dev', '-a', 'exa_api_key', '-w'], { encoding: 'utf8' }).trim();
     const perSegment = Math.min(50, Math.max(1, Number(process.env.RECETTE_N || 50)));
     const dryFetch = async () => ({ status: 200, text: async () => JSON.stringify({ results: [], costDollars: { total: 0.004 } }) });
-    const exa = process.env.EXA_DRY_RUN === '1' ? new ExaClient(key, cap, dryFetch) : new ExaClient(key, cap);
+    const exa = process.env.EXA_DRY_RUN === '1' ? new ExaClient(key, cap, dryFetch) : new ExaClient(key, cap, undefined, process.env.EXA_BASE || EXA_BASE);
+    // Entrepreneurs individuels : leur raison sociale est le nom d'une personne. Par défaut,
+    // seule leur enseigne (nom commercial) est envoyée à Exa ; sans enseigne, pas de recherche Exa.
+    const sendPersonNames = process.env.EXA_EI === 'oui';
+    let skippedPersonNames = 0;
+    // Contrôle immédiat de la clé et du serveur (1 requête, 0,004 $) avant les étapes longues.
+    await exa.search("couvreur Côte-d'Or", { purpose: 'Contrôle de la clé', numResults: 1 });
+    log(`Clé Exa acceptée par ${exa.base}.`);
 
     const ctx = await newCtx();
     const net = createNodeNet();
@@ -141,7 +149,7 @@ describe.skipIf(!run)('prototype Exa : recette sur 100 entreprises réelles', ()
     for (const { seg, d } of sample) {
       const id = await addCandidate(ctx, d, `Recette ${seg.label}`, s, null, { id: camp[seg.key], family: 'direct', segment: seg.oldSegment });
       if (typeof id === 'string') { blockedAtEntry[id] = (blockedAtEntry[id] ?? 0) + 1; continue; }
-      rows.push({ segment: seg.key, siren: d.siren, name: displayName(d), city: d.city, naf: d.naf_code, candidateId: id, old: null as any });
+      rows.push({ segment: seg.key, siren: d.siren, name: displayName(d), city: d.city, naf: d.naf_code, legalForm: d.legal_form, candidateId: id, old: null as any });
     }
     const t0 = Date.now();
     const h0 = await httpCount();
@@ -188,8 +196,12 @@ describe.skipIf(!run)('prototype Exa : recette sur 100 entreprises réelles', ()
           if (l) { const lp = await getPage(ctx, l, 'Méthode 1 : mentions légales'); if (!('error' in lp) && lp.res.status < 400) legal = lp; }
           via = 'ancien moteur';
         }
+      } else if (!budgetStop && site !== 'inaccessible' && r.legalForm === 'Entrepreneur individuel' && !sendPersonNames && !(c.enseigne && c.enseigne.length >= 3)) {
+        skippedPersonNames += 1;
+        how = 'entrepreneur individuel sans enseigne : nom de personne non envoyé au moteur de recherche';
       } else if (!budgetStop && site !== 'inaccessible') {
         try {
+          // La requête utilise l'enseigne quand elle existe (displayName) ; le nom complet ne sert qu'à la vérification locale.
           const f = await findSiteWithExa(ctx, exa, { name: c.name, enseigne: c.enseigne, city: c.city, postal_code: c.postal_code, siren: c.siren }, seg.metier);
           if (!f.exaUnavailable) searchedWith.push('moteur de recherche Exa');
           directories = f.directories;
@@ -321,7 +333,7 @@ describe.skipIf(!run)('prototype Exa : recette sur 100 entreprises réelles', ()
     const md = [
       `# Recette Exa — ${new Date().toLocaleString('fr-FR')}`,
       '',
-      `Échantillon : ${n} entreprises distinctes de Côte-d'Or (${rows.filter((r) => r.segment === 'couvreur').length} couvreurs 43.91A/B, ${rows.filter((r) => r.segment === 'menuisier').length} menuisiers 43.32A). Base de production lue : ${prod.loaded ? 'oui (lecture seule)' : 'NON'}. Entrées refusées à l'ajout : ${JSON.stringify(blockedAtEntry)}. Aucun email envoyé. Claude : 0 appel.`,
+      `Échantillon : ${n} entreprises distinctes de Côte-d'Or (${rows.filter((r) => r.segment === 'couvreur').length} couvreurs 43.91A/B, ${rows.filter((r) => r.segment === 'menuisier').length} menuisiers 43.32A). Base de production lue : ${prod.loaded ? 'oui (lecture seule)' : 'NON'}. Entrées refusées à l'ajout : ${JSON.stringify(blockedAtEntry)}. Aucun email envoyé. Claude : 0 appel. Serveur Exa : ${exa.base}. Entrepreneurs individuels sans enseigne non recherchés dans Exa (nom de personne) : ${skippedPersonNames}.`,
       '',
       ...table.map((r, i) => `| ${r.join(' | ')} |${i === 0 ? `\n|${r.map(() => '---').join('|')}|` : ''}`),
       '',

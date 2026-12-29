@@ -24,12 +24,12 @@ function fakeExa(responses: { status: number; body: unknown }[]) {
 }
 
 describe('client Exa', () => {
-  it('appelle le serveur européen en recherche « lite » et compte le coût réel', async () => {
+  it('appelle le serveur standard en recherche « lite » et compte le coût réel', async () => {
     const f = fakeExa([{ status: 200, body: { results: [{ url: 'https://couverture-exemple.invalid/', title: 'Exemple' }], costDollars: { total: 0.004 } } }]);
     const exa = new ExaClient(KEY, 2, f.fn);
     const r = await exa.search('Couverture Exemple couvreur Dijon', { purpose: 'test' });
     expect(r).toHaveLength(1);
-    expect(f.sent[0].url).toBe('https://api.eu.exa.ai/search');
+    expect(f.sent[0].url).toBe('https://api.exa.ai/search');
     expect(f.sent[0].body).toMatchObject({ type: 'lite', numResults: 10, userLocation: 'FR' });
     expect(exa.spent).toBe(0.004);
     expect(JSON.stringify(exa.calls)).not.toContain(KEY);
@@ -56,6 +56,15 @@ describe('client Exa', () => {
   it('estime le coût des résultats au-delà de 10', () => {
     expect(estimateSearchCost('lite', 10)).toBe(0.004);
     expect(estimateSearchCost('auto', 20)).toBeCloseTo(0.017);
+  });
+
+  it('explique un refus sans jamais citer la clé', async () => {
+    const f = fakeExa([{ status: 403, body: { error: 'Key not valid for this region', tag: 'FEATURE_DISABLED' } }]);
+    const exa = new ExaClient(KEY, 2, f.fn, 'https://api.eu.exa.ai');
+    const err = (await exa.search('x', { purpose: 't' }).catch((e) => e)) as Error;
+    expect(err.message).toMatch(/403 : FEATURE_DISABLED — Key not valid/);
+    expect(err.message).not.toContain(KEY);
+    expect(f.sent).toHaveLength(1);
   });
 
   it('refuse de démarrer sans clé', () => {

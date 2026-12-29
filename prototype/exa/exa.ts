@@ -1,7 +1,8 @@
 /**
  * Client Exa minimal pour le prototype (phase B).
  *
- * - Serveur européen (api.eu.exa.ai) : traitement dans l'Union européenne.
+ * - Serveur standard (api.exa.ai, traitement aux États-Unis). Le serveur européen
+ *   (api.eu.exa.ai) n'accepte que les clés d'une équipe « EU » ouverte par Exa sur demande.
  * - Recherche « lite » par défaut : le type le moins cher (0,004 $ jusqu'à 10 résultats).
  * - Budget plafonné : l'appel est refusé AVANT envoi si le coût estimé le ferait dépasser.
  *   Le coût réel renvoyé par Exa (`costDollars.total`) remplace l'estimation ; les échecs et
@@ -11,7 +12,8 @@
  *   métier, ville) : jamais de nom de dirigeant ni d'adresse email.
  */
 
-export const EXA_BASE = 'https://api.eu.exa.ai';
+export const EXA_BASE = 'https://api.exa.ai';
+export const EXA_BASE_EU = 'https://api.eu.exa.ai';
 
 /** Tarifs publics (docs Exa, page Pricing, consultée le 29/12/2026), en dollars par requête. */
 export const EXA_PRICES = {
@@ -56,6 +58,7 @@ export class ExaClient {
     private readonly key: string,
     readonly capUsd: number,
     private readonly fetchFn: FetchLike = fetch as unknown as FetchLike,
+    readonly base: string = EXA_BASE,
   ) {
     if (!key || key.length < 10) throw new Error('Clé Exa absente du trousseau.');
   }
@@ -75,7 +78,7 @@ export class ExaClient {
       let status: number | 'erreur' = 'erreur';
       let body = '';
       try {
-        const res = await this.fetchFn(`${EXA_BASE}/search`, {
+        const res = await this.fetchFn(`${this.base}/search`, {
           method: 'POST',
           headers: { 'content-type': 'application/json', 'x-api-key': this.key },
           body: JSON.stringify({ query, type, numResults, userLocation: 'FR' }),
@@ -95,7 +98,11 @@ export class ExaClient {
       const results: ExaResult[] = status === 200 && Array.isArray(json?.results) ? json.results.map((r: any) => ({ url: String(r.url ?? ''), title: r.title ?? null })).filter((r: ExaResult) => /^https?:\/\//.test(r.url)) : [];
       this.calls.push({ at: new Date().toISOString(), purpose: opts.purpose, query, status, results: results.length, cost, estimated: real == null, ms: Date.now() - t });
       if (status === 200) return results;
-      if (status === 401 || status === 403) throw new Error(`Exa refuse la clé (code ${status}) : vérifiez la clé enregistrée dans le trousseau.`);
+      if (status === 401 || status === 402 || status === 403) {
+        // Message d'erreur d'Exa (étiquette et explication), jamais la clé.
+        const detail = [json?.tag, typeof json?.error === 'string' ? json.error.slice(0, 200) : null].filter(Boolean).join(' — ');
+        throw new Error(`Exa refuse la requête (code ${status}${detail ? ` : ${detail}` : ''}) sur ${this.base}.`);
+      }
       if (status === 400) return null;
       await new Promise((r) => setTimeout(r, 2000));
     }
