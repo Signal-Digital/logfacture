@@ -6,6 +6,7 @@ import { collectContacts, emailKind, rankEmails } from '../prototype/exa/contact
 import { qualify, type QualifyInput } from '../prototype/exa/qualify';
 import { sirensIn, siteQuery } from '../prototype/exa/methods';
 import { parseRobots, robotsAllows } from '../prototype/exa/nodeNet';
+import { assessOwnership, domainResembles, platformHostsFrom, sharedValues } from '../prototype/exa/official';
 import { parseHtml } from '@/domain/prospecting/html';
 import { finding } from '@/domain/prospecting/audit';
 import { newCtx } from './helpers';
@@ -147,50 +148,116 @@ describe('coordonnées sourcées', () => {
   });
 });
 
-describe('qualification par conditions', () => {
+describe('qualification : éligible, à vérifier, non retenu', () => {
   const email = { value: 'contact@exemple.fr', kind: 'domaine_du_site' as const, generic: true, source_url: 'https://exemple.fr/contact', seen_at: '2026-12-29', mx: true };
-  const base: QualifyInput = { registryOk: true, segmentMatch: true, siteState: 'confirme', searchedWith: ['annuaire', 'domaines probables'], directories: [], findings: [], unknowns: [], emails: [email], phones: [], optedOut: false, recentContact: false };
+  const site = { kind: 'officiel' as const, ownership: 'officiel_confirme' as const, url: 'https://exemple.fr/' };
+  const base: QualifyInput = { registryOk: true, segmentMatch: true, site, findings: [], auditGaps: [], emails: [email], phones: [], optedOut: false, recentContact: false };
   const f = (code: string) => ({ ...finding(code, 'preuve'), url: 'https://exemple.fr/', confidence: 'confirme' as const });
 
-  it('site confirmé + défaut majeur + email sourcé = éligible (refonte)', () => {
+  it('site officiel + défaut majeur + coordonnée sourcée = éligible (refonte)', () => {
     const q = qualify({ ...base, findings: [f('no_viewport')] });
-    expect(q).toMatchObject({ eligible: true, offer: 'refonte', reliability: 'haute' });
+    expect(q).toMatchObject({ outcome: 'eligible', offer: 'refonte', reliability: 'haute' });
     expect(q.evidence[0].url).toBe('https://exemple.fr/');
   });
 
-  it('un seul défaut significatif ne suffit pas, le titre trop long non plus', () => {
-    expect(qualify({ ...base, findings: [f('no_contact'), f('bad_title')] }).eligible).toBe(false);
-    expect(qualify({ ...base, findings: [f('no_contact'), f('thin_content')] }).eligible).toBe(true);
+  it('une performance mobile mesurée faible est un défaut majeur', () => {
+    expect(qualify({ ...base, findings: [f('psi_perf_low')] }).outcome).toBe('eligible');
   });
 
-  it('un constat non confirmé (mesure partielle) ne compte pas', () => {
+  it('aucun défaut mais mesure incomplète = à vérifier (inconnu, pas négatif)', () => {
+    const q = qualify({ ...base, auditGaps: ['performance mobile non mesurée'] });
+    expect(q.outcome).toBe('a_verifier');
+    expect(q.negatives).toEqual([]);
+    expect(q.unknowns[0]).toMatch(/performance mobile non mesurée/);
+  });
+
+  it('aucun défaut avec mesure complète = non retenu (négatif vérifié)', () => {
+    const q = qualify(base);
+    expect(q.outcome).toBe('non_retenu');
+    expect(q.negatives).toContain('Aucun défaut significatif constaté');
+  });
+
+  it('un seul défaut significatif ne suffit pas ; deux, oui', () => {
+    expect(qualify({ ...base, findings: [f('no_contact'), f('bad_title')] }).outcome).toBe('non_retenu');
+    expect(qualify({ ...base, findings: [f('no_contact'), f('thin_content')] }).outcome).toBe('eligible');
+  });
+
+  it('un constat non confirmé ne compte pas', () => {
     expect(qualify({ ...base, findings: [{ ...f('no_viewport'), confidence: 'non_confirme' as const }] }).eligible).toBe(false);
   });
 
-  it('création : « site non trouvé » exige la recherche approfondie et n’affirme jamais l’absence', () => {
-    const noSite = { ...base, siteState: 'non_trouve' as const, emails: [], phones: [{ value: '03 80 00 00 00', source_url: 'x', seen_at: 'd' }] };
-    expect(qualify(noSite).missing.join()).toMatch(/Recherche du site incomplète/);
-    const q = qualify({ ...noSite, searchedWith: ['annuaire', 'domaines probables', 'moteur de recherche Exa'] });
-    expect(q).toMatchObject({ eligible: true, offer: 'creation' });
+  it('création : « aucun site trouvé » n’affirme jamais l’absence, et sans coordonnée de l’artisan reste non retenu', () => {
+    const q = qualify({ ...base, emails: [], site: { kind: 'aucun', searchedWith: ['domaines probables', 'moteur de recherche Exa'], platforms: ['annuaire.invalid'] } });
+    expect(q.offer).toBe('creation');
     expect(q.motive).toMatch(/absence non confirmée/);
+    expect(q.outcome).toBe('non_retenu');
+    expect(q.negatives.join()).toMatch(/annuaires, non exploités/);
   });
 
-  it('opposition, contact récent et identité contradictoire bloquent', () => {
+  it('création : recherche incomplète = inconnu', () => {
+    const q = qualify({ ...base, emails: [], phones: [{ value: '03 80 00 00 00', source_url: 'x', seen_at: 'd' }], site: { kind: 'aucun', searchedWith: ['domaines probables'], platforms: [] } });
+    expect(q.outcome).toBe('a_verifier');
+  });
+
+  it('site inconnu = à vérifier', () => {
+    expect(qualify({ ...base, site: { kind: 'inconnu', reason: 'site protégé' } }).outcome).toBe('a_verifier');
+  });
+
+  it('opposition et contact récent bloquent', () => {
     const good = { ...base, findings: [f('no_viewport')] };
-    expect(qualify({ ...good, optedOut: true }).eligible).toBe(false);
-    expect(qualify({ ...good, recentContact: true }).eligible).toBe(false);
-    expect(qualify({ ...good, siteState: 'contradictoire' }).eligible).toBe(false);
+    expect(qualify({ ...good, optedOut: true }).outcome).toBe('non_retenu');
+    expect(qualify({ ...good, recentContact: true }).outcome).toBe('non_retenu');
   });
 
-  it('sans coordonnée sourcée : non éligible, motif explicite', () => {
+  it('site officiel sans coordonnée publiée : non retenu, motif explicite', () => {
     const q = qualify({ ...base, findings: [f('no_viewport')], emails: [] });
-    expect(q.eligible).toBe(false);
-    expect(q.missing).toContain('Aucune coordonnée professionnelle publiée sur une source officielle');
+    expect(q.negatives).toContain('Aucune coordonnée publiée sur le site officiel');
+  });
+});
+
+describe('propriété des sites (correction de la première recette)', () => {
+  const page = (url: string, html: string) => ({ url, res: { status: 200, url, redirects: [], headers: { 'content-type': 'text/html' }, body: html, bytes: html.length, truncated: false, elapsed_ms: 10 }, page: parseHtml(html) }) as any;
+  const co = { siren: '812345678', name: 'MENUISERIE EXEMPLE', enseigne: null, city: 'Beaune', postal_code: '21200' };
+
+  it('fiche d’annuaire affichant le SIREN : plateforme, jamais site officiel', () => {
+    const fiche = page('https://annuaire-artisans.invalid/menuisier/beaune/menuiserie-exemple/', '<h1>Menuiserie Exemple</h1><p>SIREN 812 345 678 — Beaune 21200</p>');
+    expect(assessOwnership(co, fiche, undefined, new Set()).ownership).toBe('plateforme');
+    expect(assessOwnership(co, fiche, undefined, new Set(['annuaire-artisans.invalid'])).ownership).toBe('plateforme');
   });
 
-  it('une inconnue reste une inconnue (ni besoin ni blocage)', () => {
-    const q = qualify({ ...base, findings: [f('no_viewport')], unknowns: ['Performance mobile non mesurée'] });
-    expect(q.eligible).toBe(true);
-    expect(q.unknowns).toEqual(['Performance mobile non mesurée']);
+  it('SIREN dans les mentions légales du site : officiel confirmé', () => {
+    const home = page('https://www.menuiserie-exemple.fr/', '<p>Accueil</p>');
+    const legal = page('https://www.menuiserie-exemple.fr/mentions-legales', '<p>SARL Menuiserie Exemple — RCS Dijon 812 345 678</p>');
+    expect(assessOwnership(co, home, legal, new Set()).ownership).toBe('officiel_confirme');
+  });
+
+  it('domaine deviné à partir d’un nom de famille, site étranger : incertain, pas officiel', () => {
+    const c = { siren: '812345678', name: 'MARTIN SARL', enseigne: null, city: 'Dole', postal_code: '39100' };
+    const home = page('https://martin.invalid/', '<p>Welcome to Martin Inc, our products</p>');
+    expect(assessOwnership(c, home, undefined, new Set()).ownership).toBe('incertain');
+  });
+
+  it('mentions légales d’une autre entreprise sur un domaine sans rapport : tiers', () => {
+    const home = page('https://www.autre-site.invalid/', '<p>Menuiserie Exemple Beaune</p>');
+    const legal = page('https://www.autre-site.invalid/mentions', '<p>Éditeur : SAS Plateforme, SIREN 999 888 777</p>');
+    expect(assessOwnership(co, home, legal, new Set()).ownership).toBe('tiers');
+  });
+
+  it('domaine au nom de l’entreprise, nom et commune présents, en français : officiel probable', () => {
+    const home = page('https://menuiserie-exemple.fr/', '<title>Menuiserie Exemple</title><p>Votre menuisier à Beaune, devis gratuit, contact</p>');
+    expect(assessOwnership(co, home, undefined, new Set()).ownership).toBe('officiel_probable');
+  });
+
+  it('ressemblance du domaine : mot distinctif, sigle, sous-domaine de créateur de site', () => {
+    expect(domainResembles('https://www.exemple-toiture.fr/', ['Sarl Exemple'])).toBe(true);
+    expect(domainResembles('https://www.atelier-acs.invalid/', ["L'Atelier Christophe Suard"])).toBe(true);
+    expect(domainResembles('https://exemple.wixsite.com/site', ['Exemple Couverture'])).toBe(true);
+    expect(domainResembles('https://www.toitures-dijon.fr/', ['Sarl Exemple'])).toBe(false);
+  });
+
+  it('plateformes et numéros partagés détectés sur plusieurs entreprises', () => {
+    const hosts = platformHostsFrom([{ urls: ['https://p.invalid/a', 'https://x.fr/'] }, { urls: ['https://p.invalid/b'] }, { urls: ['https://p.invalid/c'] }]);
+    expect([...hosts]).toEqual(['p.invalid']);
+    expect([...sharedValues([['09 72 00 00 00', '03 80 00 00 01'], ['09 72 00 00 00']])]).toEqual(['09 72 00 00 00']);
   });
 });

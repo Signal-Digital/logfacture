@@ -159,3 +159,13 @@ export async function discoverWithExa(
   }
   return out;
 }
+
+/** Version 2 : recherche seule ; la vérification de propriété est faite ensuite (official.ts). */
+export async function searchSiteCandidates(exa: ExaClient, c: Identity, metier: string): Promise<{ urls: string[]; directories: string[] } | null> {
+  const results = await exa.search(siteQuery(c, metier), { purpose: 'Site officiel', numResults: 10 });
+  if (results == null) return null;
+  return {
+    urls: results.filter((r) => !isDirectory(r.url)).map((r) => r.url),
+    directories: [...new Set(results.filter((r) => isDirectory(r.url)).map((r) => hostOf(r.url)))],
+  };
+}

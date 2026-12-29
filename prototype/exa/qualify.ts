@@ -1,38 +1,38 @@
 /**
- * Qualification commerciale expérimentale (phase C).
+ * Qualification commerciale expérimentale (phase C, version 2).
  *
- * Pas de seuil de points : un prospect est « éligible » quand QUATRE conditions
- * vérifiables sont réunies, et qu'aucun critère éliminatoire ne s'applique :
- *  1. identité et activité vérifiées (annuaire officiel + site rattaché à l'entreprise, ou aucun site) ;
- *  2. activité correspondant au segment ciblé (code d'activité exact) ;
- *  3. besoin observable, avec sa preuve (constat daté sur une page, ou absence de site après recherche approfondie) ;
- *  4. coordonnée professionnelle exploitable et sourcée (publiée sur le site officiel).
- *
+ * Pas de seuil de points. Trois issues possibles, jamais confondues :
+ *  - « éligible » : identité vérifiée, activité du segment, besoin CONSTATÉ (preuve datée),
+ *    coordonnée publiée par l'artisan lui-même, aucun blocage ;
+ *  - « à vérifier » : rien de négatif, mais au moins une information est INCONNUE
+ *    (site incertain ou protégé, mesure impossible, recherche incomplète) ;
+ *  - « non retenu » : une vérification a donné un résultat NÉGATIF (aucun défaut, aucune
+ *    coordonnée publiée…) ou un blocage s'applique (opposition, contact récent…).
  * Potentiel commercial et fiabilité de l'analyse sont deux notes distinctes.
- * Une donnée inconnue (mesure impossible, quota atteint) est affichée comme inconnue :
- * elle ne rend pas le prospect inéligible, mais ne compte pas non plus comme un besoin.
  */
 import type { Finding } from '@/domain/prospecting/audit';
 import type { SourcedEmail, SourcedPhone } from './contacts';
 
 export type Offer = 'creation' | 'refonte';
+export type Outcome = 'eligible' | 'a_verifier' | 'non_retenu';
 
-/** Défauts suffisants à eux seuls pour justifier un contact (refonte ou remise en état). */
-export const MAJOR_DEFECTS = ['site_down', 'no_viewport', 'noindex', 'no_https', 'outdated_cms'];
-/** Défauts significatifs : il en faut deux pour constituer un besoin. */
-export const SIGNIFICANT_DEFECTS = ['psi_perf_low', 'slow_server', 'no_contact', 'thin_content', 'no_legal', 'no_title', 'heavy_page', 'old_copyright'];
+/** Défauts suffisants à eux seuls pour justifier un contact. */
+export const MAJOR_DEFECTS = ['site_down', 'no_viewport', 'noindex', 'no_https', 'outdated_cms', 'psi_perf_low'];
+/** Défauts significatifs : il en faut deux. */
+export const SIGNIFICANT_DEFECTS = ['slow_server', 'no_contact', 'thin_content', 'no_legal', 'no_title', 'heavy_page', 'old_copyright'];
+
+export type SiteFinding =
+  | { kind: 'officiel'; ownership: 'officiel_confirme' | 'officiel_probable'; url: string }
+  | { kind: 'aucun'; searchedWith: string[]; platforms: string[] }
+  | { kind: 'inconnu'; reason: string };
 
 export interface QualifyInput {
   registryOk: boolean;
   segmentMatch: boolean;
-  siteState: 'confirme' | 'probable' | 'non_trouve' | 'parking' | 'inaccessible' | 'protege' | 'contradictoire';
-  /** Méthodes de recherche du site réellement exécutées (« annuaire », « OpenStreetMap », « domaines probables », « moteur de recherche Exa »). */
-  searchedWith: string[];
-  /** Annuaires ou réseaux où l'entreprise apparaît (sans site officiel). */
-  directories: string[];
+  site: SiteFinding;
   findings: Finding[];
-  /** Mesures impossibles (quota PageSpeed, site construit en JavaScript…). */
-  unknowns: string[];
+  /** Contrôles de défauts incomplets (ex. « performance mobile non mesurée »). */
+  auditGaps: string[];
   emails: SourcedEmail[];
   phones: SourcedPhone[];
   optedOut: boolean;
@@ -40,28 +40,30 @@ export interface QualifyInput {
 }
 
 export interface Qualification {
+  outcome: Outcome;
   eligible: boolean;
   offer: Offer | null;
   motive: string | null;
   evidence: { label: string; url: string | null }[];
   blockers: string[];
-  missing: string[];
+  /** Résultats négatifs vérifiés. */
+  negatives: string[];
+  /** Informations inconnues (ni positives ni négatives). */
+  unknowns: string[];
   potential: 'fort' | 'moyen' | 'faible';
   reliability: 'haute' | 'moyenne' | 'faible';
-  unknowns: string[];
 }
 
-/** Recherche « approfondie » : au minimum les domaines probables ET un moteur de recherche (OpenStreetMap en complément quand il répond). */
 const DEEP_SEARCH = ['domaines probables', 'moteur de recherche Exa'];
 
 export function qualify(i: QualifyInput): Qualification {
   const blockers: string[] = [];
-  const missing: string[] = [];
+  const negatives: string[] = [];
+  const unknowns: string[] = [];
   if (i.optedOut) blockers.push('Opposition enregistrée');
   if (i.recentContact) blockers.push('Contact récent (même adresse ou même domaine)');
-  if (i.siteState === 'contradictoire') blockers.push('Identité contradictoire (homonyme ou site sans rapport)');
-  if (!i.registryOk) blockers.push("Entreprise non confirmée dans l'annuaire officiel (fermée, non diffusible ou hors zone)");
-  if (!i.segmentMatch) missing.push("Activité hors du segment ciblé (code d'activité)");
+  if (!i.registryOk) blockers.push("Entreprise non confirmée dans l'annuaire officiel");
+  if (!i.segmentMatch) negatives.push("Activité hors du segment ciblé (code d'activité)");
 
   const confirmed = i.findings.filter((f) => f.confidence === 'confirme');
   const major = confirmed.filter((f) => MAJOR_DEFECTS.includes(f.code));
@@ -69,46 +71,34 @@ export function qualify(i: QualifyInput): Qualification {
   let offer: Offer | null = null;
   let motive: string | null = null;
   const evidence: Qualification['evidence'] = [];
-  const hasSite = i.siteState === 'confirme' || i.siteState === 'probable';
-  if (hasSite) {
+  const site = i.site;
+
+  if (site.kind === 'officiel') {
     offer = 'refonte';
     if (major.length || significant.length >= 2) {
       const used = [...major, ...significant].slice(0, 3);
       motive = used.map((f) => f.message + (f.evidence ? ` (${f.evidence})` : '')).join(' ; ');
       for (const f of used) evidence.push({ label: f.message, url: f.url ?? null });
-    } else missing.push(significant.length === 1 ? 'Un seul défaut significatif constaté (insuffisant pour une refonte)' : 'Aucun défaut significatif constaté');
-  } else if (i.siteState === 'inaccessible') {
-    offer = 'refonte';
-    const down = i.findings.find((f) => f.code === 'site_down');
-    motive = `Site annoncé mais inaccessible lors de l'analyse${down?.evidence ? ` (${down.evidence})` : ''}`;
-    evidence.push({ label: 'Site inaccessible', url: down?.url ?? null });
-  } else if (i.siteState === 'non_trouve' || i.siteState === 'parking') {
+    } else if (i.auditGaps.length) unknowns.push(`Besoin non établi : ${i.auditGaps.join(', ')}`);
+    else negatives.push(significant.length === 1 ? 'Un seul défaut significatif (insuffisant)' : 'Aucun défaut significatif constaté');
+    if (!i.emails.length && !i.phones.length) negatives.push('Aucune coordonnée publiée sur le site officiel');
+  } else if (site.kind === 'aucun') {
     offer = 'creation';
-    const deep = DEEP_SEARCH.every((m) => i.searchedWith.includes(m));
-    if (deep) {
-      motive = i.siteState === 'parking'
-        ? "Nom de domaine réservé mais sans site en ligne (page d'attente constatée)"
-        : `Aucun site trouvé après recherche approfondie (${i.searchedWith.join(', ')})${i.directories.length ? ` ; présence seulement sur ${i.directories.slice(0, 3).join(', ')}` : ''} — absence non confirmée`;
+    const missingSearch = DEEP_SEARCH.filter((m) => !site.searchedWith.includes(m));
+    if (missingSearch.length) unknowns.push(`Recherche du site incomplète (${missingSearch.join(', ')} non effectuée)`);
+    else {
+      motive = `Aucun site officiel trouvé (${site.searchedWith.join(', ')})${site.platforms.length ? ` ; présent seulement sur ${site.platforms.slice(0, 3).join(', ')}` : ''} — absence non confirmée`;
       evidence.push({ label: motive, url: null });
-    } else missing.push(`Recherche du site incomplète (${DEEP_SEARCH.filter((m) => !i.searchedWith.includes(m)).join(', ')} non effectuée)`);
-  } else if (i.siteState === 'protege') missing.push('Site protégé contre les robots : besoin non vérifiable automatiquement');
+    }
+    // Sans site officiel, aucune coordonnée publiée par l'artisan lui-même n'est disponible.
+    if (!i.emails.length && !i.phones.length) negatives.push('Aucune coordonnée publiée par l’artisan (seulement des annuaires, non exploités)');
+  } else {
+    unknowns.push(`Site : ${site.reason}`);
+  }
 
-  if (!motive && !missing.length) missing.push('Aucun besoin observable');
-  const exploitable = i.emails.length > 0 || i.phones.length > 0;
-  if (!exploitable) missing.push('Aucune coordonnée professionnelle publiée sur une source officielle');
-
-  const reliability: Qualification['reliability'] = i.siteState === 'confirme' || (!hasSite && i.siteState !== 'protege' && i.registryOk) ? 'haute' : i.siteState === 'probable' ? 'moyenne' : 'faible';
+  const outcome: Outcome = blockers.length || negatives.length ? 'non_retenu' : unknowns.length || !motive ? 'a_verifier' : 'eligible';
+  const reliability: Qualification['reliability'] = site.kind === 'officiel' ? (site.ownership === 'officiel_confirme' ? 'haute' : 'moyenne') : site.kind === 'aucun' ? 'moyenne' : 'faible';
   const genericDomain = i.emails.some((e) => e.kind === 'domaine_du_site' && e.generic);
-  const potential: Qualification['potential'] = major.length + (i.siteState === 'parking' ? 1 : 0) + (genericDomain ? 1 : 0) >= 2 || (major.length && significant.length) ? 'fort' : motive ? 'moyen' : 'faible';
-  return {
-    eligible: !blockers.length && !missing.length && !!motive,
-    offer,
-    motive,
-    evidence,
-    blockers,
-    missing,
-    potential,
-    reliability,
-    unknowns: i.unknowns,
-  };
+  const potential: Qualification['potential'] = major.length >= 2 || (major.length > 0 && (significant.length > 0 || genericDomain)) ? 'fort' : motive ? 'moyen' : 'faible';
+  return { outcome, eligible: outcome === 'eligible', offer, motive, evidence, blockers, negatives, unknowns, potential, reliability };
 }

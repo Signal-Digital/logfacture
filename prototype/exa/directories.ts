@@ -13,6 +13,12 @@ const DIRECTORY_HOSTS = [
   'fr.kompass.com', 'mister-auto.com', 'leboncoin.fr', 'indeed.com', 'fr.indeed.com', 'hellowork.com', 'welcometothejungle.com', 'francetravail.fr',
   'societeinfo.com', 'dirigeant.societe.com', 'data.gouv.fr', 'entreprise.data.gouv.fr', 'sirene.fr', 'insee.fr', 'qualibat.com', 'france-renov.gouv.fr',
   'annuaire.118712.fr', '118712.fr', '118000.fr', 'annuaire-mairie.fr', 'wikipedia.org', 'fr.wikipedia.org', 'mappy.fr', 'ouvert.fr', 'horaires.lefigaro.fr',
+  // Plateformes rencontrées lors de la première recette (fiches d'artisans, numéros de mise en relation).
+  'touscouvreurs.fr', 'tousmenuisiers.fr', 'batiment.e-pro.fr', 'e-pro.fr', 'dreelo.fr', 'proxiartisan.fr', 'deedz.fr', 'couvreurdevis.fr',
+  'couvreur-qualifie.fr', 'couvreurdefrance.fr', 'couvreur-pres-de-chez-moi.fr', 'referencement-annuaire.fr', 'francereprises.com',
+  'prozissimo.com', 'efficiencehabitation.fr', 'meilleur-artisan.com', 'clubtravaux.com', 'mon-artisan-rge.fr', 'prodestravaux.com',
+  'nosavis.com', 'artisan-menuiserie-local.fr', 'moncarnettravaux.fr', 'annuaire-pro-btp.fr', 'annuaire-du-couvreur.fr',
+  'annuaire-entreprises-rge.fr', 'annuaire-artisans-france.fr', 'abosociete.fr', 'fichesociete.fr', 'societe.ninja', 'entreprises.lagazettefrance.fr',
   'artisan-cmatrice.fr', 'les-artisans.fr', 'annuaire-artisans-france.com', 'bobex.fr', 'devis-artisans.fr', 'trustup.fr', 'izi-by-edf.fr', 'batiweb.com',
 ];
 
