@@ -53,6 +53,9 @@ export interface RelationRow {
   recurring_monthly_cents: number;
   next_action: string | null;
   next_action_date: string | null;
+  /** Avancement commercial (Nouveau, À contacter, Contacté…), voir prospectStatus. */
+  commercial_status: string;
+  status_changed_at: string | null;
 }
 
 const MONTHLY_DIVISOR = { mensuel: 1, trimestriel: 3, semestriel: 6, annuel: 12 } as Record<string, number>;
@@ -78,7 +81,19 @@ export async function doNotContactIds(db: Db): Promise<Set<number>> {
   return out;
 }
 
-export async function listRelations(db: Db, f: { view?: RelationView; search?: string; city?: string; withDue?: boolean } = {}): Promise<RelationRow[]> {
+/**
+ * Filtre d'avancement : un statut précis, « en_cours » (tout sauf perdu et gagné),
+ * ou rien (toutes les fiches de la vue).
+ */
+export type ProgressFilter = string | 'en_cours' | null | undefined;
+
+function progressWhere(progress: ProgressFilter, where: string[], params: any[]) {
+  if (!progress) return;
+  if (progress === 'en_cours') where.push("COALESCE(c.commercial_status, 'nouveau') NOT IN ('perdu','client')");
+  else { where.push("COALESCE(c.commercial_status, 'nouveau') = ?"); params.push(progress); }
+}
+
+export async function listRelations(db: Db, f: { view?: RelationView; search?: string; city?: string; withDue?: boolean; progress?: ProgressFilter } = {}): Promise<RelationRow[]> {
   const where = ['c.merged_into_id IS NULL', 'c.archived_at IS NULL'];
   const params: any[] = [];
   const rel = RELATION_VIEWS.find((v) => v.key === (f.view ?? 'tous'))?.relationship;
@@ -90,9 +105,10 @@ export async function listRelations(db: Db, f: { view?: RelationView; search?: s
     params.push(q, q, q.replace(/\s/g, ''), q, q);
   }
   if (f.city?.trim()) { where.push('lower(COALESCE(c.city,\'\')) = ?'); params.push(f.city.trim().toLowerCase()); }
+  progressWhere(f.progress, where, params);
   const today = new Date().toISOString().slice(0, 10);
   const rows = await db.all<any>(
-    `SELECT c.id, c.name, c.kind, c.relationship_status, c.city, c.email, c.siren, c.next_action, c.next_action_date,
+    `SELECT c.id, c.name, c.kind, c.relationship_status, c.city, c.email, c.siren, c.next_action, c.next_action_date, c.commercial_status, c.status_changed_at,
        COALESCE((SELECT SUM(q.total_ht_cents) FROM quotes q WHERE q.company_id = c.id AND q.status = 'accepte' AND q.archived_at IS NULL), 0) AS signed_cents,
        COALESCE((SELECT SUM(p.amount_cents) FROM payments p JOIN invoices i ON i.id = p.invoice_id WHERE i.company_id = c.id), 0) AS paid_cents,
        (SELECT COUNT(*) FROM opportunities o WHERE o.company_id = c.id AND o.status = 'open' AND o.archived_at IS NULL) AS open_deals,
@@ -122,6 +138,7 @@ export async function listRelations(db: Db, f: { view?: RelationView; search?: s
       open_deals: r.open_deals, projects: r.projects,
       recurring_monthly_cents: Math.round(contracts.filter((k) => k.company_id === r.id).reduce((a, k) => a + k.amount_cents / (MONTHLY_DIVISOR[k.periodicity] ?? 1), 0)),
       next_action: r.next_action, next_action_date: r.next_action_date,
+      commercial_status: r.commercial_status ?? 'nouveau', status_changed_at: r.status_changed_at ?? null,
     };
   });
   if (f.withDue) out = out.filter((r) => r.due_cents > 0);
@@ -135,6 +152,17 @@ export async function relationCounts(db: Db): Promise<Record<RelationView, numbe
   );
   const n = (r: string) => rows.find((x) => x.r === r)?.n ?? 0;
   return { tous: rows.reduce((a, x) => a + x.n, 0), prospects: n('prospect'), clients: n('client'), anciens: n('ancien_client'), partenaires: n('partenaire') };
+}
+
+/** Nombre de fiches par avancement commercial, dans une vue (Prospects, Partenaires…). */
+export async function progressCounts(db: Db, view: RelationView = 'tous'): Promise<Record<string, number>> {
+  const rel = RELATION_VIEWS.find((v) => v.key === view)?.relationship;
+  const rows = await db.all<{ s: string; n: number }>(
+    `SELECT COALESCE(commercial_status, 'nouveau') AS s, COUNT(*) AS n FROM companies
+      WHERE merged_into_id IS NULL AND archived_at IS NULL${rel ? ' AND COALESCE(relationship_status, kind) = ?' : ''} GROUP BY s`,
+    rel ? [rel] : [],
+  );
+  return Object.fromEntries(rows.map((r) => [r.s, r.n]));
 }
 
 // ---------------------------------------------------------------- Fiche relation
@@ -158,6 +186,7 @@ export interface RelationHeader {
   became_client_at: string | null;
   created_at: string;
   notes: string | null;
+  commercial_status: string;
   financials: ClientFinancials;
   recurring_monthly_cents: number;
   counts: { activity: number; deals: number; projects: number; documents: number; billing: number };
@@ -180,7 +209,7 @@ export async function getRelation(db: Db, id: number): Promise<RelationHeader | 
     id: c.id, name: c.name, kind: c.kind, relationship: relationshipOf(c), do_not_contact: (await doNotContactIds(db)).has(id),
     legal_form: c.legal_form, siren: c.siren, city: c.city, postal_code: c.postal_code, address_line1: c.address_line1, email: c.email, phone: c.phone,
     website: c.website, sector: c.sector, source: c.source, became_client_at: c.became_client_at, created_at: c.created_at, notes: c.notes,
-    financials, recurring_monthly_cents: Math.round(contracts.reduce((a, k) => a + k.amount_cents / (MONTHLY_DIVISOR[k.periodicity] ?? 1), 0)), counts,
+    commercial_status: c.commercial_status ?? 'nouveau', financials, recurring_monthly_cents: Math.round(contracts.reduce((a, k) => a + k.amount_cents / (MONTHLY_DIVISOR[k.periodicity] ?? 1), 0)), counts,
   };
 }
 

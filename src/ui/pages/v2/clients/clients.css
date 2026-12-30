@@ -11,3 +11,9 @@
 .cli-origin { margin-bottom: var(--s4); }
 .cli-tl { list-style: none; margin: 0; padding: 0; }
 .cli-tl .v-t { grid-template-columns: 110px minmax(0, 1fr) auto; border-bottom: 1px solid var(--border); }
+
+/* Avancement commercial (liste et fiche) */
+.cli-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; flex: none; }
+.cli-progress { display: inline-flex; align-items: center; }
+.cli-progress-sel { height: 28px; padding-top: 0; padding-bottom: 0; font-size: var(--fs-sm); min-width: 150px; }
+.cli-progress-chips { flex-wrap: wrap; }
