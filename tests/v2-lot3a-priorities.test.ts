@@ -220,8 +220,15 @@ describe('exceptions critiques remontées au rang 1', () => {
     expect(a[0].detail).toContain('Annuaire injoignable');
     await db.run("INSERT INTO agent_runs (kind, status) VALUES ('tournee', 'termine')");
     expect((await collectPriorities(db, { now: new Date() })).find((i) => i.kind === 'agent')).toBeUndefined();
+    // Trois avis pour la même adresse : un seul échec (doublons comptés une fois), aucune alerte.
     const c = await candidate(db, 'Rebond Exemple');
     for (let i = 0; i < 3; i++) await db.run("INSERT INTO inbox_messages (message_key, candidate_id, from_email, received_at, kind) VALUES (?, ?, 'mailer-daemon@x.invalid', ?, 'rebond')", [`b${i}`, c, new Date().toISOString()]);
+    expect((await collectPriorities(db, { now: new Date() })).find((i) => i.kind === 'agent')).toBeUndefined();
+    // Trois adresses distinctes en échec : alerte.
+    for (const n of ['Rebond Deux', 'Rebond Trois']) {
+      const k = await candidate(db, n);
+      await db.run("INSERT INTO inbox_messages (message_key, candidate_id, from_email, received_at, kind) VALUES (?, ?, 'mailer-daemon@x.invalid', ?, 'rebond')", [`x${k}`, k, new Date().toISOString()]);
+    }
     expect((await collectPriorities(db, { now: new Date() }))[0]).toMatchObject({ kind: 'agent', critical: true });
   });
 });

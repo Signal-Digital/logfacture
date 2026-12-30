@@ -21,6 +21,8 @@ import { placesLookup } from './places';
 import { AI_PROMPT_VERSION, aiDraftTexts, factNumbers, factsFor } from './ai';
 import { checkMessage, type GuardChannel, type GuardFacts, type GuardResult } from './messageGuard';
 import { findWebsite, legacyWebsiteStatus, type SiteSource } from './website';
+import { countedBounceSql, receivedAtSql } from './dsn';
+import { activeSuppression, addressEvidence, confirmAddress, type AddressCheck, type Suppression } from './addressSafety';
 import { classifyEmail, pickEmail, recentContactConflict, type EmailStatus } from './contacts';
 import { computeScoreV2, type V2Result } from './scoringV2';
 import { partnerSignals, readPartnerPages, type PartnerSignals } from './partners';
@@ -387,7 +389,7 @@ export async function refreshScoreV2(db: Db, id: number): Promise<V2Result | nul
 /** Intention exprimée dans une réponse (intérêt, demande de tarif, de renseignements ou de références). */
 async function explicitIntentOf(db: Db, id: number): Promise<string | null> {
   const r = await db.get<{ category: string; received_at: string | null }>(
-    "SELECT category, received_at FROM inbox_messages WHERE candidate_id = ? AND category IN ('interet','renseignements','tarif','references') ORDER BY COALESCE(received_at, created_at) DESC LIMIT 1",
+    `SELECT category, ${receivedAtSql()} AS received_at FROM inbox_messages WHERE candidate_id = ? AND category IN ('interet','renseignements','tarif','references') ORDER BY ${receivedAtSql()} DESC LIMIT 1`,
     [id],
   ).catch(() => undefined);
   if (!r) return null;
@@ -448,11 +450,12 @@ export async function confirmNoSite(db: Db, id: number): Promise<void> {
   await rescore(db, id);
 }
 
-/** Vous confirmez que l'adresse email appartient bien au prospect. */
-export async function confirmCandidateEmail(db: Db, id: number): Promise<void> {
+/** Vous confirmez que l'adresse email appartient bien au prospect, en indiquant où vous l'avez trouvée. */
+export async function confirmCandidateEmail(db: Db, id: number, source: string): Promise<void> {
   const c = await getCandidate(db, id);
   assert(c, 'Prospect introuvable.');
   if (!c.email) throw new BusinessError('Aucune adresse à confirmer.');
+  await confirmAddress(db, c.email, source, id);
   await db.tx(async (t) => {
     await t.run("UPDATE prospect_candidates SET email_status = 'manuelle', email_source = COALESCE(email_source, 'manuel'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?", [id]);
     await logEvent(t, { entity: 'prospection', id, action: 'email_confirme', summary: `Adresse confirmée à la main : ${c.email}` });
@@ -1047,7 +1050,7 @@ export async function releaseDueFollowUps(db: Db, todayIso = today()): Promise<n
        SELECT 1 FROM prospect_candidates c WHERE c.id = outreach_drafts.candidate_id AND c.status = 'ajoute_crm'
          AND (c.outcome IS NULL OR (outreach_drafts.step IN (${RDV_CONFIRM_STEP}, ${RDV_REMINDER_STEP}) AND c.outcome IN ('rdv','interesse'))))
        AND (outreach_drafts.step IN (${RDV_CONFIRM_STEP}, ${RDV_REMINDER_STEP}) OR NOT EXISTS (
-         SELECT 1 FROM inbox_messages im WHERE im.candidate_id = outreach_drafts.candidate_id AND im.kind IN ('reponse','pas_interesse','stop','rebond')))`,
+         SELECT 1 FROM inbox_messages im WHERE im.candidate_id = outreach_drafts.candidate_id AND (im.kind IN ('reponse','pas_interesse','stop') OR ${countedBounceSql('im')})))`,
     [todayIso],
   )).changes;
 }
@@ -1143,6 +1146,8 @@ export interface CandidateDetail {
   drafts: Draft[];
   duplicates: DuplicateMatch[];
   settings: ProspectingSettings;
+  /** Preuve et blocage de l'adresse email de la fiche. */
+  address: (AddressCheck & { suppression: Suppression | null }) | null;
 }
 
 export async function candidateDetail(db: Db, id: number): Promise<CandidateDetail | null> {
@@ -1156,6 +1161,7 @@ export async function candidateDetail(db: Db, id: number): Promise<CandidateDeta
     drafts: await db.all<Draft>('SELECT * FROM outreach_drafts WHERE candidate_id = ? ORDER BY step, channel, id', [id]),
     duplicates: c.company_id ? [] : await crmDuplicatesFor(db, c),
     settings: await getSetting(db, 'prospecting'),
+    address: c.email ? { ...(await addressEvidence(db, c.email, id)), suppression: await activeSuppression(db, c.email) } : null,
   };
 }
 

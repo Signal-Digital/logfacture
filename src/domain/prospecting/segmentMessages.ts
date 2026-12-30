@@ -166,7 +166,7 @@ export function partnerObservation(m: MessageContext, todayIso: string): { text:
 }
 
 const SUBJECTS: Record<string, string[]> = {
-  direct: ['Question pour {name}', '{name}{city}', 'Votre site internet'],
+  direct: ['Question pour {name}', '{name}{city}', 'Prise de contact – {name}'],
   partenaire: ['Question pour {name}', 'Renfort web pour {name}', 'Collaboration avec {name}'],
 };
 

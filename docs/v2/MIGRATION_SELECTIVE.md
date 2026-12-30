@@ -4,6 +4,14 @@ Objectif : repartir de zéro commercialement dans Signal Desk 2.0 en conservant
 le client signé, toutes les données financières et contractuelles, les
 réglages, le catalogue, le registre d'opposition et l'anti-doublon.
 
+**Correction du 28/12/2026 :** l'inventaire de la base réelle a montré qu'elle
+est au **schéma 14** (application construite depuis la branche
+`claude/phase3-conversion`, affichée « 0.13.1 »), et non au schéma 11 du commit
+80dd8a1. Les scripts visent désormais le schéma 14 : ils archivent aussi les
+campagnes (migration 13) et coupent la facturation récurrente automatique et
+les relances de paiement automatiques. Test automatique et essai avec l'outil
+`sqlite3` refaits sur une base fictive au schéma 14.
+
 **Statut : procédure préparée et testée sur des données fictives uniquement.
 Rien n'a été exécuté sur votre base réelle.** Chaque étape qui modifie un
 fichier est marquée « autorisation » : elle n'a lieu qu'après votre accord
@@ -46,7 +54,7 @@ Dans `docs/v2/migration-selective/` :
   sans rien modifier :
   - tant que l'identifiant du client n'est pas renseigné ;
   - si ce client n'existe pas ou a été fusionné ;
-  - si la base n'est pas une base 0.13.1 (schéma 11) ;
+  - si la base n'est pas la 0.13.1 réellement installée (phase 3, schéma 14) ;
   - si la sélection a déjà été faite.
   Elle laisse dans la base le réglage `_selection_v2` (bilan chiffré) et une
   ligne de journal « Migration sélective ».
@@ -101,7 +109,7 @@ sqlite3 -readonly -header -column copie.sqlite < scripts/01-inventaire.sql > inv
 open inventaire.txt
 ```
 
-Vérifier en section 1 « conforme (0.13.1) ». En section 2, relever
+Vérifier en section 1 « conforme (0.13.1 phase 3) ». En section 2, relever
 l'identifiant (`id`) du client signé. **Me communiquer cet identifiant et les
 chiffres de l'inventaire avant d'aller plus loin.**
 
@@ -141,7 +149,7 @@ sont là, les prospects sont archivés, l'agent est coupé. Quitter ensuite.
 
 Installer l'application de production. Au premier lancement, elle :
 
-- crée la sauvegarde automatique `avant-migration-v11-v22` ;
+- crée la sauvegarde automatique `avant-migration-v14-v22` ;
 - migre la base (ajouts uniquement) ;
 - désactive l'agent et suspend les envois, puis l'inscrit au journal.
 
@@ -165,7 +173,7 @@ Dans l'application :
 - Messagerie : files « À approuver » et « Réponses » vides.
 - Prospection : agent désactivé, envois suspendus.
 - Factures et devis : numéros et montants identiques.
-- Paramètres → Sauvegardes : `avant-migration-v11-v22` présente. La tester.
+- Paramètres → Sauvegardes : `avant-migration-v14-v22` présente. La tester.
 
 ### 9. Retour arrière
 

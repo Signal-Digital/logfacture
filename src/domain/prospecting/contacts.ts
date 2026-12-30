@@ -25,7 +25,7 @@ export type EmailStatus = 'confirmee' | 'manuelle' | 'incertaine' | 'tiers';
 
 export const EMAIL_STATUS_LABELS: Record<EmailStatus, string> = {
   confirmee: 'Adresse du domaine du site',
-  manuelle: 'Adresse confirmée par vous',
+  manuelle: 'Adresse saisie par vous',
   incertaine: 'Adresse à vérifier',
   tiers: "Adresse d'un tiers (écartée)",
 };

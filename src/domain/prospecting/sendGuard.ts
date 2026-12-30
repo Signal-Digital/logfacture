@@ -10,6 +10,9 @@
  *   échoue ou n'est pas configurée, la relance est bloquée ; aucune relance
  *   après une réponse, un rebond ou une opposition.
  *
+ * - adresse exacte : ni exclue ni en quarantaine, et prouvée (publiée sur le site officiel,
+ *   confirmée par vous avec sa source, ou boîte vérifiée) ; seuil d'échecs contrôlé.
+ *
  * Ces limites s'ajoutent à celles de votre fournisseur de messagerie et ne
  * les contournent jamais.
  */
@@ -21,6 +24,8 @@ import { CALL_STEP_BASE } from './messages';
 import { emailUsable, recentContactConflict } from './contacts';
 import { inboxStatus, syncInbox } from './inbox';
 import { pilotReviewBlock } from './conversion';
+import { countedBounceSql } from './dsn';
+import { assertRecipientAllowed, enforceAutoSuspension } from './addressSafety';
 
 /** Étapes de la séquence de prospection (premier email et relances). */
 export function isProspectingStep(step: number): boolean {
@@ -127,8 +132,14 @@ export async function assertCanSend(ctx: Ctx, draftId: number, opts: SendCheckOp
   const g = await checkDraft(ctx.db, draftId);
   if (!g.ok) throw new BusinessError(`Message refusé par le validateur : ${g.errors.join(' ')}`);
 
-  if (!isProspectingStep(d.step)) return; // confirmation ou rappel de rendez-vous
+  if (!isProspectingStep(d.step)) {
+    // Confirmation ou rappel de rendez-vous : seule l'exclusion / quarantaine de l'adresse s'applique.
+    await assertRecipientAllowed(ctx.db, { email: d.recipient, candidateId: c.id, step: d.step });
+    return;
+  }
 
+  // Seuil d'échecs : suspension automatique si dépassé (jamais de reprise automatique).
+  await enforceAutoSuspension(ctx.db, now);
   const b = await sendingBudget(ctx, now);
   if (b.paused) throw new BusinessError('Envois de prospection suspendus (Paramètres de l’agent → Envois). Aucun premier email ni relance ne part tant que la suspension est active.');
   if (b.weekend) throw new BusinessError('Pas d’envoi de prospection le week-end : le message pourra partir lundi.');
@@ -172,11 +183,15 @@ export async function assertCanSend(ctx: Ctx, draftId: number, opts: SendCheckOp
     await ensureFreshInbox(ctx, now);
     const fresh = await getCandidate(ctx.db, c.id);
     if (fresh?.outcome || fresh?.status === 'oppose') throw new BusinessError('Relance bloquée : réponse ou opposition reçue.');
-    const msg = await ctx.db.get<{ kind: string }>("SELECT kind FROM inbox_messages WHERE candidate_id = ? AND kind IN ('reponse','pas_interesse','stop','rebond') ORDER BY id DESC LIMIT 1", [c.id]);
+    const msg = await ctx.db.get<{ kind: string }>(`SELECT kind FROM inbox_messages WHERE candidate_id = ? AND (kind IN ('reponse','pas_interesse','stop') OR ${countedBounceSql()}) ORDER BY id DESC LIMIT 1`, [c.id]);
     if (msg) throw new BusinessError(msg.kind === 'rebond' ? 'Relance bloquée : le premier email est revenu (adresse à corriger).' : 'Relance bloquée : le prospect a répondu (voir l’onglet Réponses).');
     const cur = await ctx.db.get<Draft>('SELECT status FROM outreach_drafts WHERE id = ?', [draftId]);
     if (cur?.status === 'annule') throw new BusinessError('Relance annulée après lecture des réponses.');
   }
+  // Adresse exacte (premier email et relances) : ni exclue ni en quarantaine, et prouvée
+  // (publiée sur le site officiel, confirmée par vous avec sa source, ou boîte vérifiée),
+  // quelle que soit son origine (agent, saisie, fiche CRM, import, modification).
+  await assertRecipientAllowed(ctx.db, { email: d.recipient, candidateId: c.id, step: d.step });
 }
 
 /** Raisons de blocage connues sans contacter la boîte mail (affichage dans la file). */

@@ -1,4 +1,5 @@
 /** Fiche d'un prospect détecté : identité, site, audit, score, messages et décision. */
+import { AddressBadge, ConfirmAddressButton } from '../v2/prospection/AddressConfirm';
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Ban, FileDown, Building2, CalendarCheck, ExternalLink, RefreshCw, Search, ThumbsDown, ThumbsUp, Undo2, UserPlus, X } from 'lucide-react';
@@ -6,7 +7,7 @@ import { useApp, useData } from '../../core/app';
 import { Alert, Badge, Button, Card, Empty, Field, Loading, Modal, PageHead, Progress } from '../../components/ui';
 import { DateTimeInput } from '../../components/inputs';
 import {
-  CANDIDATE_STATUS, REPLY_LABELS, analyseCandidate, candidateDetail, confirmCandidateEmail, confirmCandidateSite, confirmNoSite, generateDrafts, promoteCandidate, recordReply, rejectCandidate,
+  CANDIDATE_STATUS, REPLY_LABELS, analyseCandidate, candidateDetail, confirmCandidateSite, confirmNoSite, generateDrafts, promoteCandidate, recordReply, rejectCandidate,
   missingContacts, restoreCandidate, setCandidateWebsite, updateCandidateContact, type ReplyKind,
 } from '@/domain/prospecting/candidates';
 import { CONFIDENCE_LABELS, FINDINGS, type FindingConfidence } from '@/domain/prospecting/audit';
@@ -136,9 +137,9 @@ export function CandidateDetailPage() {
                   )}
                 </div>
               )}
-              <div><span className="muted">Email : </span>{c.email ?? '—'} {c.email && <EmailStatusBadge status={c.email_status} />}
-                {c.email && !['confirmee', 'manuelle'].includes(c.email_status ?? '') && c.status !== 'oppose' && (
-                  <> <Button size="sm" variant="ghost" onClick={async () => { const ok = await confirm({ title: "Confirmer l'adresse", message: `Avez-vous vérifié que ${c.email} appartient bien à ${name} (et pas à un prestataire, une agence ou un homonyme) ?`, confirmLabel: 'Oui, adresse vérifiée' }); if (ok) await run(() => confirmCandidateEmail(ctx.db, id), 'Adresse confirmée'); }}>Confirmer l'adresse</Button></>
+              <div><span className="muted">Email : </span>{c.email ?? '—'} {c.email && <EmailStatusBadge status={c.email_status} />} <AddressBadge address={data.address} />
+                {c.email && data.address?.level === 'non_verifiee' && !data.address.suppression && c.status !== 'oppose' && (
+                  <> <ConfirmAddressButton email={c.email!} candidateId={id} candidateEmail={c.email} name={name} /></>
                 )}
               </div>
               {rejectedEmails.length > 0 && <div className="tiny muted">Adresse(s) écartée(s), d'un autre domaine que le site (prestataire probable) : {rejectedEmails.join(', ')}</div>}

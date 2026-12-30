@@ -1366,6 +1366,49 @@ BEGIN
 END;
 `,
   },
+  {
+    version: 23,
+    name: 'Campagnes : activité « Autre » choisie librement',
+    // AJOUT UNIQUEMENT : colonne NULL par défaut (aucune donnée existante modifiée).
+    sql: `
+ALTER TABLE campaigns ADD COLUMN custom_segment TEXT;
+`,
+  },
+  {
+    version: 24,
+    name: 'fiabilité des envois : dates de réception ISO, rebonds analysés, exclusions et confirmations d’adresses',
+    sql: `
+ALTER TABLE inbox_messages ADD COLUMN received_iso TEXT;
+ALTER TABLE inbox_messages ADD COLUMN bounce_type TEXT;
+ALTER TABLE inbox_messages ADD COLUMN smtp_status TEXT;
+ALTER TABLE inbox_messages ADD COLUMN smtp_diagnostic TEXT;
+ALTER TABLE inbox_messages ADD COLUMN bounce_recipient TEXT;
+ALTER TABLE inbox_messages ADD COLUMN duplicate_of INTEGER;
+CREATE INDEX IF NOT EXISTS idx_inbox_received_iso ON inbox_messages(received_iso);
+CREATE INDEX IF NOT EXISTS idx_inbox_bounce_recipient ON inbox_messages(bounce_recipient);
+CREATE TABLE IF NOT EXISTS email_suppressions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  email TEXT NOT NULL UNIQUE CHECK (length(trim(email)) > 3),
+  status TEXT NOT NULL CHECK (status IN ('exclue','quarantaine')),
+  reason TEXT NOT NULL,
+  smtp_status TEXT,
+  evidence TEXT,
+  source TEXT NOT NULL DEFAULT 'rebond',
+  inbox_message_id INTEGER,
+  candidate_id INTEGER,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  released_at TEXT,
+  release_reason TEXT
+);
+CREATE TABLE IF NOT EXISTS email_confirmations (
+  email TEXT PRIMARY KEY CHECK (length(trim(email)) > 3),
+  candidate_id INTEGER,
+  source TEXT NOT NULL CHECK (length(trim(source)) > 0),
+  confirmed_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+`,
+  },
 ];
 
 /** Migrations en attente (pour sauvegarder la base avant de les appliquer). */

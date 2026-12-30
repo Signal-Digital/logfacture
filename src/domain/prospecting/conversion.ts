@@ -6,6 +6,7 @@
  * Aucune de ces fonctions n'envoie d'email, ne modifie le DNS ni n'appelle de
  * service payant.
  */
+import { countedBounceSql, receivedAtSql } from './dsn';
 import type { Db } from '@/lib/db';
 import type { Ctx } from '../context';
 import { BusinessError, assert } from '../context';
@@ -225,7 +226,7 @@ export async function commercialDashboard(db: Db, opts: { campaignId?: number | 
     contacted: await one(`SELECT COUNT(DISTINCT d.candidate_id) AS n FROM outreach_drafts d JOIN prospect_candidates c ON c.id = d.candidate_id WHERE ${cand} AND d.channel = 'email' AND d.step = 0 AND d.status = 'envoye'`),
     emailsSent: await one(`SELECT COUNT(*) AS n FROM outreach_drafts d JOIN prospect_candidates c ON c.id = d.candidate_id WHERE ${cand} AND d.channel = 'email' AND d.step BETWEEN 0 AND 9 AND d.status = 'envoye'`),
     smtpRejected: await one(`SELECT COUNT(*) AS n FROM outreach_drafts d JOIN prospect_candidates c ON c.id = d.candidate_id WHERE ${cand} AND d.channel = 'email' AND d.smtp_status = 'echec'`),
-    bounces: await one(`SELECT COUNT(DISTINCT m.candidate_id) AS n FROM inbox_messages m JOIN prospect_candidates c ON c.id = m.candidate_id WHERE ${cand} AND m.kind = 'rebond'`),
+    bounces: await one(`SELECT COUNT(DISTINCT m.candidate_id) AS n FROM inbox_messages m JOIN prospect_candidates c ON c.id = m.candidate_id WHERE ${cand} AND ${countedBounceSql('m')}`),
     humanReplies: await one(`SELECT COUNT(DISTINCT m.candidate_id) AS n FROM inbox_messages m JOIN prospect_candidates c ON c.id = m.candidate_id WHERE ${cand} AND ${human}`),
     positive: await one(`SELECT COUNT(DISTINCT m.candidate_id) AS n FROM inbox_messages m JOIN prospect_candidates c ON c.id = m.candidate_id WHERE ${cand} AND ${cat} IN (${inList(POSITIVE)})`),
     negative: await one(`SELECT COUNT(DISTINCT m.candidate_id) AS n FROM inbox_messages m JOIN prospect_candidates c ON c.id = m.candidate_id WHERE ${cand} AND ${cat} IN (${inList(NEGATIVE)})`),
@@ -408,7 +409,7 @@ export async function deliverabilityReport(ctx: Ctx): Promise<DeliverabilityRepo
   const n = async (sql: string) => (await ctx.db.get<{ n: number }>(sql, [since]))?.n ?? 0;
   const sent30 = await n("SELECT COUNT(*) AS n FROM outreach_drafts WHERE channel = 'email' AND status = 'envoye' AND sent_via = 'smtp' AND sent_at >= ?");
   const smtpFailures30 = await n("SELECT COUNT(*) AS n FROM outreach_drafts WHERE channel = 'email' AND smtp_status = 'echec' AND updated_at >= ?");
-  const bounces30 = await n("SELECT COUNT(*) AS n FROM inbox_messages WHERE kind = 'rebond' AND COALESCE(received_at, created_at) >= ?");
+  const bounces30 = await n(`SELECT COUNT(DISTINCT COALESCE(bounce_recipient, 'c' || candidate_id)) AS n FROM inbox_messages WHERE ${countedBounceSql()} AND ${receivedAtSql()} >= ?`);
   const lastErrors = (await ctx.db.all<{ smtp_error: string }>("SELECT smtp_error FROM outreach_drafts WHERE smtp_status = 'echec' AND smtp_error IS NOT NULL ORDER BY updated_at DESC LIMIT 5")).map((r) => r.smtp_error.slice(0, 200));
   if (sent30 > 0 && bounces30 / sent30 > 0.05) checks.push({ label: 'Taux de rebond (30 jours)', level: 'bad', detail: `${bounces30} rebond(s) pour ${sent30} envoi(s) : au-delà de 5 %, vérifiez la qualité des adresses avant d'envoyer davantage.` });
   else if (sent30 > 0) checks.push({ label: 'Taux de rebond (30 jours)', level: 'ok', detail: `${bounces30} rebond(s) pour ${sent30} envoi(s).` });

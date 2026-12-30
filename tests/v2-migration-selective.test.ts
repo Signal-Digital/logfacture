@@ -1,6 +1,7 @@
 /**
  * Migration sélective 0.13.1 → 2.0 (docs/v2/migration-selective) : les scripts
- * SQL sont exécutés tels quels sur une base fictive au schéma 11 (0.13.1),
+ * SQL sont exécutés tels quels sur une base fictive au schéma 14 (0.13.1 phase 3,
+ * celle réellement installée),
  * puis la base est migrée par Signal Desk 2.0. Vérifie : garde-fous, aucune
  * suppression, empreintes des données financières, de la numérotation, du
  * registre d'opposition et du client conservé identiques, état attendu des
@@ -47,7 +48,7 @@ function fingerprints(db: any, client: number): Record<string, string> {
   }
   return out;
 }
-const counts = (db: any) => Object.fromEntries(['companies', 'contacts', 'opportunities', 'activities', 'outreach_drafts', 'prospect_candidates', 'inbox_messages', 'quotes', 'invoices', 'payments', 'prospecting_optout', 'prospect_searches']
+const counts = (db: any) => Object.fromEntries(['campaigns', 'companies', 'contacts', 'opportunities', 'activities', 'outreach_drafts', 'prospect_candidates', 'inbox_messages', 'quotes', 'invoices', 'payments', 'prospecting_optout', 'prospect_searches']
   .map((t) => [t, (db.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get() as any).n]));
 const n = (db: any, sql: string) => (db.prepare(sql).get() as any).n;
 
@@ -55,10 +56,12 @@ const n = (db: any, sql: string) => (db.prepare(sql).get() as any).n;
 function base013(path: string) {
   const db = new DatabaseSync(path);
   db.exec(`CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')))`);
-  for (const m of migrations.filter((x) => x.version <= 11)) { db.exec(m.sql); db.prepare('INSERT INTO schema_migrations (version, name) VALUES (?, ?)').run(m.version, m.name); }
+  for (const m of migrations.filter((x) => x.version <= 14)) { db.exec(m.sql); db.prepare('INSERT INTO schema_migrations (version, name) VALUES (?, ?)').run(m.version, m.name); }
   db.exec(`
     INSERT INTO settings (key, value) VALUES ('_seeded', '1'), ('company', '{"trade_name":"Exemple (fictif)"}'),
-      ('prospecting', '{"enabled":true,"auto_daily_run":true,"sending_paused":false,"daily_new_contacts_cap":20}');
+      ('prospecting', '{"enabled":true,"auto_daily_run":true,"sending_paused":false,"daily_new_contacts_cap":20}'),
+      ('automation', '{"recurring_auto_issue":true,"payment_reminders_auto":true,"local_notifications":true}');
+    INSERT INTO campaigns (name, family, status) VALUES ('Artisans 21 (fictive)', 'direct', 'active'), ('Partenaires (fictive)', 'partenaire', 'suspendue'), ('Brouillon (fictive)', 'direct', 'brouillon');
     INSERT INTO pipeline_stages (name, position, kind) VALUES ('Contact établi', 1, 'open'), ('Client gagné', 2, 'won');
     INSERT INTO companies (id, name, kind, siren, email, city) VALUES (1, 'Client Signé Exemple', 'client', '999999981', 'contact@client.invalid', 'Beaune'),
       (2, 'Prospect A', 'prospect', '999990001', 'a@prospect.invalid', 'Dijon'), (3, 'Prospect B', 'prospect', '999990002', 'b@prospect.invalid', 'Dijon'),
@@ -115,6 +118,10 @@ describe('migration sélective (scripts livrés) sur une base 0.13.1 fictive', (
     expect(db.prepare("SELECT title FROM opportunities WHERE archived_at IS NULL ORDER BY title").all().map((r: any) => r.title)).toEqual(['Maintenance', 'Site (gagnée)']);
     const p = JSON.parse((db.prepare("SELECT value FROM settings WHERE key = 'prospecting'").get() as any).value);
     expect([p.enabled, p.auto_daily_run, p.sending_paused, p.daily_new_contacts_cap]).toEqual([false, false, true, 20]);
+    expect(n(db, "SELECT COUNT(*) AS n FROM campaigns WHERE status <> 'archivee'")).toBe(0);
+    expect(n(db, 'SELECT COUNT(*) AS n FROM campaigns')).toBe(3);
+    const a = JSON.parse((db.prepare("SELECT value FROM settings WHERE key = 'automation'").get() as any).value);
+    expect([a.recurring_auto_issue, a.payment_reminders_auto, a.local_notifications]).toEqual([false, false, true]);
     expect(() => run(path, script('02-selection.sql', 1))).toThrow(/CHECK constraint failed/); // une seule fois
   });
 
@@ -135,7 +142,9 @@ describe('migration sélective (scripts livrés) sur une base 0.13.1 fictive', (
     const v2 = createDb(drv);
     const backups: [number, number][] = [];
     await initDatabase(v2, { beforeMigrate: async (f, t) => { backups.push([f, t]); } });
-    expect(backups).toEqual([[11, migrations[migrations.length - 1].version]]);
+    expect(backups).toEqual([[14, migrations[migrations.length - 1].version]]);
+    const a = await getSetting(v2, 'automation');
+    expect([a.recurring_auto_issue, a.payment_reminders_auto]).toEqual([false, false]);
     expect((await listRelations(v2, {})).map((r) => r.name)).toEqual(['Client Signé Exemple']);
     expect((await listDeals(v2, {})).map((d) => d.title)).toEqual(['Maintenance']);
     const p = await getSetting(v2, 'prospecting');

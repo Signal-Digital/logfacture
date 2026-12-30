@@ -25,7 +25,7 @@ project_templates|id,name,description,service_type,created_at|
 project_template_tasks|id,template_id,title,offset_days,position|
 pipeline_stages|id,name,position,kind,default_probability,color,archived_at,status_key|
 api_usage|id,at,service,purpose,model,input_tokens,output_tokens,cost_usd_micro,ok,error|
-settings|key,value|key NOT LIKE '\_%' ESCAPE '\' AND key <> 'prospecting'
+settings|key,value|key NOT LIKE '\_%' ESCAPE '\' AND key NOT IN ('prospecting', 'automation')
 companies|id,name,kind,is_individual,legal_form,siren,siret,vat_number,sector,address_line1,address_line2,postal_code,city,country,phone,email,website,gbp_url,source,commercial_status,potential_cents,notes,next_action,next_action_date,became_client_at,merged_into_id,archived_at,created_at,lost_reason,status_changed_at|id = :client
 contacts|id,company_id,first_name,last_name,job_title,email,phone,mobile,is_primary,notes,archived_at,created_at|company_id = :client
 opportunities|id,company_id,contact_id,title,stage_id,amount_cents,probability,expected_close_date,status,lost_reason,notes,position,closed_at,archived_at,created_at,is_auto|company_id = :client

@@ -7,6 +7,7 @@
  * - rendez-vous du jour, alertes financières et administratives.
  * Une donnée inconnue vaut null (affichée « — », jamais 0).
  */
+import { receivedAtSql } from '@/domain/prospecting/dsn';
 import type { Db } from '@/lib/db';
 import { signedTotal } from '@/domain/signedRevenue';
 import { getAllSettings } from '@/domain/settings';
@@ -100,7 +101,7 @@ export async function qualifiedMeetings(db: Db, from: string, to: string): Promi
 export async function positiveReplies(db: Db, fromIso: string, toIso: string): Promise<number> {
   const cats = POSITIVE_CATEGORIES.map((c) => `'${c}'`).join(',');
   return (await db.get<{ n: number }>(
-    `SELECT COUNT(DISTINCT candidate_id) AS n FROM inbox_messages WHERE category IN (${cats}) AND COALESCE(received_at, created_at) >= ? AND COALESCE(received_at, created_at) < ?`,
+    `SELECT COUNT(DISTINCT candidate_id) AS n FROM inbox_messages WHERE category IN (${cats}) AND ${receivedAtSql()} >= ? AND ${receivedAtSql()} < ?`,
     [fromIso, toIso],
   ))?.n ?? 0;
 }

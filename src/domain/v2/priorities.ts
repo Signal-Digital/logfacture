@@ -20,11 +20,13 @@
  *
  * Lecture seule : aucune écriture en base, aucun appel réseau.
  */
+import { countedBounceSql, receivedAtSql } from '@/domain/prospecting/dsn';
+import { lastAutoSuspension } from '@/domain/prospecting/addressSafety';
 import type { Db } from '@/lib/db';
 import { amountKnown } from './model';
 import { displayStatus, listInvoices } from '@/domain/invoices';
 import { microBoard } from '@/domain/micro';
-import { getAllSettings } from '@/domain/settings';
+import { getAllSettings, getSetting } from '@/domain/settings';
 import { REPLY_CATEGORIES, type ReplyCategory } from '@/domain/prospecting/replies';
 import { displayName } from '@/domain/prospecting/sirene';
 import { addDays, daysBetween, formatEuro, toLocalIsoDate } from '@/lib/format';
@@ -180,10 +182,10 @@ export async function collectPriorities(db: Db, opts: { now?: Date } = {}): Prom
 
   // --- Rang 1 et 5 : réponses reçues à traiter (une action par conversation : le dernier message).
   const replies = await db.all<{ id: number; candidate_id: number; subject: string; snippet: string; category: ReplyCategory | null; kind: string; at: string; name: string; enseigne: string | null; score: number | null; company_id: number | null }>(
-    `SELECT m.id, m.candidate_id, m.subject, m.snippet, m.category, m.kind, COALESCE(m.received_at, m.created_at) AS at,
+    `SELECT m.id, m.candidate_id, m.subject, m.snippet, m.category, m.kind, ${receivedAtSql('m')} AS at,
             c.name, c.enseigne, COALESCE(c.score_v2, c.score) AS score, c.company_id
        FROM inbox_messages m JOIN prospect_candidates c ON c.id = m.candidate_id
-      WHERE m.status = 'a_traiter' ORDER BY COALESCE(m.received_at, m.created_at) DESC, m.id DESC`,
+      WHERE m.status = 'a_traiter' ORDER BY ${receivedAtSql('m')} DESC, m.id DESC`,
   );
   const seen = new Set<string>();
   const withItem = new Set<string>();
@@ -425,9 +427,16 @@ export async function agentFailure(db: Db, now: Date): Promise<string | null> {
   const last = await db.get<{ status: string; error: string | null; started_at: string }>('SELECT status, error, started_at FROM agent_runs ORDER BY id DESC LIMIT 1');
   if (last?.status === 'erreur') return `Dernière exécution en erreur le ${frDate(last.started_at)}${last.error ? ` : ${excerpt(last.error, 120)}` : ''}`;
   const since = new Date(now.getTime() - 7 * 86_400_000).toISOString();
-  const bounces = (await db.get<{ n: number }>("SELECT COUNT(*) AS n FROM inbox_messages WHERE kind = 'rebond' AND COALESCE(received_at, created_at) >= ?", [since]))?.n ?? 0;
-  const sent = (await db.get<{ n: number }>("SELECT COUNT(*) AS n FROM outreach_drafts WHERE channel = 'email' AND status = 'envoye' AND sent_at >= ?", [since]))?.n ?? 0;
-  if (bounces >= ABNORMAL_BOUNCES.min && bounces >= ABNORMAL_BOUNCES.rate * Math.max(sent, 1)) return `${bounces} rebonds sur 7 jours pour ${sent} email${sent > 1 ? 's' : ''} envoyé${sent > 1 ? 's' : ''} : vérifiez les adresses et la délivrabilité`;
+  // Suspension automatique en cours (seuil d'échecs dépassé) : motif exact.
+  const auto = await lastAutoSuspension(db);
+  if (auto && (await getSetting(db, 'prospecting')).sending_paused) return `Envois suspendus automatiquement le ${frDate(auto.at)} : ${auto.reason}`;
+  // Rebonds réels sur 7 jours : adresses distinctes en échec (doublons, retards et accusés de lecture exclus).
+  const bounces = (await db.get<{ n: number }>(
+    `SELECT COUNT(DISTINCT COALESCE(bounce_recipient, 'c' || candidate_id)) AS n FROM inbox_messages WHERE ${countedBounceSql()} AND duplicate_of IS NULL AND ${receivedAtSql()} >= ?`,
+    [since],
+  ))?.n ?? 0;
+  const sent = (await db.get<{ n: number }>("SELECT COUNT(DISTINCT lower(trim(recipient))) AS n FROM outreach_drafts WHERE channel = 'email' AND status = 'envoye' AND sent_at >= ?", [since]))?.n ?? 0;
+  if (bounces >= ABNORMAL_BOUNCES.min && bounces >= ABNORMAL_BOUNCES.rate * Math.max(sent, 1)) return `${bounces} adresse${bounces > 1 ? 's' : ''} en échec sur 7 jours pour ${sent} destinataire${sent > 1 ? 's' : ''} : vérifiez les adresses et la délivrabilité`;
   return null;
 }
 

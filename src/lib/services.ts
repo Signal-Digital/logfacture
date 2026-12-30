@@ -66,6 +66,10 @@ export interface InboxMessage {
   auto_submitted: string;
   content_type: string;
   text: string;
+  /** Partie technique d'un avis de non-distribution (Status, Final-Recipient, Diagnostic-Code) et en-têtes d'origine. */
+  dsn?: string;
+  /** Dossier lu (INBOX ou indésirables). */
+  folder?: string;
 }
 
 export interface ConnectedServices {

@@ -68,6 +68,25 @@ test.describe('Lot 2 — Prospection', () => {
     await expect(page.locator('main, body').first()).not.toContainText(/Délivrés\s*\d/);
   });
 
+  test('campagne « Autre activité » : codes NAF saisis librement, contrôlés puis enregistrés', async ({ page }) => {
+    await openWithReferenceData(page);
+    await page.goto('/#/prospection/campagnes/nouvelle');
+    await page.getByLabel('Nom de la campagne').fill('Photographes (fictive)');
+    await page.getByRole('checkbox', { name: /Autre activité/ }).check();
+    await page.getByRole('button', { name: 'Suivant' }).click();
+    await expect(page.getByRole('alert')).toContainText('donnez-lui un nom');
+    await page.getByLabel('Nom de l’activité').fill('Photographes');
+    await page.getByLabel('Codes d’activité (NAF)').fill('7420z');
+    await page.getByLabel(/Mot du nom/).fill('photo');
+    await page.screenshot({ path: test.info().outputPath('autre-activite.png'), fullPage: true });
+    for (let i = 0; i < 4; i++) await page.getByRole('button', { name: 'Suivant' }).click();
+    await expect(page.getByText('Autre : Photographes')).toBeVisible();
+    await page.getByRole('button', { name: 'Créer la campagne (brouillon)' }).click();
+    await expect(page).toHaveURL(/#\/prospection\/campagnes\/\d+$/);
+    const saved = await inPage<{ codes: string[]; keyword: string }>(page, `const { listCampaigns } = await import('/src/domain/prospecting/campaigns.ts'); return (await listCampaigns(ctx.db)).find((c) => c.name === 'Photographes (fictive)').custom_segment;`);
+    expect(saved).toMatchObject({ codes: ['74.20Z'], keyword: 'photo' });
+  });
+
   test('revue d’une piste dans le panneau, validation et approbation du premier message (envoi bloqué)', async ({ page }) => {
     const ref = await openWithReferenceData(page);
     const name = await nameOf(page, ref.pilot.ids.D1);
@@ -121,12 +140,22 @@ test.describe('Lot 2 — Prospection', () => {
     expect(await mails(page)).toBe(0);
     // Levée de la suspension (Paramètres, confirmation) puis envoi explicite.
     await page.goto('/#/parametres/prospection');
+    // Seuil, exclusions et statistiques affichés ; aucune adresse bloquée dans les données fictives.
+    await expect(page.getByTestId('distribution-card')).toContainText('Règle de suspension automatique');
+    await expect(page.getByTestId('distribution-card')).toContainText('Aucune adresse exclue ni en quarantaine');
     await page.getByTestId('toggle-suspension').click();
+    await expect(page.getByRole('dialog')).toContainText('Le seuil d’échecs repart de zéro');
     await page.getByRole('dialog').getByRole('button', { name: 'Lever la suspension' }).click();
     await expect(page.getByTestId('suspension-banner')).toHaveCount(0);
     await inPage(page, `const { patchSetting } = await import('/src/domain/settings.ts'); await patchSetting(ctx.db, 'prospecting', { send_spacing_seconds: 0 });`);
     await page.goto(`/#/prospection/pistes/${ref.pilot.ids.D1}?statut=validees`);
     await panel.getByRole('tab', { name: 'Premier message' }).click();
+    // Adresse saisie sans source : « Non vérifiée » ; confirmation avec la source avant tout envoi.
+    await expect(panel.getByTestId('send-blocked')).toContainText('Adresse non vérifiée');
+    await panel.getByRole('button', { name: 'Confirmer l’adresse' }).first().click();
+    await page.getByRole('dialog').getByLabel('Où avez-vous trouvé cette adresse ?').fill('page Contact du site (fictif)');
+    await page.getByRole('dialog').getByRole('button', { name: 'Confirmer' }).click();
+    await expect(panel.getByText('Confirmée par vous').first()).toBeVisible();
     await panel.getByRole('button', { name: 'Envoyer…' }).click();
     await page.getByRole('dialog').getByRole('button', { name: 'Envoyer' }).click();
     await expect(page.getByText('Email accepté par le serveur d’envoi').first()).toBeVisible();
