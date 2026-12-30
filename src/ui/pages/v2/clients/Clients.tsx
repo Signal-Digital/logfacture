@@ -13,7 +13,9 @@ import { Button, Dialog, EmptyState, LinkTabs, PageHeader, Pill, QueryView } fro
 import { formatDate, formatEuro } from '@/lib/format';
 import { createCompany, type CompanyKind } from '@/domain/companies';
 import { RELATIONSHIP_LABELS, type Relationship } from '@/domain/v2/model';
-import { RELATION_VIEWS, isRelationView, listAllContacts, listRelations, relationCounts } from '@/domain/v2/relations';
+import { RELATION_VIEWS, isRelationView, listAllContacts, listRelations, progressCounts, relationCounts } from '@/domain/v2/relations';
+import { COMMERCIAL_STATUS_DEFS } from '@/domain/prospectStatus';
+import { ProgressDot, ProgressSelect } from './Progress';
 import './clients.css';
 
 export const RELATION_TONE: Record<Relationship, 'ok' | 'info' | 'acc' | undefined> = { prospect: 'info', client: 'ok', ancien_client: undefined, partenaire: 'acc' };
@@ -50,14 +52,34 @@ export function ClientsPage() {
   const vue = isRelationView(params.get('vue')) ? params.get('vue') as any : 'tous';
   const [search, setSearch] = useState('');
   const [withDue, setWithDue] = useState(false);
+  // Avancement : par défaut, les fiches en cours (ni perdues ni gagnées) pour les prospects et partenaires.
+  const progressView = vue === 'prospects' || vue === 'partenaires' || vue === 'tous';
+  const [progressSel, setProgress] = useState<Record<string, string | null>>({});
+  const progress = progressView ? (vue in progressSel ? progressSel[vue] : vue === 'tous' ? null : 'en_cours') : null;
   const counts = useQ('clients', ['compteurs'], (c) => relationCounts(c.db));
-  const q = useQ('clients', ['liste', vue, search, withDue], (c) => listRelations(c.db, { view: vue, search, withDue }));
+  const pCounts = useQ('clients', ['avancement', vue], (c) => progressCounts(c.db, vue));
+  const q = useQ('clients', ['liste', vue, search, withDue, progress], (c) => listRelations(c.db, { view: vue, search, withDue, progress }));
+  const pc = pCounts.data ?? {};
+  const enCours = Object.entries(pc).filter(([k]) => k !== 'perdu' && k !== 'client').reduce((a, [, n]) => a + n, 0);
+  const total = Object.values(pc).reduce((a, n) => a + n, 0);
   if (params.get('onglet') === 'contacts') return <Navigate to="/clients/contacts" replace />;
   return (
     <>
       <ClientsHeader />
       <LinkTabs label="Vues enregistrées" current={vue === 'tous' ? '/clients' : `/clients?vue=${vue}`}
         tabs={RELATION_VIEWS.map((v) => ({ label: v.label, to: v.key === 'tous' ? '/clients' : `/clients?vue=${v.key}`, count: counts.data?.[v.key] }))} />
+      {progressView && (
+        <div className="v-filters cli-progress-chips" role="group" aria-label="Filtrer par avancement">
+          {[{ key: null as string | null, label: 'Toutes', n: total }, { key: 'en_cours', label: 'En cours', n: enCours },
+            ...COMMERCIAL_STATUS_DEFS.filter((d) => d.key !== 'client' || pc.client).map((d) => ({ key: d.key as string | null, label: d.short, n: pc[d.key] ?? 0 }))].map((x) => (
+            <button key={x.key ?? 'toutes'} type="button" className={`v-fchip ${progress === x.key ? 'on' : ''}`} aria-pressed={progress === x.key}
+              title={x.key ? COMMERCIAL_STATUS_DEFS.find((d) => d.key === x.key)?.hint ?? 'Tout sauf perdus et gagnés' : undefined}
+              onClick={() => setProgress({ ...progressSel, [vue]: x.key })}>
+              {x.key && x.key !== 'en_cours' && <ProgressDot status={x.key} />}{x.label} <span className="v-faint">{x.n}</span>
+            </button>
+          ))}
+        </div>
+      )}
       <div className="v-filters">
         <label className="v-sr" htmlFor="cli-search">Rechercher une entreprise</label>
         <input id="cli-search" type="search" className="v-input v-fsearch" placeholder="Entreprise, contact, ville, SIREN" value={search} onChange={(e) => setSearch(e.target.value)} />
@@ -66,7 +88,7 @@ export function ClientsPage() {
         {q.data && <span className="v-faint v-sm">{q.data.length} entreprise{q.data.length > 1 ? 's' : ''}</span>}
       </div>
       <QueryView q={q} empty={(rows) => (rows.length ? null : (
-        <EmptyState title={search || withDue ? 'Aucun résultat' : 'Aucune entreprise dans cette vue'} icon={<Users className="v-i" aria-hidden="true" />}>
+        <EmptyState title={search || withDue || progress ? 'Aucun résultat' : 'Aucune entreprise dans cette vue'} icon={<Users className="v-i" aria-hidden="true" />}>
           Une piste validée par la Prospection devient une fiche ; elle passe client à la première affaire gagnée, sans copie.
         </EmptyState>
       ))}>
@@ -74,7 +96,7 @@ export function ClientsPage() {
           <>
             <table className="v-tbl" aria-label="Entreprises">
               <thead><tr>
-                <th scope="col">Entreprise</th><th scope="col">Relation</th><th scope="col" className="num">Signé HT</th><th scope="col" className="num">Encaissé</th>
+                <th scope="col">Entreprise</th><th scope="col">Relation</th>{progressView && <th scope="col">Avancement</th>}<th scope="col" className="num">Signé HT</th><th scope="col" className="num">Encaissé</th>
                 <th scope="col" className="num">Créances</th><th scope="col" className="num">Opportunités</th><th scope="col" className="num">Récurrent</th><th scope="col">Prochaine action</th>
               </tr></thead>
               <tbody>
@@ -82,6 +104,7 @@ export function ClientsPage() {
                   <tr key={r.id}>
                     <td className="main-c"><Link to={`/clients/${r.id}`}>{r.name}</Link>{r.city && <span className="v-sub">{r.city}</span>}</td>
                     <td><RelationPills relationship={r.relationship} dnc={r.do_not_contact} /></td>
+                    {progressView && <td>{r.relationship === 'client' || r.relationship === 'ancien_client' ? <span className="v-faint">—</span> : <ProgressSelect companyId={r.id} name={r.name} status={r.commercial_status} />}</td>}
                     <td className="v-num">{r.signed_cents ? formatEuro(r.signed_cents) : <span className="v-faint">—</span>}</td>
                     <td className="v-num">{r.paid_cents ? formatEuro(r.paid_cents) : <span className="v-faint">—</span>}</td>
                     <td className="v-num">{r.due_cents ? <Pill tone={r.overdue_cents ? 'err' : 'warn'}>{formatEuro(r.due_cents)}{r.overdue_cents ? ' · en retard' : ''}</Pill> : <span className="v-faint">—</span>}</td>

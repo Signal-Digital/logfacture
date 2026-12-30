@@ -21,6 +21,7 @@ import {
 } from '@/domain/v2/relations';
 import { DealAmount, DealFormDialog } from '../opportunites/shared';
 import { RelationPills } from './Clients';
+import { ProgressSelect } from './Progress';
 import './clients.css';
 
 type TabKey = 'vue' | 'activite' | 'affaires' | 'documents' | 'facturation';
@@ -62,6 +63,7 @@ export function RelationRecord() {
               title={r.name}
               sub={<span className="v-row v-wrap">
                 <RelationPills relationship={r.relationship} dnc={r.do_not_contact} />
+                {(r.relationship === 'prospect' || r.relationship === 'partenaire') && <ProgressSelect companyId={r.id} name={r.name} status={r.commercial_status} label="Avancement" />}
                 {[r.legal_form, r.city].filter(Boolean).length > 0 && <><span className="v-faint">·</span><span>{[r.legal_form, r.city].filter(Boolean).join(' · ')}</span></>}
                 {r.became_client_at && <><span className="v-faint">·</span><span>client depuis le {formatDate(r.became_client_at)}</span></>}
                 {r.source && <><span className="v-faint">·</span><span>source : {r.source}</span></>}

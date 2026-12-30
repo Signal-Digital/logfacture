@@ -144,6 +144,29 @@ test.describe('Clients (V2)', () => {
     await expect(page.getByText('Montant inconnu').first()).toBeVisible();
   });
 
+  test('prospects : filtre par avancement et changement de statut depuis la liste', async ({ page }) => {
+    await openWithReferenceData(page);
+    await inPage(page, `const { createCompany } = await import('/src/domain/companies.ts'); await createCompany(ctx.db, { name: 'Prospect Avancement (fictif)', kind: 'prospect' });`);
+    await page.goto('/#/clients?vue=prospects');
+    const chips = page.getByRole('group', { name: 'Filtrer par avancement' });
+    await expect(chips.getByRole('button', { name: /En cours/ })).toHaveAttribute('aria-pressed', 'true');
+    const row = page.getByRole('row', { name: /Prospect Avancement/ });
+    await row.getByRole('combobox', { name: /Avancement de/ }).selectOption('contacte');
+    await expect(page.getByText(/Prospect Avancement \(fictif\) : Contacté/)).toBeVisible();
+    await chips.getByRole('button', { name: /^Contacté/ }).click();
+    await expect(page.getByRole('row', { name: /Prospect Avancement/ })).toBeVisible();
+    await expect(chips.getByRole('button', { name: /En cours/ })).toHaveAttribute('aria-pressed', 'false');
+    await page.screenshot({ path: test.info().outputPath('avancement.png'), fullPage: true });
+    // « Perdu » demande un motif avant d'être appliqué.
+    await page.getByRole('row', { name: /Prospect Avancement/ }).getByRole('combobox', { name: /Avancement de/ }).selectOption('perdu');
+    const dlg = page.getByRole('dialog');
+    await expect(dlg).toContainText('comme perdu');
+    await dlg.getByRole('button', { name: 'Valider' }).click();
+    await expect(page.getByRole('row', { name: /Prospect Avancement/ })).toHaveCount(0);
+    await chips.getByRole('button', { name: /^Perdu/ }).click();
+    await expect(page.getByRole('row', { name: /Prospect Avancement/ })).toBeVisible();
+  });
+
   test('anciennes adresses : /prospects, /contacts et fiche historique', async ({ page }) => {
     const ref = await openWithReferenceData(page);
     await page.goto('/#/prospects');
