@@ -1409,6 +1409,27 @@ CREATE TABLE IF NOT EXISTS email_confirmations (
 );
 `,
   },
+  {
+    version: 25,
+    name: 'suivi manuel de la prospection LinkedIn (actions datées par prospect)',
+    sql: `
+CREATE TABLE IF NOT EXISTS linkedin_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  candidate_id INTEGER NOT NULL REFERENCES prospect_candidates(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK (kind IN ('invitation','acceptation','message_envoye','message_recu','relance','rdv','client')),
+  at TEXT NOT NULL,
+  sentiment TEXT CHECK (sentiment IN ('positive','negative','neutre')),
+  due_at TEXT,
+  done_at TEXT,
+  amount_cents INTEGER CHECK (amount_cents IS NULL OR amount_cents >= 0),
+  note TEXT,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX IF NOT EXISTS idx_linkedin_events_candidate ON linkedin_events(candidate_id, at);
+CREATE INDEX IF NOT EXISTS idx_linkedin_events_kind ON linkedin_events(kind, at);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_linkedin_events_once ON linkedin_events(candidate_id, kind) WHERE kind IN ('invitation','acceptation','client');
+`,
+  },
 ];
 
 /** Migrations en attente (pour sauvegarder la base avant de les appliquer). */

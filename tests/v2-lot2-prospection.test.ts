@@ -282,6 +282,7 @@ describe('navigation du module Prospection (AC-PRO-01, anciennes adresses)', () 
     expect(mod.tabs!.map((t) => t.label)).toEqual(['Campagnes', 'Pistes', 'Performances']);
     expect(activeTab(mod, '/prospection/pistes/4')!.label).toBe('Pistes');
     expect(activeTab(mod, '/prospection/campagnes/2')!.label).toBe('Campagnes');
+    expect(activeTab(mod, '/prospection/linkedin')!.label).toBe('Pistes');
     expect(legacyTarget('/agent', '')).toBe('/prospection');
     expect(legacyTarget('/agent', '?onglet=prospects')).toBe('/prospection/pistes');
     expect(legacyTarget('/agent', '?onglet=campagnes&campagne=7')).toBe('/prospection/campagnes/7');

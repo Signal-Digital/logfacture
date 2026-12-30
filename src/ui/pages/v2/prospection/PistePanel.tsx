@@ -5,6 +5,7 @@
  * Toutes les actions passent par le moteur existant.
  */
 import { AddressBadge, ConfirmAddressButton } from './AddressConfirm';
+import { LinkedInActions } from './LinkedIn';
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { AlertTriangle, CheckCircle2, ChevronDown, ChevronUp, Info, X } from 'lucide-react';
@@ -19,7 +20,7 @@ import {
 import { formatDate, formatDateTime, today } from '@/lib/format';
 import { CategoryPill, EVIDENCE_LABELS } from './common';
 
-type Tab = 'analyse' | 'message' | 'historique';
+type Tab = 'analyse' | 'message' | 'linkedin' | 'historique';
 
 interface Props {
   id: number;
@@ -121,6 +122,7 @@ function Panel({ id, position, nextId, prevId, onOpen, onClose, data, titleId }:
         <Tabs<Tab> label="Sections de la piste" value={tab} onChange={setTab} tabs={[
           { key: 'analyse', label: 'Analyse' },
           { key: 'message', label: 'Premier message' },
+          { key: 'linkedin', label: 'LinkedIn' },
           { key: 'historique', label: 'Historique', count: d.history.length },
         ]} />
       </div>
@@ -191,6 +193,12 @@ function Panel({ id, position, nextId, prevId, onOpen, onClose, data, titleId }:
       )}
 
       {tab === 'message' && <MessageTab d={d} guard={guard} ready={ready} nextId={nextId} onOpen={onOpen} onNext={() => (nextId ? onOpen(nextId) : onClose())} />}
+
+      {tab === 'linkedin' && (
+        <div className="v-sheet-b" role="tabpanel" aria-label="LinkedIn">
+          <LinkedInActions key={c.id} candidateId={c.id} url={c.linkedin_url} />
+        </div>
+      )}
 
       {tab === 'historique' && (
         <div className="v-sheet-b" role="tabpanel" aria-label="Historique">

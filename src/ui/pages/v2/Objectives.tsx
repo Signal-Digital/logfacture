@@ -10,13 +10,14 @@ import { AlertTriangle, Info, Target, Trash2 } from 'lucide-react';
 import { useApp, useQ } from '../../core/app';
 import { Button, EmptyState, IconButton, LinkTabs, PageHeader, QueryView } from '../../ds/components';
 import {
-  METRICS, deleteObjective, isClosed, listObjectives, periodBounds, periodLabel, saveObjective, todayIso, type Metric, type PeriodKind,
+  METRICS, deleteObjective, linkedInDailyTarget, saveLinkedInDailyTarget, isClosed, listObjectives, periodBounds, periodLabel, saveObjective, todayIso, type Metric, type PeriodKind,
 } from '@/domain/v2/objectives';
 import {
   DEFAULT_ASSUMPTIONS, averageBasket, computeEffort, dailyCap, deductiblePipeline, parseAssumptions, plannedUnqualifiedRdv, positiveReplyRate,
   rdvConversionRate, remainingWorkingDays, saveAssumptions, signatureRate, workingDays, type Hypothesis, type PlanAssumptions,
 } from '@/domain/v2/objectivesPlan';
 import { goalsProgress } from '@/domain/performance';
+import { countLinkedIn, periodRange } from '@/domain/prospecting/linkedin';
 import { formatEuro } from '@/lib/format';
 import './objectives.css';
 
@@ -120,7 +121,42 @@ function FollowUp() {
               ))}</tbody>
             </table>
           </section>
+          <LinkedInGoals />
         </>
+      )}
+    </QueryView>
+  );
+}
+
+/** Invitations LinkedIn : cible quotidienne (20 par défaut, réglable) et réalisé saisi à la main. */
+function LinkedInGoals() {
+  const { ctx, run, confirm } = useApp();
+  const q = useQ('objectifs', ['linkedin', todayIso()], async (c) => {
+    const target = await linkedInDailyTarget(c.db);
+    const rows = [];
+    for (const k of ['jour', 'semaine', 'mois'] as const) {
+      const r = periodRange(k);
+      const days = k === 'jour' ? 1 : k === 'semaine' ? 5 : workingDays(r.from, periodBounds('mois', r.from).end);
+      rows.push({ k, label: r.label, done: await countLinkedIn(c.db, 'invitation', r.from, r.to), rdv: await countLinkedIn(c.db, 'rdv', r.from, r.to), target: target * days });
+    }
+    return { target, rows };
+  });
+  const edit = async (current: number) => {
+    const v = await confirm({ title: 'Invitations LinkedIn par jour', message: 'Ajustez la cible selon les limites de votre compte LinkedIn (environ 100 à 200 invitations par semaine selon les comptes).', confirmLabel: 'Enregistrer', input: { label: 'Invitations par jour', initial: String(current), required: true } });
+    if (typeof v === 'string') await run(() => saveLinkedInDailyTarget(ctx.db, Number(v.trim())), 'Cible enregistrée', { invalidate: ['objectifs'] });
+  };
+  return (
+    <QueryView q={q}>
+      {(d) => (
+        <section className="obj-daily" aria-labelledby="li-goals-h" data-testid="linkedin-goals">
+          <div className="v-sec-h"><h2 id="li-goals-h">LinkedIn</h2><span className="v-meta">{d.target} invitations par jour ouvré · saisie dans Prospection → LinkedIn</span><span className="v-sp" /><Button size="sm" onClick={() => edit(d.target)}>Modifier la cible</Button></div>
+          <table className="v-tbl compact" aria-labelledby="li-goals-h">
+            <thead><tr><th scope="col">Période</th><th scope="col" className="v-num">Invitations</th><th scope="col" className="v-num">Cible</th><th scope="col" className="v-num">RDV obtenus</th></tr></thead>
+            <tbody>{d.rows.map((r) => (
+              <tr key={r.k}><td className="v-main-c">{r.label}</td><td className="v-num">{r.done}</td><td className="v-num">{r.target}</td><td className="v-num">{r.rdv}</td></tr>
+            ))}</tbody>
+          </table>
+        </section>
       )}
     </QueryView>
   );
