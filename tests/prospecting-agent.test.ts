@@ -172,17 +172,33 @@ describe('agent de prospection — briques', () => {
     expect(computeScore({ websiteStatus: 'a_verifier', findings: [], headcount: '02', createdOn: null, nafCode: '43.22A', hasEmail: false, hasPhone: false, hasExecutive: false, today: today() }).parts[0].points).toBe(10);
   });
 
-  it('vérification : nom distinctif = nom de domaine accepté ; nom de métier générique refusé', async () => {
+  it('vérification : la commune est exigée, annuaires et fiches tierces écartés', async () => {
     const ctx = await newCtx();
     const page = (url: string, html: string) => ({ url, res: { status: 200, url, redirects: [], headers: { 'content-type': 'text/html' }, body: html, bytes: html.length, truncated: false, elapsed_ms: 100 }, page: parseHtml(html) });
     const id = { siren: '999999999', city: 'Saint-Laurent-de-Mure', postal_code: '69720', latitude: null, longitude: null, enseigne: null };
+    // Nom distinctif sans commune : homonyme possible, plus accepté (recettes de décembre 2026).
     const art = await verifySite(ctx, { ...id, name: 'Artigaz' }, page('https://www.artigaz.fr/', '<title>Artigaz — chauffage et gaz</title><body>Bienvenue chez Artigaz</body>'));
-    expect(art.status).toBe('trouve');
+    expect(art.status).toBeNull();
+    expect(art.failure).toBe('homonyme');
+    const artOk = await verifySite(ctx, { ...id, name: 'Artigaz' }, page('https://www.artigaz.fr/', '<title>Artigaz — chauffage et gaz</title><body>Artigaz, 69720 Saint-Laurent-de-Mure</body>'));
+    expect(artOk.status).toBe('trouve');
     const homonyme = await verifySite(ctx, { ...id, name: 'Artigaz' }, page('https://www.artigaz.fr/', '<title>Artigaz</title><body>Artigaz, 12 rue des Lilas, 31000 Toulouse</body>'));
     expect(homonyme.status).toBeNull();
     expect(homonyme.how).toMatch(/homonyme/);
     const gen = await verifySite(ctx, { ...id, name: 'Garage Durand' }, page('https://www.garagedurand.fr/', '<title>Garage Durand</title><body>Garage Durand à Brest</body>'));
     expect(gen.status).toBeNull();
+    // Fiche d'annuaire affichant le SIREN : jamais le site de l'entreprise.
+    const fiche = await verifySite(ctx, { ...id, name: 'Artigaz' }, page('https://www.pagesjaunes.fr/pros/123', '<body>Artigaz SIREN 999 999 999 Saint-Laurent-de-Mure</body>'));
+    expect(fiche).toMatchObject({ status: null, failure: 'non_correspondant' });
+    // Plateforme inconnue, domaine sans rapport, SIREN affiché : fiche sur un site tiers.
+    const tiers = await verifySite(ctx, { ...id, name: 'Artigaz' }, page('https://www.plateforme-exemple.invalid/artisan/artigaz', '<body>Artigaz SIRET 99999999900011 69720 Saint-Laurent-de-Mure</body>'));
+    expect(tiers).toMatchObject({ status: null, failure: 'non_correspondant' });
+    // Domaine au nom de l'entreprise, SIREN sur l'accueil : confirmé.
+    const conf = await verifySite(ctx, { ...id, name: 'Artigaz' }, page('https://www.artigaz.fr/', '<body>Artigaz — SIREN 999 999 999</body>'));
+    expect(conf.status).toBe('verifie');
+    // Adresse saisie par vous : le domaine n'a pas besoin de ressembler au nom.
+    const manuel = await verifySite(ctx, { ...id, name: 'Artigaz' }, page('https://www.marque-exemple.fr/', '<body>Artigaz, 69720 Saint-Laurent-de-Mure</body>'), { trusted: true });
+    expect(manuel.status).toBe('trouve');
   });
 
   it("l'annuaire demande de ralentir (429) : attente puis nouvel essai", async () => {

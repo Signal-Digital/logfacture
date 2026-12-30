@@ -10,6 +10,7 @@ import type { NetResponse } from '@/lib/net';
 import { BusinessError, type Ctx } from '../context';
 import { agentFetch } from './net';
 import { fold, isParkedPage, parseHtml, type ParsedPage } from './html';
+import { domainResembles, hostOf, isDirectory, isRootish, sirensIn } from './ownership';
 
 export interface FetchedPage {
   url: string;
@@ -89,8 +90,6 @@ export interface CandidateIdentity {
 }
 
 const LEGAL_WORDS = new Set(['sarl', 'sas', 'sasu', 'eurl', 'sa', 'sci', 'snc', 'selarl', 'selas', 'scop', 'ets', 'etablissements', 'etablissement', 'entreprise', 'societe', 'ste', 'groupe', 'holding', 'et', 'fils', 'cie', 'compagnie', 'france']);
-/** Mots de métier trop courants pour identifier une entreprise à eux seuls. */
-const GENERIC_WORDS = new Set(['garage', 'boulangerie', 'patisserie', 'boucherie', 'plomberie', 'plombier', 'electricite', 'electricien', 'menuiserie', 'maconnerie', 'peinture', 'renovation', 'batiment', 'btp', 'tp', 'travaux', 'transports', 'transport', 'taxi', 'ambulances', 'restaurant', 'cafe', 'bar', 'brasserie', 'pizzeria', 'hotel', 'coiffure', 'beaute', 'institut', 'cabinet', 'agence', 'immobilier', 'conseil', 'services', 'service', 'solutions', 'nettoyage', 'auto', 'automobiles', 'pharmacie', 'optique', 'fleurs', 'fleuriste', 'boutique', 'atelier', 'studio', 'design', 'consulting', 'pro', 'multi', 'distribution', 'commerce', 'location', 'formation', 'sante', 'medical', 'dentaire', 'infirmier', 'kine', 'paysage', 'jardin', 'chauffage', 'climatisation', 'energie', 'securite', 'informatique']);
 const STOP_WORDS = new Set(['de', 'du', 'des', 'la', 'le', 'les', 'l', 'd', 'a', 'au', 'aux', 'en', 'et', 'sur', 'chez']);
 
 function tokens(s: string): string[] {
@@ -164,10 +163,23 @@ export function legalLink(home: FetchedPage): string | null {
 /** Le site appartient-il bien à l'entreprise ? */
 export type VerifyFailure = 'erreur' | 'parking' | 'homonyme' | 'non_correspondant';
 
-export async function verifySite(ctx: Ctx, c: CandidateIdentity, home: FetchedPage): Promise<{ status: 'verifie' | 'trouve' | null; legal?: FetchedPage; how: string; failure?: VerifyFailure }> {
+/**
+ * Rattache un site à l'entreprise. Règles (recettes de décembre 2026) :
+ * - un annuaire ou une plateforme n'est jamais le site de l'entreprise, même s'il affiche son SIREN ;
+ * - SIREN dans les mentions légales → confirmé ; SIREN sur la page d'accueil → confirmé seulement si
+ *   le domaine porte le nom de l'entreprise (sinon c'est une fiche sur le site d'un tiers) ;
+ * - sinon, « probable » exige le nom ET la commune (ou le code postal) sur le site, et un domaine
+ *   qui ressemble au nom (sauf adresse saisie par vous) ; un nom seul ne suffit plus (homonymes).
+ */
+export async function verifySite(ctx: Ctx, c: CandidateIdentity, home: FetchedPage, opts: { trusted?: boolean } = {}): Promise<{ status: 'verifie' | 'trouve' | null; legal?: FetchedPage; how: string; failure?: VerifyFailure }> {
   if (home.res.status >= 400 || !/html|^$/i.test(home.res.headers['content-type'] ?? 'text/html')) return { status: null, how: `réponse ${home.res.status}`, failure: 'erreur' };
+  const url = home.res.url || home.url;
+  if (isDirectory(url)) return { status: null, how: `annuaire ou plateforme (${hostOf(url)}) : ce n'est pas le site de l'entreprise`, failure: 'non_correspondant' };
   if (isParkedPage(home.page, home.res.body)) return { status: null, how: 'nom de domaine non utilisé (page parking)', failure: 'parking' };
-  if (c.siren && sirenRegex(c.siren).test(home.page.text)) return { status: 'verifie', how: 'SIREN présent sur la page d\'accueil' };
+  const resembles = opts.trusted || domainResembles(url, [c.enseigne, c.name]);
+  const sirenOnHome = !!c.siren && sirenRegex(c.siren).test(home.page.text);
+  if (sirenOnHome && resembles && isRootish(url)) return { status: 'verifie', how: 'SIREN présent sur la page d\'accueil' };
+  if (sirenOnHome && !resembles) return { status: null, how: `fiche de l'entreprise sur un site tiers (${hostOf(url)})`, failure: 'non_correspondant' };
   let legal: FetchedPage | undefined;
   const link = legalLink(home);
   if (link) {
@@ -175,6 +187,7 @@ export async function verifySite(ctx: Ctx, c: CandidateIdentity, home: FetchedPa
     if (!('error' in r) && r.res.status < 400) {
       legal = r;
       if (c.siren && sirenRegex(c.siren).test(r.page.text)) return { status: 'verifie', legal, how: 'SIREN présent dans les mentions légales' };
+      if (!resembles && sirensIn(r.page.text).length) return { status: null, legal, how: `mentions légales d'une autre entreprise (${hostOf(url)})`, failure: 'non_correspondant' };
     }
   }
   const hay = fold(`${home.page.title} ${home.page.text.slice(0, 15000)} ${legal?.page.text.slice(0, 15000) ?? ''}`);
@@ -189,16 +202,11 @@ export async function verifySite(ctx: Ctx, c: CandidateIdentity, home: FetchedPa
   if (dept && !placeOk && shownCodes.length && !shownCodes.some((x) => x.startsWith(dept))) {
     return { status: null, legal, how: `adresse affichée dans un autre département (${shownCodes.slice(0, 3).join(', ')}) : homonyme probable`, failure: 'homonyme' };
   }
-  if (nameOk && placeOk) return { status: 'trouve', legal, how: 'nom et ville présents sur le site' };
-  // Nom de marque distinctif (ex. « Artigaz », sans mot de métier générique) identique au nom de domaine et présent sur le site : site probable.
-  // Un nom comme « Garage Durand » exige en plus la ville (homonymes fréquents).
-  const host = (() => { try { return new URL(home.res.url).hostname.replace(/^www\./, '').split('.')[0].replace(/-/g, ''); } catch { return ''; } })();
-  const distinctive = [c.enseigne, c.name].some((n) => {
-    const t = n ? tokens(n).filter((x) => !STOP_WORDS.has(x)) : [];
-    const slug = t.join('');
-    return slug.length >= 5 && slug === host && !t.some((x) => GENERIC_WORDS.has(x)) && t.every((x) => x.length >= 4) && t.every((x) => hay.includes(x));
-  });
-  if (distinctive) return { status: 'trouve', legal, how: 'nom distinctif identique au nom de domaine' };
+  if (nameOk && placeOk && resembles) return { status: 'trouve', legal, how: 'nom et ville présents sur le site' };
+  if (nameOk && placeOk) return { status: null, legal, how: `nom et ville présents, mais le domaine (${hostOf(url)}) ne porte pas le nom de l'entreprise : plateforme possible`, failure: 'non_correspondant' };
+  // Un nom seul ne suffit plus, même « distinctif » : les recettes ont montré des domaines de
+  // nom de famille ou de mot courant sans rapport avec l'entreprise. La commune est exigée.
+  if (nameOk && resembles) return { status: null, legal, how: "nom présent mais commune absente du site : homonyme possible", failure: 'homonyme' };
   return { status: null, legal, how: 'le site ne correspond pas à l\'entreprise', failure: 'non_correspondant' };
 }
 
@@ -288,7 +296,7 @@ export async function findWebsite(ctx: Ctx, c: CandidateIdentity, opts: { maxGue
       if (!blocked) blocked = { url: home.res.url, source };
       return null;
     }
-    const v = await verifySite(ctx, c, home);
+    const v = await verifySite(ctx, c, home, { trusted: source === 'manuel' });
     if (!v.status) {
       if (known && v.failure) issues.push({ source, url: home.res.url, failure: v.failure, how: `${how} : ${v.how}` });
       return null;

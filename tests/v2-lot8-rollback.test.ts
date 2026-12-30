@@ -40,7 +40,7 @@ describe('Lot 8 — migrations V2 additives (retour arrière vers 0.13.1)', () =
     const versions = migrations.map((m) => m.version);
     expect([...versions].sort((a, b) => a - b)).toEqual(versions);
     expect(new Set(versions).size).toBe(versions.length);
-    expect(v2.map((m) => m.version)).toEqual([15, 17, 19, 20, 22]);
+    expect(v2.map((m) => m.version)).toEqual([15, 17, 19, 20, 22, 23]);
   });
 
   for (const m of migrations.filter((x) => x.version > 14)) {

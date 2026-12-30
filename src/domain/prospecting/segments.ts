@@ -14,6 +14,7 @@
 import type { QuerySpec } from './targeting';
 import { fold } from './html';
 import { nafSection } from './naf';
+import { SECTOR_PRESETS } from './targeting';
 
 export type Family = 'direct' | 'partenaire';
 
@@ -65,6 +66,42 @@ export const SEGMENTS: CommercialSegment[] = [
     hint: 'Bâtiment, créées il y a 1 à 9 mois',
     specs: [{ section: 'F', createdWithinMonths: [1, 9] }], fit: 9,
   },
+  // Métiers du bâtiment (codes d'activité exacts, mesurés lors des recettes de décembre 2026).
+  {
+    key: 'charpentier', family: 'direct', label: 'Charpentiers', plural: 'charpentiers',
+    hint: 'Charpente (NAF 43.91A)',
+    specs: [{ section: 'F', codes: ['43.91A'] }], fit: 10,
+  },
+  {
+    key: 'menuisier', family: 'direct', label: 'Menuisiers', plural: 'menuisiers',
+    hint: 'Menuiserie bois, PVC et métallique (NAF 43.32A, 43.32B)',
+    specs: [{ section: 'F', codes: ['43.32A', '43.32B'] }], fit: 10,
+  },
+  {
+    key: 'plombier', family: 'direct', label: 'Plombiers', plural: 'plombiers',
+    hint: 'Plomberie (NAF 43.22A)',
+    specs: [{ section: 'F', codes: ['43.22A'] }], fit: 10,
+  },
+  {
+    key: 'chauffagiste', family: 'direct', label: 'Chauffagistes', plural: 'chauffagistes',
+    hint: 'Chauffage, climatisation, pompes à chaleur (NAF 43.22B)',
+    specs: [{ section: 'F', codes: ['43.22B'] }], fit: 10,
+  },
+  {
+    key: 'electricien', family: 'direct', label: 'Électriciens', plural: 'électriciens',
+    hint: 'Installation électrique (NAF 43.21A)',
+    specs: [{ section: 'F', codes: ['43.21A'] }], fit: 10,
+  },
+  {
+    key: 'macon', family: 'direct', label: 'Maçons', plural: 'maçons',
+    hint: 'Maçonnerie générale et gros œuvre (NAF 43.99C)',
+    specs: [{ section: 'F', codes: ['43.99C'] }], fit: 10,
+  },
+  {
+    key: 'paysagiste', family: 'direct', label: 'Paysagistes', plural: 'paysagistes',
+    hint: 'Aménagement paysager, parcs et jardins (NAF 81.30Z)',
+    specs: [{ section: 'N', codes: ['81.30Z'] }], fit: 9,
+  },
   // B — partenaires
   {
     key: 'agence_web', family: 'partenaire', label: 'Agences web', plural: 'agences web',
@@ -96,7 +133,73 @@ export function segmentDef(key: string | null | undefined): CommercialSegment | 
 
 export function segmentLabel(key: string | null | undefined): string {
   if (!key) return 'Segment inconnu';
-  return segmentDef(key)?.label ?? ({ autre: 'Autre secteur', inconnu: 'Activité inconnue' } as Record<string, string>)[key] ?? key;
+  return segmentDef(key)?.label ?? ({ autre: 'Autre secteur', inconnu: 'Activité inconnue', [OTHER_SEGMENT]: 'Autre activité' } as Record<string, string>)[key] ?? key;
+}
+
+// ---------- Segment « Autre » (activité choisie par l'utilisateur) ----------
+
+/** Clé du segment « Autre activité » d'une campagne. */
+export const OTHER_SEGMENT = 'autre_activite';
+
+/**
+ * Activité libre d'une campagne : un secteur prédéfini OU des codes d'activité
+ * (NAF) exacts, éventuellement restreints par un mot du nom de l'entreprise.
+ */
+export interface CustomSegment {
+  /** Libellé affiché (ex. « Photographes »). */
+  label: string;
+  /** Secteur prédéfini (clé de SECTOR_PRESETS), ou null. */
+  sector?: string | null;
+  /** Codes NAF exacts (ex. 74.20Z). */
+  codes?: string[];
+  /** Mot qui doit figurer dans le nom ou l'enseigne (facultatif). */
+  keyword?: string | null;
+}
+
+const NAF_RE = /^\d{2}\.\d{2}[A-Z]$/;
+
+/** Normalise une saisie de codes NAF (« 7420z, 74.20Z ») ; renvoie aussi les codes illisibles. */
+export function parseNafCodes(text: string): { codes: string[]; invalid: string[] } {
+  const codes: string[] = [];
+  const invalid: string[] = [];
+  for (const raw of text.split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean)) {
+    const t = raw.toUpperCase().replace(/^(\d{2})(\d{2}[A-Z])$/, '$1.$2');
+    if (NAF_RE.test(t)) { if (!codes.includes(t)) codes.push(t); } else invalid.push(raw);
+  }
+  return { codes, invalid };
+}
+
+/** Message d'erreur si l'activité « Autre » est incomplète, sinon null. */
+export function customSegmentError(cs: CustomSegment | null | undefined): string | null {
+  if (!cs) return 'Autre activité : précisez l’activité recherchée.';
+  if (!cs.label?.trim()) return 'Autre activité : donnez-lui un nom (ex. « Photographes »).';
+  const codes = cs.codes ?? [];
+  if (codes.some((c) => !NAF_RE.test(c))) return 'Autre activité : code d’activité illisible (format attendu : 74.20Z).';
+  if (cs.sector && !SECTOR_PRESETS.some((p) => p.key === cs.sector)) return 'Autre activité : secteur inconnu.';
+  if (!codes.length && !cs.sector) return 'Autre activité : choisissez un secteur ou indiquez au moins un code d’activité (NAF).';
+  if (cs.keyword != null && cs.keyword.trim() && fold(cs.keyword).trim().length < 3) return 'Autre activité : le mot du nom doit faire au moins 3 lettres.';
+  return null;
+}
+
+/** Segment commercial construit à partir de l'activité « Autre » d'une campagne. */
+export function customSegmentDef(cs: CustomSegment, family: Family): CommercialSegment {
+  const keyword = cs.keyword?.trim() ? fold(cs.keyword).trim() : null;
+  let specs: SegmentSpec[];
+  if (cs.codes?.length) {
+    const bySection = new Map<string, string[]>();
+    for (const c of cs.codes) bySection.set(nafSection(c), [...(bySection.get(nafSection(c)) ?? []), c]);
+    specs = [...bySection].map(([section, codes]) => ({ section, codes }));
+  } else {
+    specs = SECTOR_PRESETS.find((p) => p.key === cs.sector)?.specs.map((x) => ({ ...x })) ?? [];
+  }
+  if (keyword) specs = specs.map((x) => ({ ...x, q: keyword }));
+  const label = cs.label.trim();
+  const hint = [cs.codes?.length ? `NAF ${cs.codes.join(', ')}` : SECTOR_PRESETS.find((p) => p.key === cs.sector)?.label, keyword ? `nom contenant « ${keyword} »` : null].filter(Boolean).join(' · ');
+  return {
+    key: OTHER_SEGMENT, family, label, plural: label.toLowerCase(), hint, specs,
+    nameHint: keyword ? new RegExp(keyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')) : undefined,
+    fit: 8,
+  };
 }
 
 export function monthsSince(fromIso: string | null | undefined, todayIso: string): number | null {
@@ -124,9 +227,9 @@ export function specMatchesCompany(spec: SegmentSpec, seg: CommercialSegment, c:
 }
 
 /** Premier segment (parmi ceux demandés) auquel l'entreprise correspond. */
-export function classifySegment(c: { naf_code: string | null; name: string; enseigne?: string | null; created_on?: string | null }, keys: string[], todayIso: string): CommercialSegment | null {
+export function classifySegment(c: { naf_code: string | null; name: string; enseigne?: string | null; created_on?: string | null }, keys: string[], todayIso: string, custom?: CommercialSegment | null): CommercialSegment | null {
   for (const k of keys) {
-    const seg = segmentDef(k);
+    const seg = k === OTHER_SEGMENT ? custom ?? undefined : segmentDef(k);
     if (seg && seg.specs.some((sp) => specMatchesCompany(sp, seg, c, todayIso))) return seg;
   }
   return null;

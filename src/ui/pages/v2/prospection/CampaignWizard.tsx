@@ -11,7 +11,8 @@ import { Button, PageHeader, Pill, QueryView } from '../../../ds/components';
 import {
   FAMILY_LABELS, SEGMENTS, TEMPLATE_CHOICES, createCampaign, getCampaign, updateCampaign, validateCampaign, type Campaign, type CampaignInput,
 } from '@/domain/prospecting/campaigns';
-import { REGIONS, zoneLabel, type CampaignZone, type Family } from '@/domain/prospecting/segments';
+import { OTHER_SEGMENT, REGIONS, customSegmentError, parseNafCodes, zoneLabel, type CampaignZone, type CustomSegment, type Family } from '@/domain/prospecting/segments';
+import { SECTOR_PRESETS } from '@/domain/prospecting/targeting';
 import { ALL_DEPARTMENTS, DEPARTMENT_NAMES } from '@/domain/prospecting/naf';
 import { SCORE_RULE } from '@/domain/v2/prospection';
 import { SuspensionBanner } from './common';
@@ -34,8 +35,12 @@ function Wizard({ initial }: { initial: Campaign | null }) {
   const [step, setStep] = useState(0);
   const [v, setV] = useState<CampaignInput>(initial ? {
     name: initial.name, family: initial.family, segments: initial.segments, zone: initial.zone, daily_new_cap: initial.daily_new_cap,
-    offer_key: initial.offer_key, template_key: initial.template_key, objective: initial.objective,
+    offer_key: initial.offer_key, template_key: initial.template_key, objective: initial.objective, custom_segment: initial.custom_segment ?? null,
   } : EMPTY);
+  const [nafText, setNafText] = useState((initial?.custom_segment?.codes ?? []).join(', '));
+  const custom: CustomSegment = v.custom_segment ?? { label: '', sector: null, codes: [], keyword: null };
+  const setCustom = (p: Partial<CustomSegment>) => set({ custom_segment: { ...custom, ...p } });
+  const otherOn = v.segments.includes(OTHER_SEGMENT);
   const [error, setError] = useState<string | null>(null);
   const set = (p: Partial<CampaignInput>) => { setV((x) => ({ ...x, ...p })); setError(null); };
   const setZone = (z: CampaignZone) => set({ zone: z });
@@ -46,7 +51,13 @@ function Wizard({ initial }: { initial: Campaign | null }) {
   const stepError = (i: number): string | null => {
     if (i === 0) {
       if (!v.name.trim()) return 'Donnez un nom à la campagne.';
-      if (!v.segments.filter((k) => SEGMENTS.find((x) => x.key === k)?.family === v.family).length) return `Choisissez au moins un segment « ${FAMILY_LABELS[v.family]} ».`;
+      if (!v.segments.filter((k) => k === OTHER_SEGMENT || SEGMENTS.find((x) => x.key === k)?.family === v.family).length) return `Choisissez au moins un segment « ${FAMILY_LABELS[v.family]} » ou « Autre activité ».`;
+      if (otherOn) {
+        const bad = parseNafCodes(nafText).invalid;
+        if (bad.length) return `Autre activité : code d’activité illisible (${bad.join(', ')}). Format attendu : 74.20Z.`;
+        const e = customSegmentError(custom);
+        if (e) return e;
+      }
     }
     if (i === 1) {
       if (v.family === 'partenaire' && v.zone.mode !== 'france') return 'Les campagnes de partenariat couvrent la France entière.';
@@ -112,8 +123,39 @@ function Wizard({ initial }: { initial: Campaign | null }) {
                       <span><b>{x.label}</b> <span className="v-faint">· {x.hint}</span></span>
                     </label>
                   ))}
+                  <label>
+                    <input type="checkbox" checked={otherOn} onChange={(e) => set({ segments: e.target.checked ? [...v.segments, OTHER_SEGMENT] : v.segments.filter((k) => k !== OTHER_SEGMENT) })} />
+                    <span><b>Autre activité</b> <span className="v-faint">· activité de votre choix : secteur prédéfini ou code d’activité (NAF)</span></span>
+                  </label>
                 </div>
               </fieldset>
+              {otherOn && (
+                <fieldset className="v-field v-stack" style={{ border: '1px solid var(--border)', borderRadius: 8, padding: 12, margin: 0, gap: 12 }}>
+                  <legend className="v-sm" style={{ fontWeight: 500, color: 'var(--text-2)', padding: '0 4px' }}>Autre activité</legend>
+                  <div className="v-field">
+                    <label htmlFor="wz-o-label">Nom de l’activité</label>
+                    <input id="wz-o-label" className="v-input" value={custom.label} onChange={(e) => setCustom({ label: e.target.value })} placeholder="Ex. Photographes" />
+                  </div>
+                  <div className="v-field">
+                    <label htmlFor="wz-o-naf">Codes d’activité (NAF)</label>
+                    <input id="wz-o-naf" className="v-input" value={nafText} placeholder="Ex. 74.20Z (plusieurs codes séparés par des virgules)"
+                      onChange={(e) => { setNafText(e.target.value); setCustom({ codes: parseNafCodes(e.target.value).codes }); }} />
+                    <span className="v-help">Le code figure sur l’avis de situation ou l’annuaire des entreprises (annuaire-entreprises.data.gouv.fr). Prioritaire sur le secteur.</span>
+                  </div>
+                  <div className="v-field">
+                    <label htmlFor="wz-o-sector">Ou un secteur prédéfini</label>
+                    <select id="wz-o-sector" className="v-select" value={custom.sector ?? ''} onChange={(e) => setCustom({ sector: e.target.value || null })}>
+                      <option value="">—</option>
+                      {SECTOR_PRESETS.map((p) => <option key={p.key} value={p.key}>{p.label}</option>)}
+                    </select>
+                  </div>
+                  <div className="v-field">
+                    <label htmlFor="wz-o-kw">Mot du nom de l’entreprise (facultatif)</label>
+                    <input id="wz-o-kw" className="v-input" value={custom.keyword ?? ''} onChange={(e) => setCustom({ keyword: e.target.value })} placeholder="Ex. photo" />
+                    <span className="v-help">Ne retient que les entreprises dont le nom ou l’enseigne contient ce mot.</span>
+                  </div>
+                </fieldset>
+              )}
             </>
           )}
 
@@ -225,7 +267,7 @@ function Wizard({ initial }: { initial: Campaign | null }) {
               <dl className="pro-recap">
                 <dt>Nom</dt><dd>{v.name || '—'}</dd>
                 <dt>Famille</dt><dd>{FAMILY_LABELS[v.family]}</dd>
-                <dt>Segments</dt><dd>{v.segments.map((k) => SEGMENTS.find((x) => x.key === k)?.label ?? k).join(', ') || '—'}</dd>
+                <dt>Segments</dt><dd>{v.segments.map((k) => (k === OTHER_SEGMENT ? `Autre : ${custom.label || '—'}` : SEGMENTS.find((x) => x.key === k)?.label ?? k)).join(', ') || '—'}</dd>
                 <dt>Zone</dt><dd>{zoneLabel(v.family === 'partenaire' ? { mode: 'france' } : v.zone)}</dd>
                 <dt>Offre</dt><dd>{offer ? `${offer.label}${offer.validated ? '' : ' (non validée)'}` : 'Aucune'}</dd>
                 <dt>Statut à l’enregistrement</dt><dd>{initial ? 'Inchangé' : 'Brouillon (rien n’est recherché ni envoyé)'}</dd>

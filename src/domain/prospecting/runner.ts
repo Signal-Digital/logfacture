@@ -12,7 +12,7 @@ import { analyseCandidate, generateDrafts, releaseDueFollowUps, type Candidate }
 import { syncCalendar } from './calendar';
 import { applyContactRequirement, clearStaleGoogleData } from './candidates';
 import { buildDailyReport, saveDailyReport, type DailyReport, type RunSummary } from './report';
-import { discoverForCampaign, listCampaigns } from './campaigns';
+import { campaignDailyAnalyses, discoverForCampaign, listCampaigns } from './campaigns';
 
 export interface RunProgress {
   running: boolean;
@@ -130,9 +130,10 @@ export async function runDailyRound(ctx: Ctx, opts: RoundOptions = {}): Promise<
       if (stop()) break;
       try {
         const backlog = (await db.get<{ n: number }>("SELECT COUNT(*) AS n FROM prospect_candidates WHERE campaign_id = ? AND status = 'nouveau'", [camp.id]))?.n ?? 0;
-        if (backlog < camp.daily_new_cap * 2) {
+        const target = campaignDailyAnalyses(camp.daily_new_cap);
+        if (backlog < target) {
           progress('Recherche', `Campagne « ${camp.name} »`);
-          sum.discovered += (await discoverForCampaign(ctx, camp.id, camp.daily_new_cap * 2 - backlog, { onProgress: (m) => progress('Recherche', m), shouldStop: stop })).added;
+          sum.discovered += (await discoverForCampaign(ctx, camp.id, target - backlog, { onProgress: (m) => progress('Recherche', m), shouldStop: stop })).added;
         }
       } catch (e) {
         sum.errors.push(`Campagne « ${camp.name} » : ${e instanceof Error ? e.message : String(e)}`);
@@ -140,7 +141,7 @@ export async function runDailyRound(ctx: Ctx, opts: RoundOptions = {}): Promise<
     }
 
     // 4. Analyse : site, audit, score
-    const todo = await db.all<Candidate>("SELECT * FROM prospect_candidates WHERE status = 'nouveau' ORDER BY found_at, id LIMIT ?", [quota + (await listCampaigns(db)).filter((x) => x.status === 'active').reduce((a, x) => a + x.daily_new_cap * 2, 0)]);
+    const todo = await db.all<Candidate>("SELECT * FROM prospect_candidates WHERE status = 'nouveau' ORDER BY found_at, id LIMIT ?", [quota + (await listCampaigns(db)).filter((x) => x.status === 'active').reduce((a, x) => a + campaignDailyAnalyses(x.daily_new_cap), 0)]);
     let pagespeedLeft = s.daily_drafts;
     for (let i = 0; i < todo.length; i++) {
       if (stop()) { status = 'interrompu'; break; }

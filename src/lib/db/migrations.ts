@@ -1366,6 +1366,14 @@ BEGIN
 END;
 `,
   },
+  {
+    version: 23,
+    name: 'Campagnes : activité « Autre » choisie librement',
+    // AJOUT UNIQUEMENT : colonne NULL par défaut (aucune donnée existante modifiée).
+    sql: `
+ALTER TABLE campaigns ADD COLUMN custom_segment TEXT;
+`,
+  },
 ];
 
 /** Migrations en attente (pour sauvegarder la base avant de les appliquer). */

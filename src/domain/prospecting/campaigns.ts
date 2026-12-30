@@ -18,7 +18,7 @@ import { getSetting, type ProspectingSettings } from '../settings';
 import { addCandidate, mapSireneResult, runDiscovery, type DiscoveryStats, type SearchCursor, type SkipReason } from './sirene';
 import { ALL_DEPARTMENTS } from './naf';
 import type { Zone } from './targeting';
-import { FAMILY_LABELS, SEGMENTS, classifySegment, segmentDef, specMatchesCompany, zoneDepartments, zoneLabel, type CampaignZone, type Family, type SegmentSpec } from './segments';
+import { FAMILY_LABELS, OTHER_SEGMENT, SEGMENTS, classifySegment, customSegmentDef, customSegmentError, segmentDef, specMatchesCompany, zoneDepartments, zoneLabel, type CampaignZone, type CommercialSegment, type CustomSegment, type Family, type SegmentSpec } from './segments';
 import { getCandidate, messageContext, type Candidate } from './candidates';
 import { scoreV2Of, TIER_LABELS, type V2Result } from './scoringV2';
 import { buildSegmentEmail, buildSegmentFollowUp, buildPartnerLinkedIn } from './segmentMessages';
@@ -45,6 +45,8 @@ export interface Campaign {
   daily_new_cap: number;
   offer_key: string | null;
   template_key: string | null;
+  /** Activité « Autre » choisie librement (segment autre_activite), ou null. */
+  custom_segment?: CustomSegment | null;
   status: CampaignStatus;
   /** Pilote : chaque prospect et chaque premier email sont validés à la main (1 par défaut). */
   manual_review?: number;
@@ -62,6 +64,7 @@ export interface CampaignInput {
   daily_new_cap: number;
   offer_key?: string | null;
   template_key?: string | null;
+  custom_segment?: CustomSegment | null;
 }
 
 /** Modèles de message disponibles (un seul par famille pour l'instant, extensible). */
@@ -72,14 +75,21 @@ export const TEMPLATE_CHOICES: { key: string; family: Family; label: string }[] 
 
 function rowToCampaign(r: any): Campaign {
   const parse = <T>(v: string, d: T): T => { try { return JSON.parse(v) ?? d; } catch { return d; } };
-  return { ...r, segments: parse<string[]>(r.segments, []), zone: parse<CampaignZone>(r.zone, { mode: 'france' }) };
+  return { ...r, segments: parse<string[]>(r.segments, []), zone: parse<CampaignZone>(r.zone, { mode: 'france' }), custom_segment: r.custom_segment ? parse<CustomSegment | null>(r.custom_segment, null) : null };
 }
 
 export function validateCampaign(p: CampaignInput): CampaignInput {
   const name = p.name.trim();
   if (!name) throw new BusinessError('Donnez un nom à la campagne.');
   if (p.family !== 'direct' && p.family !== 'partenaire') throw new BusinessError('Famille de campagne inconnue.');
-  const segments = [...new Set(p.segments)].filter((k) => segmentDef(k)?.family === p.family);
+  const segments = [...new Set(p.segments)].filter((k) => k === OTHER_SEGMENT || segmentDef(k)?.family === p.family);
+  let custom: CustomSegment | null = null;
+  if (segments.includes(OTHER_SEGMENT)) {
+    const err = customSegmentError(p.custom_segment);
+    if (err) throw new BusinessError(err);
+    const cs = p.custom_segment!;
+    custom = { label: cs.label.trim(), sector: cs.codes?.length ? null : cs.sector ?? null, codes: cs.codes ?? [], keyword: cs.keyword?.trim() || null };
+  }
   if (!segments.length) throw new BusinessError(`Choisissez au moins un segment « ${FAMILY_LABELS[p.family]} ».`);
   const cap = Math.round(Number(p.daily_new_cap));
   if (!Number.isFinite(cap) || cap < 1 || cap > 50) throw new BusinessError('Volume quotidien : entre 1 et 50 nouveaux contacts.');
@@ -88,7 +98,7 @@ export function validateCampaign(p: CampaignInput): CampaignInput {
   if (z.mode === 'departements' && !(z.departments ?? []).length) throw new BusinessError('Choisissez au moins un département.');
   if (z.mode === 'region' && !zoneDepartments(z).length) throw new BusinessError('Choisissez une région.');
   if (z.mode === 'rayon' && !(z.postal_codes ?? []).length) throw new BusinessError('Zone en rayon : choisissez une ville et calculez la zone.');
-  return { ...p, name, segments, daily_new_cap: cap, zone: z, objective: p.objective?.trim() || null, offer_key: p.offer_key || null, template_key: p.template_key || (p.family === 'direct' ? 'direct-standard' : 'partenaire-standard') };
+  return { ...p, name, segments, daily_new_cap: cap, zone: z, objective: p.objective?.trim() || null, offer_key: p.offer_key || null, template_key: p.template_key || (p.family === 'direct' ? 'direct-standard' : 'partenaire-standard'), custom_segment: custom };
 }
 
 export async function listCampaigns(db: Db): Promise<Campaign[]> {
@@ -103,8 +113,8 @@ export async function getCampaign(db: Db, id: number): Promise<Campaign | undefi
 export async function createCampaign(db: Db, input: CampaignInput): Promise<number> {
   const p = validateCampaign(input);
   const r = await db.run(
-    `INSERT INTO campaigns (name, family, segments, objective, zone, daily_new_cap, offer_key, template_key, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'brouillon')`,
-    [p.name, p.family, JSON.stringify(p.segments), p.objective ?? null, JSON.stringify(p.zone), p.daily_new_cap, p.offer_key ?? null, p.template_key ?? null],
+    `INSERT INTO campaigns (name, family, segments, objective, zone, daily_new_cap, offer_key, template_key, custom_segment, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'brouillon')`,
+    [p.name, p.family, JSON.stringify(p.segments), p.objective ?? null, JSON.stringify(p.zone), p.daily_new_cap, p.offer_key ?? null, p.template_key ?? null, p.custom_segment ? JSON.stringify(p.custom_segment) : null],
   );
   await logEvent(db, { entity: 'prospection', id: r.lastInsertId, action: 'campagne_creee', summary: `Campagne créée : ${p.name} (${FAMILY_LABELS[p.family]})` });
   return r.lastInsertId;
@@ -118,8 +128,8 @@ export async function updateCampaign(db: Db, id: number, input: CampaignInput): 
     throw new BusinessError('La famille ne peut plus changer : des prospects sont déjà rattachés à cette campagne.');
   }
   await db.run(
-    "UPDATE campaigns SET name = ?, family = ?, segments = ?, objective = ?, zone = ?, daily_new_cap = ?, offer_key = ?, template_key = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?",
-    [p.name, p.family, JSON.stringify(p.segments), p.objective ?? null, JSON.stringify(p.zone), p.daily_new_cap, p.offer_key ?? null, p.template_key ?? null, id],
+    "UPDATE campaigns SET name = ?, family = ?, segments = ?, objective = ?, zone = ?, daily_new_cap = ?, offer_key = ?, template_key = ?, custom_segment = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?",
+    [p.name, p.family, JSON.stringify(p.segments), p.objective ?? null, JSON.stringify(p.zone), p.daily_new_cap, p.offer_key ?? null, p.template_key ?? null, p.custom_segment ? JSON.stringify(p.custom_segment) : null, id],
   );
 }
 
@@ -133,6 +143,21 @@ export async function setCampaignStatus(db: Db, id: number, status: CampaignStat
 
 // ---------- Recherche de prospects ----------
 
+/**
+ * Entreprises analysées par jour pour une campagne. Les recettes de décembre 2026 ont
+ * mesuré qu'environ 2 % des entreprises analysées deviennent des prospects éligibles
+ * (site officiel avec un défaut constaté ET une coordonnée publiée par l'artisan) :
+ * il faut donc en analyser bien plus que le volume quotidien de contacts visé.
+ * L'analyse est gratuite (annuaire officiel, OpenStreetMap, site de l'entreprise) ;
+ * elle n'envoie rien.
+ */
+export const ANALYSES_PER_CONTACT = 20;
+export const MAX_DAILY_ANALYSES_PER_CAMPAIGN = 200;
+
+export function campaignDailyAnalyses(dailyNewCap: number): number {
+  return Math.max(2, Math.min(Math.round(dailyNewCap) * ANALYSES_PER_CONTACT, MAX_DAILY_ANALYSES_PER_CAMPAIGN));
+}
+
 /** Zones interrogées pour la campagne. */
 export function campaignZones(z: CampaignZone): Zone[] {
   if (z.mode === 'rayon' && z.postal_codes?.length) {
@@ -145,8 +170,14 @@ export function campaignZones(z: CampaignZone): Zone[] {
 }
 
 /** Spécifications interrogées (une par segment et variante), avec leur segment. */
-export function campaignSpecs(c: Pick<Campaign, 'segments'>): (SegmentSpec & { segment: string })[] {
-  return c.segments.flatMap((k) => (segmentDef(k)?.specs ?? []).map((sp) => ({ ...sp, segment: k })));
+export function campaignSpecs(c: Pick<Campaign, 'segments' | 'family'> & { custom_segment?: CustomSegment | null }): (SegmentSpec & { segment: string })[] {
+  return c.segments.flatMap((k) => (campaignSegment(c, k)?.specs ?? []).map((sp) => ({ ...sp, segment: k })));
+}
+
+/** Segment de la campagne (y compris l'activité « Autre » choisie librement). */
+export function campaignSegment(c: Pick<Campaign, 'family'> & { custom_segment?: CustomSegment | null }, key: string): CommercialSegment | undefined {
+  if (key === OTHER_SEGMENT) return c.custom_segment && !customSegmentError(c.custom_segment) ? customSegmentDef(c.custom_segment, c.family) : undefined;
+  return segmentDef(key);
 }
 
 export interface CampaignCursor extends SearchCursor {
@@ -186,13 +217,13 @@ export async function discoverForCampaign(ctx: Ctx, campaignId: number, target: 
       const mapped = mapSireneResult(r, s, day, { allowCompetitors: camp.family === 'partenaire', ignoreMinAge: true });
       if (typeof mapped === 'string') return mapped;
       const sp = spec as SegmentSpec & { segment: string };
-      const seg = segmentDef(sp.segment);
+      const seg = campaignSegment(camp, sp.segment);
       if (!seg || !specMatchesCompany(sp, seg, mapped, day)) {
         // Période de création ciblée (entreprises récentes) ou nom qui ne confirme pas le segment.
         return sp.createdWithinMonths && seg && specMatchesCompany({ ...sp, createdWithinMonths: undefined }, seg, mapped, day) ? 'hors_periode' : 'hors_secteur';
       }
       // Segment retenu : le premier de la campagne auquel l'entreprise correspond.
-      const finalSeg = classifySegment(mapped, camp.segments, day) ?? seg;
+      const finalSeg = classifySegment(mapped, camp.segments, day, campaignSegment(camp, OTHER_SEGMENT)) ?? seg;
       return addCandidate(ctx, mapped, `Campagne : ${camp.name}`, s, null, { id: camp.id, family: camp.family, segment: finalSeg.key });
     },
   }, target, opts);
@@ -320,7 +351,7 @@ export async function runCampaign(ctx: Ctx, campaignId: number, opts: { discover
   const camp = await getCampaign(ctx.db, campaignId);
   assert(camp, 'Campagne introuvable.');
   const out: CampaignRunResult = { discovery: null, analysed: 0, drafted: 0, errors: [] };
-  const want = Math.max(1, camp.daily_new_cap * 2);
+  const want = campaignDailyAnalyses(camp.daily_new_cap);
   if (opts.discover !== false) {
     const backlog = (await ctx.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM prospect_candidates WHERE campaign_id = ? AND status = 'nouveau'", [campaignId]))?.n ?? 0;
     if (backlog < want) out.discovery = await discoverForCampaign(ctx, campaignId, want - backlog, { onProgress: opts.onProgress, shouldStop: opts.shouldStop });
