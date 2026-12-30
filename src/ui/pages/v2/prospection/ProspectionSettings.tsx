@@ -9,6 +9,7 @@ import { KeyRound } from 'lucide-react';
 import { useApp, useQ } from '../../../core/app';
 import { Button, Pill, QueryView } from '../../../ds/components';
 import { logEvent } from '@/domain/audit';
+import { lastAutoSuspension, recordSendingResumed } from '@/domain/prospecting/addressSafety';
 import { patchSetting, type ProspectingSettings } from '@/domain/settings';
 import { listCampaigns, reanalyseCandidates, reanalysisCandidates } from '@/domain/prospecting/campaigns';
 import { deletePageSpeedKey, migratePageSpeedKey, pageSpeedKeyStatus, prospectionEssentials, savePageSpeedKey } from '@/domain/v2/prospection';
@@ -21,6 +22,7 @@ export function ProspectionEssentialsCard() {
     await run(async () => {
       await patchSetting(ctx.db, 'prospecting', p);
       // Même journal que l'ancienne interface.
+      if (p.sending_paused === false) await recordSendingResumed(ctx.db);
       if (p.sending_paused !== undefined) await logEvent(ctx.db, { entity: 'prospection', action: p.sending_paused ? 'suspension_envois' : 'reprise_envois', summary: p.sending_paused ? 'Envois de prospection suspendus' : 'Envois de prospection réactivés' });
       if (p.enabled !== undefined) await logEvent(ctx.db, { entity: 'prospection', action: p.enabled ? 'activation' : 'desactivation', summary: p.enabled ? 'Agent de prospection activé (accès réseau autorisé)' : 'Agent de prospection désactivé (accès réseau coupé)' });
       await reloadSettings();
@@ -39,7 +41,8 @@ export function ProspectionEssentialsCard() {
             <label className="pro-switch">
               <input type="checkbox" checked={e.paused} data-testid="toggle-suspension" onChange={async (ev) => {
                 if (ev.target.checked) return patch({ sending_paused: true }, 'Envois de prospection suspendus');
-                const ok = await confirm({ title: 'Lever la suspension des envois ?', message: `Les premiers emails approuvés et les relances pourront être envoyés, toujours par votre clic « Envoyer », dans la limite de ${e.newCap} nouveaux contacts et ${e.totalCap} envois par jour, jamais le week-end.`, confirmLabel: 'Lever la suspension' });
+                const auto = await lastAutoSuspension(ctx.db);
+                const ok = await confirm({ title: 'Lever la suspension des envois ?', message: `${auto ? `Suspension automatique du ${new Date(auto.at).toLocaleDateString('fr-FR')} : ${auto.reason}. Vérifiez d’abord la cause (adresses, délivrabilité). Les adresses exclues ou en quarantaine restent bloquées. ` : ''}Le seuil d’échecs repart de zéro à partir de maintenant. Les premiers emails approuvés et les relances pourront être envoyés, toujours par votre clic « Envoyer », dans la limite de ${e.newCap} nouveaux contacts et ${e.totalCap} envois par jour, jamais le week-end.`, confirmLabel: 'Lever la suspension' });
                 if (ok) await patch({ sending_paused: false }, 'Suspension levée');
               }} />
               <span><b>Suspendre les envois de prospection</b><br /><span className="v-faint">Premiers emails et relances ne partent pas ; les réponses aux personnes qui vous ont écrit restent possibles.</span></span>

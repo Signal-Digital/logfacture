@@ -4,11 +4,12 @@
  * blocages, doublons et rattachement, premier message et historique.
  * Toutes les actions passent par le moteur existant.
  */
+import { AddressBadge, ConfirmAddressButton } from './AddressConfirm';
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { AlertTriangle, CheckCircle2, ChevronDown, ChevronUp, Info, X } from 'lucide-react';
 import { useApp, useQ } from '../../../core/app';
-import { Button, IconButton, Pill, QueryView, Tabs } from '../../../ds/components';
+import { Button, IconButton, QueryView, Tabs } from '../../../ds/components';
 import { generateDrafts, updateDraft } from '@/domain/prospecting/candidates';
 import { sendDraftBySmtp } from '@/domain/prospecting/smtp';
 import {
@@ -165,7 +166,7 @@ function Panel({ id, position, nextId, prevId, onOpen, onClose, data, titleId }:
             <h3>Coordonnées</h3>
             <dl className="v-kv">
               <dt>Site</dt><dd>{c.website ?? <span className="v-unknown">Inconnu</span>}</dd>
-              <dt>Email</dt><dd>{c.email ? <>{c.email} <Pill tone={d.emailConfirmed ? 'ok' : 'warn'}>{d.emailConfirmed ? 'adresse confirmée' : 'non confirmée'}</Pill></> : <span className="v-unknown">Aucune adresse</span>}</dd>
+              <dt>Email</dt><dd>{c.email ? <>{c.email} <AddressBadge address={d.address} />{d.address && d.address.level === 'non_verifiee' && !d.address.suppression && <> <ConfirmAddressButton email={d.address.email} candidateId={c.id} candidateEmail={c.email} name={d.name} /></>}</> : <span className="v-unknown">Aucune adresse</span>}</dd>
               <dt>Téléphone</dt><dd>{c.phone ?? <span className="v-unknown">Inconnu</span>}</dd>
               <dt>Activité</dt><dd>{c.naf_label ?? c.naf_code ?? <span className="v-unknown">Inconnue</span>}</dd>
             </dl>
@@ -315,7 +316,8 @@ function MessageTab({ d, guard, ready, nextId, onNext }: { d: PisteDetail; guard
               <label htmlFor={`rc-${draft.id}`}>Destinataire</label>
               <div className="v-row">
                 <input id={`rc-${draft.id}`} className="v-input ro" readOnly value={draft.recipient ?? c.email ?? ''} />
-                <Pill tone={d.emailConfirmed ? 'ok' : 'warn'}>{d.emailConfirmed ? 'adresse confirmée' : 'adresse non confirmée'}</Pill>
+                <AddressBadge address={d.address} />
+                {d.address && d.address.level === 'non_verifiee' && !d.address.suppression && <ConfirmAddressButton email={d.address.email} candidateId={c.id} candidateEmail={c.email} name={d.name} />}
               </div>
             </div>
             <div className="v-field pro-msg-field">

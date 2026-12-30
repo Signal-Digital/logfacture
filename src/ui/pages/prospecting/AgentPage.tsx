@@ -2,6 +2,7 @@
  * Agent de prospection : tournée quotidienne, prospects détectés, messages
  * à valider, rapports, réglages, opposition RGPD et journal réseau.
  */
+import { recordSendingResumed } from '@/domain/prospecting/addressSafety';
 import { useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Globe, ShieldBan, ShieldCheck, Trash2 } from 'lucide-react';
@@ -165,6 +166,7 @@ export function SettingsTab() {
       await setSetting(ctx.db, 'prospecting', next);
       initial.current = next;
       if (next.sending_paused !== fresh.sending_paused) {
+        if (!next.sending_paused) await recordSendingResumed(ctx.db);
         await logEvent(ctx.db, { entity: 'prospection', action: next.sending_paused ? 'suspension_envois' : 'reprise_envois', summary: next.sending_paused ? 'Envois de prospection suspendus' : 'Envois de prospection réactivés' });
       }
       if (next.enabled !== fresh.enabled) {

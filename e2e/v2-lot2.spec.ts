@@ -140,12 +140,22 @@ test.describe('Lot 2 — Prospection', () => {
     expect(await mails(page)).toBe(0);
     // Levée de la suspension (Paramètres, confirmation) puis envoi explicite.
     await page.goto('/#/parametres/prospection');
+    // Seuil, exclusions et statistiques affichés ; aucune adresse bloquée dans les données fictives.
+    await expect(page.getByTestId('distribution-card')).toContainText('Règle de suspension automatique');
+    await expect(page.getByTestId('distribution-card')).toContainText('Aucune adresse exclue ni en quarantaine');
     await page.getByTestId('toggle-suspension').click();
+    await expect(page.getByRole('dialog')).toContainText('Le seuil d’échecs repart de zéro');
     await page.getByRole('dialog').getByRole('button', { name: 'Lever la suspension' }).click();
     await expect(page.getByTestId('suspension-banner')).toHaveCount(0);
     await inPage(page, `const { patchSetting } = await import('/src/domain/settings.ts'); await patchSetting(ctx.db, 'prospecting', { send_spacing_seconds: 0 });`);
     await page.goto(`/#/prospection/pistes/${ref.pilot.ids.D1}?statut=validees`);
     await panel.getByRole('tab', { name: 'Premier message' }).click();
+    // Adresse saisie sans source : « Non vérifiée » ; confirmation avec la source avant tout envoi.
+    await expect(panel.getByTestId('send-blocked')).toContainText('Adresse non vérifiée');
+    await panel.getByRole('button', { name: 'Confirmer l’adresse' }).first().click();
+    await page.getByRole('dialog').getByLabel('Où avez-vous trouvé cette adresse ?').fill('page Contact du site (fictif)');
+    await page.getByRole('dialog').getByRole('button', { name: 'Confirmer' }).click();
+    await expect(panel.getByText('Confirmée par vous').first()).toBeVisible();
     await panel.getByRole('button', { name: 'Envoyer…' }).click();
     await page.getByRole('dialog').getByRole('button', { name: 'Envoyer' }).click();
     await expect(page.getByText('Email accepté par le serveur d’envoi').first()).toBeVisible();

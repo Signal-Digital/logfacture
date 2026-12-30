@@ -3,6 +3,7 @@
  * uniquement sur votre clic, après relecture : la validation humaine reste
  * obligatoire. Le prospect doit être ajouté au CRM avant tout envoi.
  */
+import { activeSuppression, assertRecipientAllowed, normalizeEmail } from './addressSafety';
 import { BusinessError, assert, type Ctx } from '../context';
 import { getAllSettings } from '../settings';
 import { findOptout } from './compliance';
@@ -81,6 +82,12 @@ export async function sendTestEmail(ctx: Ctx, opts: { to?: string; sample?: bool
   const s = await getAllSettings(ctx.db);
   const to = (opts.to?.trim() || s.email.smtp_from || s.email.smtp_user).trim();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) throw new BusinessError("Adresse de test invalide.");
+  // L'email d'essai va à vos propres adresses : jamais à un prospect ni à une adresse exclue.
+  const n = normalizeEmail(to);
+  if (await activeSuppression(ctx.db, n)) throw new BusinessError('Adresse exclue ou en quarantaine : choisissez une de vos propres adresses pour l’essai.');
+  if (await ctx.db.get("SELECT 1 FROM prospect_candidates WHERE lower(trim(email)) = ? UNION SELECT 1 FROM outreach_drafts WHERE lower(trim(recipient)) = ? LIMIT 1", [n, n])) {
+    throw new BusinessError('Cette adresse est celle d’un prospect : l’email d’essai ne sert qu’à vos propres adresses.');
+  }
   let subject = 'Signal Desk — test d’envoi';
   let body = `Ceci est un email d'essai envoyé par Signal Desk depuis ${(s.email.smtp_from || s.email.smtp_user).trim()} (serveur ${s.email.smtp_host}).\n\nSi vous le lisez, l'envoi direct de vos emails de prospection fonctionne. Vérifiez aussi qu'il n'est pas arrivé dans les indésirables (spam).`;
   if (opts.sample) {
@@ -124,6 +131,13 @@ export async function sendDraftBySmtp(ctx: Ctx, draftId: number, opts: { attachm
   // Suspension, plafonds, jours ouvrés, validateur, adresse, doublons, réponses avant relance.
   await assertCanSend(ctx, draftId, { skipSpacing: opts.skipSpacing });
   await assertDeliverable(ctx, d.recipient);
+  // Dernier contrôle juste avant l'envoi : le destinataire et l'état n'ont pas changé, et
+  // l'adresse exacte est toujours autorisée (exclusion, quarantaine, preuve).
+  const fresh = await ctx.db.get<{ recipient: string | null; status: string }>('SELECT recipient, status FROM outreach_drafts WHERE id = ?', [draftId]);
+  if (!fresh || normalizeEmail(fresh.recipient) !== normalizeEmail(d.recipient) || !['brouillon', 'approuve'].includes(fresh.status)) {
+    throw new BusinessError("Le destinataire ou l'état du message a changé pendant la vérification : envoi annulé. Recommencez.");
+  }
+  await assertRecipientAllowed(ctx.db, { email: d.recipient, candidateId: d.candidate_id, step: d.step });
   // Jamais de pièce jointe dans un premier email.
   const attachments = d.step === 0 ? [] : opts.attachments;
   const msg = await message(ctx, d.recipient, d.subject ?? '', d.body, attachments);

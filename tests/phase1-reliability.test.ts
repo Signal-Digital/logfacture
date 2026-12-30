@@ -239,7 +239,7 @@ describe('fiabilité des contacts', () => {
     const { id, first } = await add('plombier.alpha@gmail.com', { email_status: 'incertaine' });
     await expect(sendDraftBySmtp(ctx, first.id)).rejects.toThrow(/Adresse à vérifier/);
     expect(svc.mails).toHaveLength(0);
-    await confirmCandidateEmail(ctx.db, id);
+    await confirmCandidateEmail(ctx.db, id, 'page Contact du site');
     await sendDraftBySmtp(ctx, first.id);
     expect(svc.mails).toHaveLength(1);
   });

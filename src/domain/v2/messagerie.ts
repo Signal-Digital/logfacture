@@ -12,6 +12,7 @@
  * leurs fonctions publiques ; seul l'état des conversations (report, traitée)
  * est propre à ce module (table conversation_states, migration 17).
  */
+import { receivedAtSql } from '@/domain/prospecting/dsn';
 import type { Db } from '@/lib/db';
 import { BusinessError, assert, type Ctx } from '@/domain/context';
 import { createActivity } from '@/domain/activities';
@@ -119,7 +120,7 @@ export async function messagerieOverview(db: Db, opts: { now?: Date; priorities?
 
   // Messages reçus.
   const inbox = await db.all<{ id: number; candidate_id: number; snippet: string; subject: string; category: ReplyCategory | null; kind: string; status: string; at: string }>(
-    'SELECT id, candidate_id, snippet, subject, category, kind, status, COALESCE(received_at, created_at) AS at FROM inbox_messages WHERE candidate_id IS NOT NULL',
+    `SELECT id, candidate_id, snippet, subject, category, kind, status, ${receivedAtSql()} AS at FROM inbox_messages WHERE candidate_id IS NOT NULL`,
   );
   for (const m of inbox) {
     const t = threads.get(`p${m.candidate_id}`);
@@ -327,7 +328,7 @@ export async function threadDetail(db: Db, key: string, opts: { now?: Date } = {
   const draftIds = rows.filter((r) => r.source === 'email_envoye').map((r) => r.source_id);
   const draftMap = new Map<number, Draft>();
   if (draftIds.length) for (const d of await db.all<Draft>(`SELECT * FROM outreach_drafts WHERE id IN (${draftIds.join(',')})`)) draftMap.set(d.id, d);
-  const inboxRows = isCand ? await db.all<InboxInfo>('SELECT id, subject, snippet, category, category_reason, kind, status, reply_draft_id, COALESCE(received_at, created_at) AS at, from_email FROM inbox_messages WHERE candidate_id = ? ORDER BY COALESCE(received_at, created_at), id', [id]) : [];
+  const inboxRows = isCand ? await db.all<InboxInfo>(`SELECT id, subject, snippet, category, category_reason, kind, status, reply_draft_id, ${receivedAtSql()} AS at, from_email FROM inbox_messages WHERE candidate_id = ? ORDER BY ${receivedAtSql()}, id`, [id]) : [];
   const inboxMap = new Map(inboxRows.map((m) => [m.id, m]));
   const timeline: TimelineItem[] = [];
   for (const r of rows) {

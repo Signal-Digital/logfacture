@@ -9,6 +9,7 @@
  *   par un modèle intégré ; toujours vérifié par le validateur et JAMAIS envoyé
  *   sans votre validation (il rejoint « Messages → À envoyer »).
  */
+import { receivedAtSql } from './dsn';
 import type { Ctx } from '../context';
 import { BusinessError, assert } from '../context';
 import type { InboxMessage } from '@/lib/services';
@@ -109,7 +110,7 @@ export async function conversationOf(ctx: Ctx, candidateId: number): Promise<Con
     [candidateId],
   );
   const recv = await ctx.db.all<{ received_at: string | null; created_at: string; subject: string; snippet: string; category: ReplyCategory | null }>(
-    'SELECT received_at, created_at, subject, snippet, category FROM inbox_messages WHERE candidate_id = ? ORDER BY COALESCE(received_at, created_at), id',
+    `SELECT ${receivedAtSql()} AS received_at, created_at, subject, snippet, category FROM inbox_messages WHERE candidate_id = ? ORDER BY ${receivedAtSql()}, id`,
     [candidateId],
   );
   const items: ConversationItem[] = [

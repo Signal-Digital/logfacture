@@ -55,7 +55,7 @@ export async function checkEmail(ctx: Ctx, raw: string): Promise<EmailCheck> {
     out.level = 'bad';
     out.reasons.push("Adresse « ne pas répondre » : elle n'est pas lue");
   }
-  if (!out.reasons.length) out.reasons.push('Domaine actif, prêt à recevoir');
+  if (!out.reasons.length) out.reasons.push('Le domaine accepte des emails (cela ne prouve pas que la boîte existe)');
   return out;
 }
 

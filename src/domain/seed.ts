@@ -29,6 +29,9 @@ export async function initDatabase(db: Db, opts: InitOptions = {}): Promise<{ fi
   if (seeded) {
     await ensureEmailTemplates(db);
     await pipelineBackfillOnce(db);
+    // Dates de réception, rebonds et exclusions historiques (rejouable, aucune donnée supprimée).
+    const { deliverabilityBackfill } = await import('./prospecting/deliverabilityBackfill');
+    await deliverabilityBackfill(db);
     return { firstRun: false };
   }
   await db.tx(async (t) => {

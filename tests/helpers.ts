@@ -35,10 +35,25 @@ export const clientInput = {
  * espacement, horloge fixée un mercredi à 10 h (jours ouvrés), lecture IMAP
  * simulée configurée (vérification des réponses avant relance).
  */
+/**
+ * Données de test : une adresse fictive de prospect marquée « confirmée » ou « saisie
+ * par vous » est traitée comme confirmée par vous, avec une source (preuve de
+ * l'adresse exacte exigée avant tout envoi de prospection).
+ */
+export async function trustCandidateEmails(db: Db): Promise<void> {
+  for (const ev of ['INSERT', 'UPDATE OF email, email_status']) {
+    await db.run(`CREATE TEMP TRIGGER IF NOT EXISTS trust_test_email_${ev.startsWith('I') ? 'ins' : 'upd'} AFTER ${ev} ON prospect_candidates
+      WHEN NEW.email IS NOT NULL AND NEW.email_status IN ('manuelle','confirmee')
+      BEGIN INSERT OR IGNORE INTO email_confirmations (email, candidate_id, source) VALUES (lower(trim(NEW.email)), NEW.id, 'test : adresse fictive confirmée'); END`);
+  }
+  await db.run("INSERT OR IGNORE INTO email_confirmations (email, candidate_id, source) SELECT lower(trim(email)), id, 'test : adresse fictive confirmée' FROM prospect_candidates WHERE email IS NOT NULL AND email_status IN ('manuelle','confirmee')");
+}
+
 export async function allowTestSending(db: Db, opts: { imap?: boolean; at?: string } = {}): Promise<void> {
   const { vi } = await import('vitest');
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(new Date(opts.at ?? '2026-12-23T10:00:00'));
   await patchSetting(db, 'prospecting', { sending_paused: false, send_spacing_seconds: 0 });
+  await trustCandidateEmails(db);
   if (opts.imap !== false) await patchSetting(db, 'email', { imap_enabled: true, imap_host: 'imap.ionos.fr' });
 }

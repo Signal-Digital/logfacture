@@ -329,7 +329,7 @@ function RepliesView() {
                   ? <Badge tone={REPLY_CATEGORIES[m.category].tone}>{REPLY_CATEGORIES[m.category].label}</Badge>
                   : <Badge tone={INBOX_KIND[m.kind].tone}>{INBOX_KIND[m.kind].label}</Badge>}
                 <b>{name}</b>
-                <span className="small muted">{m.from_email}{m.received_at ? ` · ${formatDateTime(m.received_at)}` : ''}</span>
+                <span className="small muted">{m.from_email}{m.received_iso || m.received_at ? ` · ${formatDateTime(m.received_iso ?? m.received_at!)}` : ''}</span>
                 {m.status !== 'a_traiter' && <Badge tone="muted" plain>{m.status === 'traite' ? 'Traité' : 'Ignoré'}</Badge>}
               </div>
               <div className="small"><b>{m.subject}</b></div>

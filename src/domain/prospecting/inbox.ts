@@ -20,6 +20,8 @@ import { cancelPending, recordReply, trackOutcome } from './candidates';
 import { CONSUMER_DOMAINS } from './contacts';
 import { displayName } from './sirene';
 import { REPLY_CATEGORIES, classifyReply, kindOf, prepareReplyDraft, type ReplyCategory } from './replies';
+import { BOUNCE_TYPE_LABELS, COUNTED_BOUNCE_TYPES, analyzeDsn, countedBounceSql, headerDateToIso, matchBounce, type BounceType, type SentTarget as DsnTarget, receivedAtSql } from './dsn';
+import { enforceAutoSuspension, suppressAddress, suppressionFor } from './addressSafety';
 
 export type InboxKind = 'reponse' | 'pas_interesse' | 'stop' | 'absence' | 'rebond';
 
@@ -83,18 +85,18 @@ export function bounceReason(text: string): 'adresse' | 'technique' | 'inconnue'
 
 interface SentTarget { candidate_id: number; recipient: string }
 
-async function sentTargets(ctx: Ctx): Promise<SentTarget[]> {
-  return ctx.db.all<SentTarget>(
-    `SELECT DISTINCT d.candidate_id, lower(d.recipient) AS recipient FROM outreach_drafts d
-     WHERE d.channel = 'email' AND d.status = 'envoye' AND d.recipient IS NOT NULL AND d.candidate_id IS NOT NULL`,
+async function sentTargets(ctx: Ctx): Promise<DsnTarget[]> {
+  return ctx.db.all<DsnTarget>(
+    `SELECT d.candidate_id, lower(trim(d.recipient)) AS recipient, d.message_id FROM outreach_drafts d
+     WHERE d.channel = 'email' AND d.status = 'envoye' AND d.recipient IS NOT NULL AND d.candidate_id IS NOT NULL
+     ORDER BY d.sent_at DESC, d.id DESC`,
   );
 }
 
 /** Retrouve le prospect concerné : expéditeur connu, même domaine (hors messageries grand public), ou adresse citée dans un rebond. */
 export function matchCandidate(m: InboxMessage, kind: InboxKind, targets: SentTarget[]): number | null {
   if (kind === 'rebond') {
-    const body = m.text.toLowerCase();
-    const hit = targets.find((t) => body.includes(t.recipient));
+    const hit = matchBounce(analyzeDsn(m), `${m.text}\n${m.dsn ?? ''}`, targets.map((t) => ({ ...t, message_id: null })));
     return hit?.candidate_id ?? null;
   }
   const from = emailOf(m.from);
@@ -144,18 +146,31 @@ export async function syncInbox(ctx: Ctx, opts: { days?: number } = {}): Promise
   const targets = await sentTargets(ctx);
   const own = (e.smtp_from || e.smtp_user).toLowerCase();
   const res: InboxSyncResult = { checked: messages.length, matched: 0, replies: 0, stops: 0, bounces: 0, absences: 0, interesting: 0, drafts: 0 };
+  let countedBounces = 0;
   for (const m of messages) {
     if (emailOf(m.from) === own) continue;
     const cls = classifyReply(m);
     const kind = kindOf(cls.category);
-    const candidateId = matchCandidate(m, kind, targets);
+    let candidateId: number | null;
+    let dsn: ReturnType<typeof analyzeDsn> | null = null;
+    let bounceRecipient: string | null = null;
+    if (kind === 'rebond') {
+      dsn = analyzeDsn(m);
+      const hit = matchBounce(dsn, `${m.text}\n${m.dsn ?? ''}`, targets);
+      candidateId = hit?.candidate_id ?? null;
+      bounceRecipient = hit?.recipient ?? null;
+    } else {
+      candidateId = matchCandidate(m, kind, targets);
+    }
     if (!candidateId) continue;
-    const key = m.message_id || `uid:${m.uid}:${m.date}`;
+    const key = m.message_id || `uid:${m.folder && m.folder !== 'INBOX' ? `${m.folder}:` : ''}${m.uid}:${m.date}`;
     if (await ctx.db.get('SELECT id FROM inbox_messages WHERE message_key = ?', [key])) continue;
     res.matched += 1;
-    const snippet = (kind === 'rebond' ? m.text : freshText(m.text)).replace(/\s+\n/g, '\n').slice(0, kind === 'rebond' ? 1500 : 600);
+    const bounceText = dsn ? `${m.text}${m.dsn ? `\n--- Partie technique ---\n${m.dsn}` : ''}` : '';
+    const snippet = (kind === 'rebond' ? bounceText : freshText(m.text)).replace(/\s+\n/g, '\n').slice(0, kind === 'rebond' ? 4000 : 600);
     let status: 'a_traiter' | 'traite' | 'ignore' = 'a_traiter';
     let action: string | null = null;
+    let duplicateOf: number | null = null;
     const c = await ctx.db.get<{ id: number; name: string; enseigne: string | null; company_id: number | null; outcome: string | null }>('SELECT id, name, enseigne, company_id, outcome FROM prospect_candidates WHERE id = ?', [candidateId]);
     if (!c) continue;
     if (kind === 'stop') {
@@ -163,13 +178,33 @@ export async function syncInbox(ctx: Ctx, opts: { days?: number } = {}): Promise
       status = 'traite';
       action = 'Opposition enregistrée, plus aucun envoi';
       res.stops += 1;
-    } else if (kind === 'rebond') {
-      const n = await cancelPending(ctx.db, candidateId);
-      await trackOutcome(ctx.db, candidateId, { bounced: true });
-      action = bounceReason(snippet) === 'technique'
-        ? `Refusé par le serveur du destinataire (raison technique, l'adresse semble bonne)${n ? ` ; ${n} relance(s) annulée(s)` : ''} : utilisez « Préparer le renvoi »`
-        : n ? `${n} relance(s) annulée(s) : corrigez l'adresse` : 'Adresse à corriger';
-      res.bounces += 1;
+    } else if (kind === 'rebond' && dsn && !COUNTED_BOUNCE_TYPES.includes(dsn.type)) {
+      // Retard, accusé de lecture, avis de remise : ni rebond compté, ni relance annulée.
+      status = 'traite';
+      action = `${BOUNCE_TYPE_LABELS[dsn.type]} : aucune action`;
+    } else if (kind === 'rebond' && dsn) {
+      const prev = bounceRecipient
+        ? await ctx.db.get<{ id: number }>(`SELECT id FROM inbox_messages WHERE ${countedBounceSql()} AND bounce_recipient = ? AND duplicate_of IS NULL ORDER BY id LIMIT 1`, [bounceRecipient])
+        : null;
+      const sup = suppressionFor(dsn.type);
+      if (prev) {
+        duplicateOf = prev.id;
+        status = 'traite';
+        action = `Même adresse qu’un rebond déjà enregistré (compté une seule fois) : ${BOUNCE_TYPE_LABELS[dsn.type]}`;
+      } else {
+        const n = await cancelPending(ctx.db, candidateId);
+        await trackOutcome(ctx.db, candidateId, { bounced: true });
+        countedBounces += 1;
+        res.bounces += 1;
+        const code = dsn.status ? ` (code ${dsn.status})` : '';
+        const cancelled = n ? ` ; ${n} relance(s) annulée(s)` : '';
+        action = dsn.type === 'blocage'
+          ? `Refusé par le serveur du destinataire (raison technique ou filtrage, l'adresse n'est pas mise en cause)${code}${cancelled} : adresse en quarantaine et envois suspendus ; corrigez la cause, puis utilisez « Préparer le renvoi »`
+          : `${BOUNCE_TYPE_LABELS[dsn.type]}${code}${cancelled} : ${sup === 'exclue' ? 'adresse exclue définitivement' : 'adresse en quarantaine, à vérifier (non classée inexistante)'}`;
+      }
+      if (sup && bounceRecipient) {
+        await suppressAddress(ctx.db, { email: bounceRecipient, status: sup, reason: BOUNCE_TYPE_LABELS[dsn.type], smtpStatus: dsn.status, evidence: dsn.evidence, source: 'rebond', candidateId });
+      }
     } else if (kind === 'absence') {
       // Phase 3 : une réponse automatique interrompt aussi les relances (aucun message ne part pendant l'absence).
       const n = await cancelPending(ctx.db, candidateId);
@@ -185,9 +220,12 @@ export async function syncInbox(ctx: Ctx, opts: { days?: number } = {}): Promise
       if (REPLY_CATEGORIES[cls.category].interesting) res.interesting += 1;
     }
     const inboxId = (await ctx.db.run(
-      'INSERT INTO inbox_messages (message_key, candidate_id, from_email, subject, received_at, snippet, kind, status, action, category, category_reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-      [key, candidateId, emailOf(m.from), m.subject.slice(0, 300), m.date || null, snippet, kind, status, action, cls.category, cls.reason],
+      `INSERT INTO inbox_messages (message_key, candidate_id, from_email, subject, received_at, received_iso, snippet, kind, status, action, category, category_reason,
+         bounce_type, smtp_status, smtp_diagnostic, bounce_recipient, duplicate_of) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [key, candidateId, emailOf(m.from), m.subject.slice(0, 300), m.date || null, headerDateToIso(m.date) ?? new Date().toISOString(), snippet, kind, status, action, cls.category,
+        dsn ? `${cls.reason} ${dsn.evidence}` : cls.reason, dsn?.type ?? null, dsn?.status ?? null, dsn?.diagnostic ?? null, bounceRecipient, duplicateOf],
     )).lastInsertId;
+    if (dsn && bounceRecipient) await ctx.db.run('UPDATE email_suppressions SET inbox_message_id = COALESCE(inbox_message_id, ?) WHERE email = ?', [inboxId, bounceRecipient]);
     if (c.company_id && (kind === 'reponse' || kind === 'pas_interesse')) {
       await createActivity(ctx.db, { type: 'email', title: `Réponse reçue (${REPLY_CATEGORIES[cls.category].label}) : ${m.subject.slice(0, 120) || displayName(c)}`, notes: snippet.slice(0, 500), company_id: c.company_id, status: 'fait' });
     }
@@ -199,6 +237,8 @@ export async function syncInbox(ctx: Ctx, opts: { days?: number } = {}): Promise
       }
     }
   }
+  // Échecs comptés : contrôle du seuil (suspension automatique, jamais de reprise).
+  if (countedBounces) await enforceAutoSuspension(ctx.db);
   await ctx.db.run("INSERT INTO settings (key, value) VALUES ('_inbox_sync', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", [JSON.stringify(new Date().toISOString())]);
   return res;
 }
@@ -217,6 +257,11 @@ export interface InboxRow {
   category: ReplyCategory | null;
   category_reason: string | null;
   reply_draft_id: number | null;
+  bounce_type: BounceType | null;
+  smtp_status: string | null;
+  bounce_recipient: string | null;
+  duplicate_of: number | null;
+  received_iso: string | null;
   status: 'a_traiter' | 'traite' | 'ignore';
   action: string | null;
 }
@@ -226,7 +271,7 @@ export async function listInbox(ctx: Ctx, f: { status?: 'a_traiter' | 'tous' } =
     `SELECT m.*, c.name AS candidate_name, c.enseigne AS candidate_enseigne, c.outcome AS candidate_outcome
      FROM inbox_messages m LEFT JOIN prospect_candidates c ON c.id = m.candidate_id
      ${f.status === 'tous' ? '' : "WHERE m.status = 'a_traiter'"}
-     ORDER BY COALESCE(m.received_at, m.created_at) DESC LIMIT 200`,
+     ORDER BY ${receivedAtSql('m')} DESC LIMIT 200`,
   );
 }
 
@@ -260,8 +305,8 @@ export async function prepareResend(ctx: Ctx, inboxId: number): Promise<number |
 
 /** Rebonds techniques à traiter (l'adresse est bonne : l'email peut être renvoyé). */
 export async function technicalBounces(ctx: Ctx): Promise<number[]> {
-  const rows = await ctx.db.all<{ id: number; snippet: string }>("SELECT id, snippet FROM inbox_messages WHERE kind = 'rebond' AND status = 'a_traiter' AND candidate_id IS NOT NULL");
-  return rows.filter((r) => bounceReason(r.snippet) === 'technique').map((r) => r.id);
+  const rows = await ctx.db.all<{ id: number; snippet: string; bounce_type: BounceType | null }>(`SELECT id, snippet, bounce_type FROM inbox_messages WHERE ${countedBounceSql()} AND status = 'a_traiter' AND candidate_id IS NOT NULL AND duplicate_of IS NULL`);
+  return rows.filter((r) => (r.bounce_type ? r.bounce_type === 'blocage' : bounceReason(r.snippet) === 'technique')).map((r) => r.id);
 }
 
 export async function inboxCount(ctx: Ctx): Promise<number> {

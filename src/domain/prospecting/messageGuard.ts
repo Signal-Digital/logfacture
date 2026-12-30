@@ -157,6 +157,11 @@ export function checkMessage(text: { subject: string | null; body: string }, f: 
 
   // Lien dans un premier email
   if (isEmail && f.step === 0 && LINK.test(core)) errors.push('Lien dans un premier email (à réserver aux relances ou à la réponse).');
+  // Relances : un seul lien au plus (prise de rendez-vous), aucun lien promotionnel en plus.
+  const links = core.match(/https?:\/\/\S+|\bwww\.\S+/gi) ?? [];
+  if (prospecting && links.length > 1) errors.push(`Plusieurs liens (${links.length}) : un seul lien au plus, celui de prise de rendez-vous.`);
+  // Objet qui parle du site du prospect sans site confirmé.
+  if (prospecting && /votre\s+site/i.test(text.subject ?? '') && f.site !== 'confirme') errors.push("Objet qui parle du site du prospect alors qu'il n'est pas confirmé.");
 
   // Affirmations non étayées
   if (NO_SITE_CLAIM.test(lower) && f.site !== 'absence_confirmee') errors.push("Affirme l'absence de site sans confirmation humaine (« Confirmer l'absence de site » dans la fiche du prospect).");

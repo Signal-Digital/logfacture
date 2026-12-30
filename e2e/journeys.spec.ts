@@ -80,6 +80,12 @@ test.describe('parcours de référence (0.13, données fictives)', () => {
     const emailCard = page.locator('.card', { hasText: 'Premier email' }).filter({ has: page.getByRole('button', { name: 'Envoyer', exact: true }) }).last();
     await emailCard.getByRole('button', { name: 'Approuver ce premier email' }).click();
     await expect(page.getByText('Premier email approuvé').first()).toBeVisible();
+    // Adresse saisie sans source : envoi bloqué jusqu'à « Confirmer l'adresse » avec la source.
+    await expect(page.getByText('Non vérifiée').first()).toBeVisible();
+    await page.getByRole('button', { name: 'Confirmer l’adresse' }).first().click();
+    await page.getByRole('dialog').getByLabel('Où avez-vous trouvé cette adresse ?').fill('page Contact du site (fictif)');
+    await page.getByRole('dialog').getByRole('button', { name: 'Confirmer' }).click();
+    await expect(page.getByText('Adresse confirmée').first()).toBeVisible();
     await expect(emailCard.getByRole('button', { name: 'Envoyer', exact: true })).toBeEnabled();
     await emailCard.getByRole('button', { name: 'Envoyer', exact: true }).click();
     await page.getByRole('dialog').getByRole('button', { name: 'Envoyer' }).click();

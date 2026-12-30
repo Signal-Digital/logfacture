@@ -9,6 +9,7 @@
  * (validation humaine, plafonds 20 / 40, week-end, suspension, opposition,
  * validateur d'affirmations) n'est contourné ni modifié ici.
  */
+import { activeSuppression, addressEvidence, type AddressCheck, type Suppression } from '@/domain/prospecting/addressSafety';
 import type { Db } from '@/lib/db';
 import { BusinessError, assert, type Ctx } from '@/domain/context';
 import { logEvent } from '@/domain/audit';
@@ -287,6 +288,8 @@ export interface PisteDetail {
   dup: DupState;
   eligibility: Eligibility;
   emailConfirmed: boolean;
+  /** Preuve et blocage de l'adresse exacte qui recevra le premier message. */
+  address: (AddressCheck & { suppression: Suppression | null }) | null;
   firstEmail: Draft | null;
   guardErrors: string[];
   messageState: MessageState | null;
@@ -295,7 +298,6 @@ export interface PisteDetail {
   source: string;
 }
 
-const EMAIL_OK = (s: string | null | undefined) => s === 'confirmee' || s === 'manuelle';
 
 /** Faits vérifiés, indices et inconnus, chacun avec sa source (AC-PRO-05, AC-PRO-19). */
 export function evidenceOf(c: Candidate, v2: V2Result | null, audit: Awaited<ReturnType<typeof loadAudit>>): Evidence[] {
@@ -339,6 +341,8 @@ export async function pisteDetail(db: Db, id: number): Promise<PisteDetail | nul
   const audit = await loadAudit(db, id);
   const firstEmail = await firstEmailOf(db, id);
   const postponed = postponementOf(c);
+  const target = firstEmail?.recipient ?? c.email;
+  const address = target ? { ...(await addressEvidence(db, target, c.id)), suppression: await activeSuppression(db, target) } : null;
   const validated = !!c.company_id || c.status === 'ajoute_crm';
   const history = (await db.all<{ at: string; summary: string }>(
     "SELECT at, summary FROM audit_log WHERE entity_type = 'prospection' AND entity_id = ? AND action NOT LIKE 'campagne%' ORDER BY id DESC LIMIT 50",
@@ -362,7 +366,8 @@ export async function pisteDetail(db: Db, id: number): Promise<PisteDetail | nul
     dupChoice: choice,
     dup,
     eligibility: pisteEligibility(c, v2, dup),
-    emailConfirmed: EMAIL_OK(c.email_status),
+    emailConfirmed: !!address && address.level !== 'non_verifiee' && !address.suppression,
+    address,
     firstEmail,
     guardErrors: firstEmail ? guardInfo(firstEmail).errors : [],
     messageState: validated ? messageState(firstEmail, postponed) : null,

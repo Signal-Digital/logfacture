@@ -1,11 +1,12 @@
 /** Composants partagés de l'agent de prospection. */
+import { ConfirmAddressButton } from '../v2/prospection/AddressConfirm';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { CalendarCheck, Copy, ExternalLink, Linkedin, Mail, Phone, Send, ShieldAlert, X } from 'lucide-react';
 import { useApp } from '../../core/app';
 import { Alert, Badge, Button, Card, Checkbox, Field, Progress } from '../../components/ui';
 import { agentRunner, type RunProgress } from '@/domain/prospecting/runner';
-import { confirmCandidateEmail, discardDraft, getCandidate, guardInfo, markDraftSent, promoteCandidate, updateDraft, type Candidate, type Draft } from '@/domain/prospecting/candidates';
+import { discardDraft, getCandidate, guardInfo, markDraftSent, promoteCandidate, updateDraft, type Candidate, type Draft } from '@/domain/prospecting/candidates';
 import { assertCanSend, draftBlockers } from '@/domain/prospecting/sendGuard';
 import { SITE_SOURCE_LABELS, SITE_STATE_LABELS, type SiteSource, type SiteState } from '@/domain/prospecting/website';
 import { EMAIL_STATUS_LABELS, type EmailStatus } from '@/domain/prospecting/contacts';
@@ -237,9 +238,9 @@ export function DraftCard({ draft, candidateName, candidateId, inCrm, linkedinUr
         <Alert tone="danger">
           <div className="row" style={{ gap: 6, alignItems: 'center' }}><ShieldAlert size={14} /> <b>Envoi bloqué</b></div>
           <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>{blockers.map((e) => <li key={e}>{e}</li>)}</ul>
-          {cand && draft.channel === 'email' && cand.email && !['confirmee', 'manuelle'].includes(cand.email_status ?? '') && recipient.trim().toLowerCase() === cand.email.toLowerCase() && (
+          {cand && draft.channel === 'email' && recipient.trim() && blockers.some((b) => /Adresse non vérifiée|Adresse à vérifier/.test(b)) && (
             <div style={{ marginTop: 6 }}>
-              <Button size="sm" onClick={async () => { const ok = await confirm({ title: "Confirmer l'adresse", message: `Avez-vous vérifié que ${cand.email} appartient bien à ${candidateName} (et pas à un prestataire, une agence ou un homonyme) ?`, confirmLabel: 'Oui, adresse vérifiée' }); if (ok) await run(() => confirmCandidateEmail(ctx.db, candidateId), 'Adresse confirmée'); }}>Confirmer l'adresse</Button>
+              <ConfirmAddressButton email={recipient.trim()} candidateId={candidateId} candidateEmail={cand.email} name={candidateName} />
             </div>
           )}
         </Alert>

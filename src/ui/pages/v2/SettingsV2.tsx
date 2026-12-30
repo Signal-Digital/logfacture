@@ -21,6 +21,7 @@ import { CommercialSettingsCard } from '../prospecting/CommercialSettings';
 import { DeliverabilityReportCard } from '../prospecting/ConversionUi';
 import { ServicesTab } from '../prospecting/ServicesTab';
 import { DemoDataCard } from './DemoData';
+import { DeliverabilityCard } from './prospection/DeliverabilityCard';
 import { PageSpeedKeyCard, ProspectionEssentialsCard, ReanalysisCard } from './prospection/ProspectionSettings';
 
 const CatalogPage = lazy(async () => ({ default: (await import('../Catalog')).CatalogPage }));
@@ -95,6 +96,7 @@ function SectionBody({ id }: { id: string }) {
       return (
         <>
           <ProspectionEssentialsCard />
+          <DeliverabilityCard />
           <PageSpeedKeyCard />
           <CommercialSettingsCard />
           <Advanced label="Avancé : tous les réglages de l’agent, services connectés (IA, Google, email), délivrabilité, opposition et RGPD">

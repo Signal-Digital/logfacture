@@ -75,6 +75,12 @@ pub struct InboxMessage {
     pub content_type: String,
     /// Début du texte (4 000 caractères au plus), pour reconnaître « STOP », absences et rebonds.
     pub text: String,
+    /// Partie technique d'un avis de non-distribution (RFC 3464 : Action, Status,
+    /// Final-Recipient, Diagnostic-Code), suivie des en-têtes du message d'origine
+    /// (Message-ID). Vide pour un message ordinaire.
+    pub dsn: String,
+    /// Dossier lu (INBOX, ou dossier des indésirables).
+    pub folder: String,
 }
 
 const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -111,11 +117,24 @@ pub fn parse_message(uid: u32, header: &[u8], text: &[u8]) -> InboxMessage {
     let mut full = header.to_vec();
     full.extend_from_slice(b"\r\n");
     full.extend_from_slice(text);
+    let mut dsn = String::new();
     let body = match mailparse::parse_mail(&full) {
         Ok(p) => {
-            fn collect(p: &mailparse::ParsedMail, out: &mut String) {
+            fn collect(p: &mailparse::ParsedMail, out: &mut String, dsn: &mut String) {
                 if p.subparts.is_empty() {
-                    if p.ctype.mimetype.starts_with("text/") {
+                    let mt = p.ctype.mimetype.to_ascii_lowercase();
+                    if mt == "message/delivery-status" || mt == "message/global-delivery-status" {
+                        if let Ok(b) = p.get_body() {
+                            dsn.push_str(&b.chars().take(3000).collect::<String>());
+                            dsn.push('\n');
+                        }
+                    } else if mt == "text/rfc822-headers" || mt == "message/rfc822" || mt == "message/global-headers" {
+                        // En-têtes du message d'origine : seulement le début (Message-ID, To…).
+                        if let Ok(b) = p.get_body() {
+                            dsn.push_str(&b.chars().take(2000).collect::<String>());
+                            dsn.push('\n');
+                        }
+                    } else if mt.starts_with("text/") {
                         if let Ok(b) = p.get_body() {
                             out.push_str(&b);
                             out.push('\n');
@@ -123,16 +142,17 @@ pub fn parse_message(uid: u32, header: &[u8], text: &[u8]) -> InboxMessage {
                     }
                 } else {
                     for s in &p.subparts {
-                        collect(s, out);
+                        collect(s, out, dsn);
                     }
                 }
             }
             let mut out = String::new();
-            collect(&p, &mut out);
+            collect(&p, &mut out, &mut dsn);
             if out.trim().is_empty() { String::from_utf8_lossy(text).into_owned() } else { out }
         }
         Err(_) => String::from_utf8_lossy(text).into_owned(),
     };
+    m.dsn = dsn.chars().take(5000).collect();
     m.text = body.chars().take(4000).collect();
     m
 }
@@ -149,23 +169,49 @@ pub fn fetch_inbox(q: InboxQuery, password: &str) -> Result<Vec<InboxMessage>, S
         let s = e.0.to_string();
         if s.to_lowercase().contains("auth") || s.contains("NO") { "Identifiants refusés par le serveur IMAP : vérifiez l'adresse et le mot de passe.".to_string() } else { format!("Connexion refusée : {s}") }
     })?;
-    // Lecture seule : EXAMINE ne modifie aucun indicateur.
-    session.examine("INBOX").map_err(|e| format!("Boîte de réception inaccessible : {e}"))?;
-    let mut uids: Vec<u32> = session.uid_search(format!("SINCE {since}")).map_err(|e| format!("Recherche impossible : {e}"))?.into_iter().collect();
-    uids.sort_unstable();
-    let max = q.max.unwrap_or(300).min(1000);
-    if uids.len() > max {
-        uids = uids.split_off(uids.len() - max);
+    // Dossiers lus : INBOX, puis le dossier des indésirables s'il existe (un avis de
+    // non-distribution peut y être rangé). Lecture seule : EXAMINE ne modifie aucun indicateur.
+    let mut folders = vec!["INBOX".to_string()];
+    if let Ok(names) = session.list(Some(""), Some("*")) {
+        let list: Vec<(String, Vec<String>)> = names
+            .iter()
+            .map(|n| {
+                let attrs = n.attributes().iter().filter_map(|a| match a { imap::types::NameAttribute::Custom(c) => Some(c.to_string()), _ => None }).collect();
+                (n.name().to_string(), attrs)
+            })
+            .collect();
+        if let Some(j) = pick_junk_folder(&list) {
+            folders.push(j);
+        }
     }
+    let max = q.max.unwrap_or(300).min(1000);
     let mut out = Vec::new();
-    for chunk in uids.chunks(50) {
-        let set = chunk.iter().map(|u| u.to_string()).collect::<Vec<_>>().join(",");
-        let fetches = session.uid_fetch(set, "(UID BODY.PEEK[HEADER] BODY.PEEK[TEXT]<0.6000>)").map_err(|e| format!("Lecture impossible : {e}"))?;
-        for f in fetches.iter() {
-            let uid = f.uid.unwrap_or(0);
-            let header = f.header().unwrap_or(&[]);
-            let text = f.text().unwrap_or(&[]);
-            out.push(parse_message(uid, header, text));
+    for folder in folders {
+        if folder == "INBOX" {
+            session.examine("INBOX").map_err(|e| format!("Boîte de réception inaccessible : {e}"))?;
+        } else if session.examine(&folder).is_err() {
+            continue;
+        }
+        let mut uids: Vec<u32> = match session.uid_search(format!("SINCE {since}")) {
+            Ok(u) => u.into_iter().collect(),
+            Err(e) if folder == "INBOX" => return Err(format!("Recherche impossible : {e}")),
+            Err(_) => continue,
+        };
+        uids.sort_unstable();
+        if uids.len() > max {
+            uids = uids.split_off(uids.len() - max);
+        }
+        for chunk in uids.chunks(50) {
+            let set = chunk.iter().map(|u| u.to_string()).collect::<Vec<_>>().join(",");
+            let fetches = session.uid_fetch(set, "(UID BODY.PEEK[HEADER] BODY.PEEK[TEXT]<0.20000>)").map_err(|e| format!("Lecture impossible : {e}"))?;
+            for f in fetches.iter() {
+                let uid = f.uid.unwrap_or(0);
+                let header = f.header().unwrap_or(&[]);
+                let text = f.text().unwrap_or(&[]);
+                let mut msg = parse_message(uid, header, text);
+                msg.folder = decode_mailbox_name(&folder);
+                out.push(msg);
+            }
         }
     }
     let _ = session.logout();
@@ -216,6 +262,22 @@ pub fn pick_sent_folder(folders: &[(String, Vec<String>)]) -> Option<String> {
     folders.iter().filter_map(|(n, _)| score(n).map(|s| (s, n))).min_by_key(|(s, _)| *s).map(|(_, n)| n.clone())
 }
 
+/// Dossier des indésirables : attribut « \\Junk » (RFC 6154), sinon un nom courant
+/// (Spam, Junk, Courrier indésirable, Pourriel…). Lu seulement, jamais modifié.
+pub fn pick_junk_folder(folders: &[(String, Vec<String>)]) -> Option<String> {
+    if let Some((n, _)) = folders.iter().find(|(_, a)| a.iter().any(|x| x.eq_ignore_ascii_case("\\Junk"))) {
+        return Some(n.clone());
+    }
+    folders
+        .iter()
+        .find(|(n, _)| {
+            let d = decode_mailbox_name(n).to_lowercase();
+            let leaf = d.rsplit(|c| c == '/' || c == '.').next().unwrap_or(&d).trim().to_string();
+            matches!(leaf.as_str(), "spam" | "junk" | "junk e-mail" | "junk email" | "courrier indésirable" | "courrier indesirable" | "indésirables" | "indesirables" | "pourriel" | "spamverdacht")
+        })
+        .map(|(n, _)| n.clone())
+}
+
 /// Range une copie de l'email envoyé (déjà parti par SMTP) dans le dossier
 /// « Envoyés » de la boîte, marquée comme lue. Seule écriture faite dans la
 /// boîte mail. Renvoie le nom du dossier.
@@ -244,6 +306,28 @@ pub fn append_sent(host: &str, port: u16, username: &str, password: &str, raw: &
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn avis_de_non_distribution_partie_technique() {
+        let header = b"From: Mail Delivery System <mailer-daemon@exemple.invalid>\r\nSubject: Mail delivery failed\r\nContent-Type: multipart/report; report-type=delivery-status; boundary=\"B\"\r\n";
+        let body = b"--B\r\nContent-Type: text/plain\r\n\r\nYour email could not be delivered.\r\n--B\r\nContent-Type: message/delivery-status\r\n\r\nReporting-MTA: dns; mx.exemple.invalid\r\n\r\nFinal-Recipient: rfc822; contact@artisan.invalid\r\nAction: failed\r\nStatus: 5.1.1\r\nDiagnostic-Code: smtp; 550 5.1.1 user unknown\r\n--B\r\nContent-Type: text/rfc822-headers\r\n\r\nMessage-ID: <abc.1@signal.invalid>\r\nTo: contact@artisan.invalid\r\n--B--\r\n";
+        let m = parse_message(3, header, body);
+        assert!(m.text.contains("could not be delivered"), "{}", m.text);
+        assert!(!m.text.contains("Status: 5.1.1"));
+        assert!(m.dsn.contains("Status: 5.1.1"), "{}", m.dsn);
+        assert!(m.dsn.contains("Final-Recipient: rfc822; contact@artisan.invalid"));
+        assert!(m.dsn.contains("Message-ID: <abc.1@signal.invalid>"));
+        let plain = parse_message(4, b"From: a@b.invalid\r\nContent-Type: text/plain\r\n", b"Bonjour");
+        assert!(plain.dsn.is_empty());
+    }
+
+    #[test]
+    fn dossier_indesirables() {
+        let f = |v: &[(&str, &[&str])]| v.iter().map(|(n, a)| (n.to_string(), a.iter().map(|x| x.to_string()).collect())).collect::<Vec<_>>();
+        assert_eq!(pick_junk_folder(&f(&[("INBOX", &[]), ("Pourriel", &["\\Junk"]), ("Spam", &[])])).as_deref(), Some("Pourriel"));
+        assert_eq!(pick_junk_folder(&f(&[("INBOX", &[]), ("Spam", &[])])).as_deref(), Some("Spam"));
+        assert_eq!(pick_junk_folder(&f(&[("INBOX", &[]), ("Archives", &[])])), None);
+    }
 
     #[test]
     fn dossier_envoyes() {
