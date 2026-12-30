@@ -29,7 +29,7 @@ export const MODULES: ModuleDef[] = [
   { id: 'prospection', label: 'Prospection', group: 'Acquisition et ventes', path: '/prospection', key: '3', domain: 'prospection',
     tabs: [
       { label: 'Campagnes', to: '/prospection', match: ['/prospection'] },
-      { label: 'Pistes', to: '/prospection/pistes', match: ['/prospection/pistes'] },
+      { label: 'Pistes', to: '/prospection/pistes', match: ['/prospection/pistes', '/prospection/linkedin'] },
       { label: 'Performances', to: '/prospection/performances', match: ['/prospection/performances'] },
     ] },
   { id: 'messagerie', label: 'Messagerie', group: 'Acquisition et ventes', path: '/messagerie', key: '4', domain: 'messagerie',

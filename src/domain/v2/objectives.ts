@@ -95,3 +95,19 @@ export function todayIso(now = new Date()): string {
 export function isClosed(o: { period_kind: PeriodKind; period_start: string }, today = todayIso()): boolean {
   return periodBounds(o.period_kind, o.period_start).end <= today;
 }
+
+// ---------- LinkedIn : cible quotidienne d'invitations ----------
+
+const LINKEDIN_KEY = 'v2_linkedin_objectifs';
+
+/** Invitations LinkedIn par jour (20 par défaut, à ajuster selon les limites de votre compte). */
+export async function linkedInDailyTarget(db: Db): Promise<number> {
+  const v = (await db.get<{ value: string }>('SELECT value FROM settings WHERE key = ?', [LINKEDIN_KEY]))?.value;
+  const n = v ? Number(JSON.parse(v).daily_invitations) : NaN;
+  return Number.isInteger(n) && n > 0 ? n : 20;
+}
+
+export async function saveLinkedInDailyTarget(db: Db, n: number): Promise<void> {
+  if (!Number.isInteger(n) || n < 1 || n > 100) throw new BusinessError('Indiquez un nombre d’invitations par jour entre 1 et 100.');
+  await db.run('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', [LINKEDIN_KEY, JSON.stringify({ daily_invitations: n })]);
+}

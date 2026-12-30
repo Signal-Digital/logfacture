@@ -22,6 +22,7 @@ const CampaignWizardPage = lz(() => import('../pages/v2/prospection/CampaignWiza
 const CampaignDetailPage = lz(() => import('../pages/v2/prospection/CampaignDetail'), 'CampaignDetailPage');
 const PistesPage = lz(() => import('../pages/v2/prospection/Pistes'), 'PistesPage');
 const PerformancesPage = lz(() => import('../pages/v2/prospection/Performances'), 'PerformancesPage');
+const LinkedInPage = lz(() => import('../pages/v2/prospection/LinkedIn'), 'LinkedInPage');
 const MessagesTab = lz(() => import('../pages/prospecting/AgentTabs'), 'MessagesTab');
 const CallsTab = lz(() => import('../pages/prospecting/CallsTab'), 'CallsTab');
 const ActivitiesPage = lz(() => import('../pages/Activities'), 'ActivitiesPage');
@@ -118,6 +119,7 @@ export function moduleRoutes(): RouteObject[] {
     { path: 'prospection/campagnes/:id/modifier', element: F(<CampaignWizardPage />, { legacy: false, crumb: 'Modifier la campagne' }) },
     { path: 'prospection/pistes', element: F(<PistesPage />, { legacy: false }) },
     { path: 'prospection/pistes/:id', element: F(<PistesPage />, { legacy: false }) },
+    { path: 'prospection/linkedin', element: F(<LinkedInPage />, { legacy: false }) },
     { path: 'prospection/performances', element: F(<PerformancesPage />, { legacy: false }) },
     // Ancienne interface de l'agent (0.13), conservée pendant la transition.
     { path: 'prospection/ancienne', element: F(<AgentPage />, { crumb: 'Ancienne interface' }) },

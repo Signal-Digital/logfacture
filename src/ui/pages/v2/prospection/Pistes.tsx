@@ -70,7 +70,7 @@ export function PistesPage() {
 
   return (
     <>
-      <ProsHead />
+      <ProsHead actions={<Link className="v-btn v-btn-secondary" to="/prospection/linkedin">Suivi LinkedIn</Link>} />
       <div className={`pro-split ${openId ? 'open' : ''}`}>
         <div className="pro-left">
           <form className="v-filters pro-filters" role="search" aria-label="Filtrer les pistes" onSubmit={(e) => { e.preventDefault(); setFilter('q', draft.trim() || null); }}>
