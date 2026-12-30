@@ -17,3 +17,8 @@
 .cli-progress { display: inline-flex; align-items: center; }
 .cli-progress-sel { height: 28px; padding-top: 0; padding-bottom: 0; font-size: var(--fs-sm); min-width: 150px; }
 .cli-progress-chips { flex-wrap: wrap; }
+/* Formulaires de la fiche (modification, contacts) */
+.cli-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; }
+.cli-form textarea.v-input { height: auto; padding-top: 8px; padding-bottom: 8px; resize: vertical; }
+.cli-contact-row { display: flex; align-items: flex-start; gap: 8px; }
+.cli-contact-row > div { flex: 1; min-width: 0; }

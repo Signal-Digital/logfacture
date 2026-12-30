@@ -7,7 +7,7 @@
  */
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Ban, History, MoreHorizontal, Plus, Presentation } from 'lucide-react';
+import { Ban, History, MoreHorizontal, Pencil, Plus, Presentation } from 'lucide-react';
 import { useApp, useQ } from '../../../core/app';
 import { markOpposition } from '@/domain/v2/messagerie';
 import { listDeals } from '@/domain/v2/opportunities';
@@ -22,6 +22,7 @@ import {
 import { DealAmount, DealFormDialog } from '../opportunites/shared';
 import { RelationPills } from './Clients';
 import { ProgressSelect } from './Progress';
+import { ContactsSection, EditCompanyDialog } from './EditRelation';
 import './clients.css';
 
 type TabKey = 'vue' | 'activite' | 'affaires' | 'documents' | 'facturation';
@@ -38,6 +39,7 @@ export function RelationRecord() {
   const nav = useNavigate();
   const [tab, setTab] = useState<TabKey>('vue');
   const [creating, setCreating] = useState(false);
+  const [editing, setEditing] = useState(false);
   const { ctx, run, toast, confirm } = useApp();
   const head = useQ('clients', ['fiche', id], (c) => getRelation(c.db, id));
   /** Opposition depuis la fiche : même mécanisme que l'agent et la Messagerie (registre, annulation des relances, garde-fou d'envoi). */
@@ -75,6 +77,7 @@ export function RelationRecord() {
                     {!r.do_not_contact && <MenuItem onSelect={() => { close(); void oppose(r.name); }}><Ban size={14} aria-hidden="true" />Ne plus contacter…</MenuItem>}
                   </>}
                 </Menu>
+                <Button icon={<Pencil size={14} aria-hidden="true" />} onClick={() => setEditing(true)}>Modifier</Button>
                 <StudioFromRelation companyId={r.id} />
                 <Button variant="primary" icon={<Plus size={16} aria-hidden="true" />} onClick={() => setCreating(true)}>Nouvelle opportunité</Button>
               </>}
@@ -101,6 +104,7 @@ export function RelationRecord() {
               {tab === 'facturation' && <BillingTab id={id} />}
             </div>
             {creating && <DealFormDialog companyId={id} onClose={() => setCreating(false)} onCreated={(oid) => nav(`/opportunites/${oid}`)} />}
+            {editing && <EditCompanyDialog companyId={id} onClose={() => setEditing(false)} />}
           </>
         );
       }}
@@ -110,6 +114,7 @@ export function RelationRecord() {
 
 function OverviewTab({ id, r }: { id: number; r: NonNullable<Awaited<ReturnType<typeof getRelation>>> }) {
   const q = useQ('clients', ['fiche', id, 'vue'], (c) => relationOverview(c.db, id));
+  const { platform } = useApp();
   return (
     <QueryView q={q}>
       {(o) => (
@@ -150,16 +155,10 @@ function OverviewTab({ id, r }: { id: number; r: NonNullable<Awaited<ReturnType<
                 <dt>Adresse</dt><dd>{[r.address_line1, [r.postal_code, r.city].filter(Boolean).join(' ')].filter(Boolean).join(', ') || <span className="v-faint">non renseignée</span>}</dd>
                 <dt>Email</dt><dd>{r.email ?? <span className="v-faint">—</span>}</dd>
                 <dt>Téléphone</dt><dd>{r.phone ?? <span className="v-faint">—</span>}</dd>
-                {r.website && <><dt>Site</dt><dd>{r.website}</dd></>}
+                <dt>Site</dt><dd>{r.website ? <button type="button" style={{ background: 'none', border: 0, padding: 0, color: 'var(--accent)', cursor: 'pointer', font: 'inherit', textDecoration: 'underline' }} onClick={() => void platform.openUrl(r.website!)}>{r.website.replace(/^https?:\/\//, '')}</button> : <span className="v-faint">—</span>}</dd>
               </dl>
             </section>
-            <section>
-              <div className="v-sec-h"><h2>Contacts</h2><span className="v-meta">{o.contacts.length}</span></div>
-              {o.contacts.length ? o.contacts.map((k) => (
-                <div key={k.id} className="cli-contact"><span className="v-strong">{k.name}</span>{k.job_title && <span className="v-faint"> · {k.job_title}</span>}
-                  <div className="v-sm v-muted">{[k.email, k.phone].filter(Boolean).join(' · ') || '—'}</div></div>
-              )) : <p className="v-muted v-sm">Aucun contact.</p>}
-            </section>
+            <ContactsSection companyId={id} />
           </aside>
         </div>
       )}
