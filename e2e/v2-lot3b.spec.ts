@@ -167,6 +167,39 @@ test.describe('Clients (V2)', () => {
     await expect(page.getByRole('row', { name: /Prospect Avancement/ })).toBeVisible();
   });
 
+  test('fiche : modifier les informations et les contacts sans l’ancienne interface', async ({ page }) => {
+    await openWithReferenceData(page);
+    const id = await inPage<number>(page, `const { createCompany } = await import('/src/domain/companies.ts'); return createCompany(ctx.db, { name: 'Fiche Modifiable (fictive)', kind: 'partenaire' });`);
+    await page.goto(`/#/clients/${id}`);
+    await page.getByRole('button', { name: 'Modifier', exact: true }).click();
+    let dlg = page.getByRole('dialog', { name: 'Modifier la fiche' });
+    await dlg.getByLabel('Site Internet').fill('www.fiche-modifiable.invalid');
+    await dlg.getByLabel('Email').fill('pas-un-email');
+    await dlg.getByRole('button', { name: 'Enregistrer' }).click();
+    await expect(dlg.getByRole('alert')).toContainText('Adresse email invalide');
+    await dlg.getByLabel('Email').fill('contact@fiche-modifiable.invalid');
+    await dlg.getByLabel('Ville', { exact: true }).fill('Dijon');
+    await page.screenshot({ path: test.info().outputPath('modifier-fiche.png'), fullPage: true });
+    await dlg.getByRole('button', { name: 'Enregistrer' }).click();
+    await expect(dlg).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'www.fiche-modifiable.invalid' })).toBeVisible();
+    await expect(page.getByText('contact@fiche-modifiable.invalid')).toBeVisible();
+    // Contacts : ajout puis modification.
+    await page.getByRole('button', { name: 'Ajouter', exact: true }).click();
+    dlg = page.getByRole('dialog', { name: 'Ajouter un contact' });
+    await dlg.getByLabel('Prénom').fill('Camille');
+    await dlg.getByLabel('Nom', { exact: true }).fill('Exemple');
+    await dlg.getByLabel('Fonction').fill('Gérante');
+    await dlg.getByRole('button', { name: 'Enregistrer' }).click();
+    await expect(page.getByText('Camille Exemple')).toBeVisible();
+    await page.getByRole('button', { name: 'Modifier Camille Exemple' }).click();
+    dlg = page.getByRole('dialog', { name: 'Modifier le contact' });
+    await dlg.getByLabel('Email').fill('camille@fiche-modifiable.invalid');
+    await dlg.getByRole('button', { name: 'Enregistrer' }).click();
+    await expect(page.getByText(/camille@fiche-modifiable\.invalid/)).toBeVisible();
+    await page.screenshot({ path: test.info().outputPath('fiche-modifiee.png'), fullPage: true });
+  });
+
   test('anciennes adresses : /prospects, /contacts et fiche historique', async ({ page }) => {
     const ref = await openWithReferenceData(page);
     await page.goto('/#/prospects');
