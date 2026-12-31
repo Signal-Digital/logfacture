@@ -357,6 +357,27 @@ export async function restoreDeal(db: Db, id: number): Promise<void> {
   await logEvent(db, { entity: 'opportunite', id, action: 'retablissement', summary: `Opportunité rétablie dans le pipeline : ${d.title}`, companyId: d.company_id });
 }
 
+/**
+ * Supprime un prospect du pipeline (après confirmation) : l'opportunité est archivée et,
+ * s'il s'agit d'un prospect (pas d'un client) sans autre opportunité en cours, sa fiche
+ * est archivée aussi. Rien n'est effacé : historique, devis et documents restent
+ * consultables et la fiche peut être désarchivée.
+ */
+export async function removeDealFromPipeline(db: Db, id: number): Promise<{ companyArchived: boolean }> {
+  const d = await getDeal(db, id);
+  assert(d, 'Opportunité introuvable.');
+  return db.tx(async (t) => {
+    await t.run("UPDATE opportunities SET archived_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND archived_at IS NULL", [id]);
+    await logEvent(t, { entity: 'opportunite', id, action: 'suppression_pipeline', summary: `Supprimée du pipeline : ${d.title} (archivée, historique conservé)`, companyId: d.company_id });
+    const c = await t.get<{ name: string; kind: string; archived_at: string | null }>('SELECT name, kind, archived_at FROM companies WHERE id = ?', [d.company_id]);
+    const others = (await t.get<{ n: number }>("SELECT COUNT(*) AS n FROM opportunities WHERE company_id = ? AND id <> ? AND status = 'open' AND archived_at IS NULL", [d.company_id, id]))?.n ?? 0;
+    if (!c || c.kind === 'client' || c.archived_at || others > 0) return { companyArchived: false };
+    await t.run("UPDATE companies SET archived_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?", [d.company_id]);
+    await logEvent(t, { entity: 'entreprise', id: d.company_id, action: 'archivage', summary: `${c.name} supprimé du pipeline : fiche archivée (historique et documents conservés)`, companyId: d.company_id });
+    return { companyArchived: true };
+  });
+}
+
 // ---------------------------------------------------------------- Écritures
 
 export interface DealInput {

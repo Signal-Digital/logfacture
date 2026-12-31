@@ -6,13 +6,13 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowRight, CircleX, Clock, History, Keyboard, MoreHorizontal, Plus, Trophy } from 'lucide-react';
+import { ArrowRight, CircleX, Clock, History, Keyboard, MoreHorizontal, Plus, Trash2, Trophy } from 'lucide-react';
 import { useApp, useQ } from '../../../core/app';
 import { Button, EmptyState, IconButton, Kbd, Menu, MenuItem, PageHeader, Pill, QueryView } from '../../../ds/components';
 import { formatDate, formatEuro } from '@/lib/format';
 import { listStages } from '@/domain/pipeline';
 import {
-  buildBoard, groupLabel, stageGroup, idleDays, isStale, listDeals, moveDeal, noRealDealReport, patchOpportunitySettings, restoreDeal, totalsOf, type Deal,
+  buildBoard, groupLabel, stageGroup, idleDays, isStale, listDeals, moveDeal, noRealDealReport, patchOpportunitySettings, removeDealFromPipeline, restoreDeal, totalsOf, type Deal,
 } from '@/domain/v2/opportunities';
 import { DealAmount, DealFormDialog, LostDialog, OPP_DOMAINS, UnknownCount, WonDialog } from './shared';
 
@@ -197,6 +197,11 @@ export function OpportunitiesPipeline() {
                               ))}
                               <MenuItem onSelect={() => { close(); setWon(d); }}><Trophy size={14} aria-hidden="true" />Gagnée…</MenuItem>
                               <MenuItem onSelect={() => { close(); setLost(d); }}><CircleX size={14} aria-hidden="true" />Perdue… <span className="v-faint">motif demandé</span></MenuItem>
+                              <MenuItem onSelect={async () => {
+                                close();
+                                if (await confirm({ title: `Supprimer « ${d.company_name} » du pipeline ?`, message: 'L’opportunité disparaît du pipeline. S’il s’agit d’un prospect sans autre affaire en cours, sa fiche est archivée aussi. L’historique, les devis et les documents sont conservés ; la fiche peut être désarchivée.', confirmLabel: 'Supprimer', danger: true }))
+                                  void run(() => removeDealFromPipeline(ctx.db, d.id), 'Supprimé du pipeline', { invalidate: [...OPP_DOMAINS, 'prospection'] });
+                              }}><Trash2 size={14} aria-hidden="true" />Supprimer du pipeline…</MenuItem>
                               {d.hidden && <MenuItem onSelect={() => { close(); void run(() => restoreDeal(ctx.db, d.id), 'Opportunité rétablie', { invalidate: OPP_DOMAINS }); }}>Rétablir dans le pipeline</MenuItem>}
                             </>)}
                           </Menu>
