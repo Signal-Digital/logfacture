@@ -182,6 +182,31 @@ export async function undoLinkedIn(db: Db, eventId: number): Promise<void> {
   await logEvent(db, { entity: 'prospection', id: e.candidate_id, action: 'linkedin_annulation', summary: `LinkedIn : saisie annulée (${LINKEDIN_KIND_LABELS[e.kind].toLowerCase()} du ${e.at.slice(0, 10).split('-').reverse().join('/')})` });
 }
 
+/**
+ * Supprime un prospect de la liste LinkedIn (après confirmation).
+ * - Piste créée depuis LinkedIn, sans entreprise, message ni opposition : supprimée entièrement.
+ * - Autre piste (campagne, CRM, opposition) : seul le suivi LinkedIn est retiré, la piste est conservée.
+ */
+export async function removeFromLinkedIn(db: Db, candidateId: number): Promise<'supprime' | 'retire'> {
+  const c = await db.get<{ id: number; name: string; enseigne: string | null; source: string; status: string; company_id: number | null }>(
+    'SELECT id, name, enseigne, source, status, company_id FROM prospect_candidates WHERE id = ?', [candidateId],
+  );
+  if (!c) throw new BusinessError('Piste introuvable.');
+  const drafts = (await db.get<{ n: number }>('SELECT COUNT(*) AS n FROM outreach_drafts WHERE candidate_id = ?', [candidateId]))?.n ?? 0;
+  const standalone = c.source === 'linkedin' && !c.company_id && drafts === 0 && !['oppose', 'ajoute_crm'].includes(c.status);
+  return db.tx(async (t) => {
+    await t.run('DELETE FROM linkedin_events WHERE candidate_id = ?', [candidateId]);
+    if (standalone) {
+      await t.run('DELETE FROM prospect_candidates WHERE id = ?', [candidateId]);
+      await logEvent(t, { entity: 'prospection', action: 'linkedin_suppression', summary: `LinkedIn : prospect « ${displayName(c)} » supprimé` });
+      return 'supprime' as const;
+    }
+    await t.run("UPDATE prospect_candidates SET linkedin_url = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?", [candidateId]);
+    await logEvent(t, { entity: 'prospection', id: candidateId, action: 'linkedin_retrait', summary: 'LinkedIn : prospect retiré du suivi LinkedIn (piste conservée)' });
+    return 'retire' as const;
+  });
+}
+
 export async function linkedInEvents(db: Db, candidateId: number): Promise<LinkedInEvent[]> {
   return db.all<LinkedInEvent>('SELECT * FROM linkedin_events WHERE candidate_id = ? ORDER BY at DESC, id DESC', [candidateId]);
 }

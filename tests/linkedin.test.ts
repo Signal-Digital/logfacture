@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { newCtx } from './helpers';
 import {
-  addLinkedInProspect, closeFollowUp, linkedInBoard, linkedInEvents, linkedInStats, normalizeLinkedInUrl, recordLinkedIn, setLinkedInUrl, undoLinkedIn,
+  addLinkedInProspect, closeFollowUp, linkedInBoard, removeFromLinkedIn, linkedInEvents, linkedInStats, normalizeLinkedInUrl, recordLinkedIn, setLinkedInUrl, undoLinkedIn,
 } from '@/domain/prospecting/linkedin';
 import { linkedInDailyTarget, saveLinkedInDailyTarget } from '@/domain/v2/objectives';
 import { getSetting } from '@/domain/settings';
@@ -122,5 +122,27 @@ describe('LinkedIn : objectifs et agent email', () => {
     await recordLinkedIn(ctx.db, id, { kind: 'message_envoye' });
     expect(await getSetting(ctx.db, 'prospecting')).toEqual(before);
     expect((await ctx.db.get<{ n: number }>('SELECT COUNT(*) AS n FROM outreach_drafts'))!.n).toBe(0);
+  });
+});
+
+describe('LinkedIn : suppression depuis la liste', () => {
+  it('prospect ajouté depuis LinkedIn supprimé ; piste de campagne conservée, suivi retiré ; statistiques recalculées', async () => {
+    const ctx = await setup();
+    const li = await addLinkedInProspect(ctx.db, { name: 'Epsilon Exemple', url: 'https://www.linkedin.com/in/epsilon' });
+    const camp = (await ctx.db.run("INSERT INTO prospect_candidates (name, source, status, linkedin_url) VALUES ('Zeta Exemple', 'sirene', 'qualifie', 'https://www.linkedin.com/in/zeta')")).lastInsertId as number;
+    await recordLinkedIn(ctx.db, li, { kind: 'invitation' });
+    await recordLinkedIn(ctx.db, camp, { kind: 'invitation' });
+    expect((await linkedInStats(ctx.db, 'jour')).invitations).toBe(2);
+    expect(await removeFromLinkedIn(ctx.db, li)).toBe('supprime');
+    expect(await ctx.db.get('SELECT id FROM prospect_candidates WHERE id = ?', [li])).toBeUndefined();
+    expect(await removeFromLinkedIn(ctx.db, camp)).toBe('retire');
+    expect((await ctx.db.get<{ linkedin_url: string | null }>('SELECT linkedin_url FROM prospect_candidates WHERE id = ?', [camp]))!.linkedin_url).toBeNull();
+    expect(await linkedInBoard(ctx.db)).toEqual([]);
+    expect((await linkedInStats(ctx.db, 'jour')).invitations).toBe(0);
+    // Un prospect opposé n'est jamais supprimé (registre d'opposition conservé).
+    const opp = await addLinkedInProspect(ctx.db, { name: 'Eta Exemple', url: 'https://www.linkedin.com/in/eta' });
+    await ctx.db.run("UPDATE prospect_candidates SET status = 'oppose' WHERE id = ?", [opp]);
+    expect(await removeFromLinkedIn(ctx.db, opp)).toBe('retire');
+    expect((await ctx.db.get<{ status: string }>('SELECT status FROM prospect_candidates WHERE id = ?', [opp]))!.status).toBe('oppose');
   });
 });
