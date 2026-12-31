@@ -169,8 +169,8 @@ export async function stageForStatus(db: Db, status: string) {
 export async function syncOpportunity(db: Db, companyId: number, status: string, lostReason: string | null = null): Promise<void> {
   const stage = await stageForStatus(db, status);
   if (!stage) return;
-  const company = await db.get<{ name: string; potential_cents: number; kind: string }>('SELECT name, potential_cents, kind FROM companies WHERE id = ?', [companyId]);
-  if (!company) return;
+  const company = await db.get<{ name: string; potential_cents: number; kind: string; archived_at: string | null }>('SELECT name, potential_cents, kind, archived_at FROM companies WHERE id = ?', [companyId]);
+  if (!company || company.archived_at) return; // fiche archivée (supprimée du pipeline) : pas de nouvelle opportunité
   const opps = await db.all<{ id: number; stage_id: number; probability: number; stage_status: string | null; title: string; is_auto: number }>(
     `SELECT o.id, o.stage_id, o.probability, o.title, o.is_auto, s.status_key AS stage_status FROM opportunities o JOIN pipeline_stages s ON s.id = o.stage_id
      WHERE o.company_id = ? AND o.status = 'open' AND o.archived_at IS NULL`,

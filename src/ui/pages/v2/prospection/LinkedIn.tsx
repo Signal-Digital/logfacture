@@ -9,7 +9,7 @@ import { useApp, useQ } from '../../../core/app';
 import type { Domain } from '../../../core/query';
 import { Button, Dialog, EmptyState, Pill, QueryView } from '../../../ds/components';
 import {
-  LINKEDIN_KIND_LABELS, SENTIMENT_LABELS, addLinkedInProspect, closeFollowUp, linkedInBoard, linkedInEvents, linkedInStats, recordLinkedIn,
+  LINKEDIN_KIND_LABELS, SENTIMENT_LABELS, addLinkedInProspect, closeFollowUp, linkedInBoard, linkedInEvents, linkedInStats, recordLinkedIn, removeFromLinkedIn,
   setLinkedInUrl, undoLinkedIn, type LinkedInKind, type Sentiment, type StatPeriod,
 } from '@/domain/prospecting/linkedin';
 import { formatDate, formatEuro } from '@/lib/format';
@@ -33,6 +33,16 @@ export function LinkedInPage() {
     const n = new URLSearchParams(params);
     if (v) n.set(k, v); else n.delete(k);
     setParams(n, { replace: true });
+  };
+  const { ctx, run, confirm } = useApp();
+  const remove = async (id: number, name: string) => {
+    const ok = await confirm({
+      title: `Supprimer ${name} ?`,
+      message: 'Ses actions LinkedIn sont supprimées et ne comptent plus dans les statistiques. Un prospect ajouté depuis LinkedIn est supprimé ; une piste issue d’une campagne ou liée à une fiche client est conservée, seul son suivi LinkedIn est retiré.',
+      confirmLabel: 'Supprimer',
+      danger: true,
+    });
+    if (ok) await run(async () => { await removeFromLinkedIn(ctx.db, id); }, 'Prospect supprimé de la liste LinkedIn', INV);
   };
   const stats = useQ('prospection', ['linkedin-stats', period, sector], (c) => linkedInStats(c.db, period, { sector: sector || null }));
   const board = useQ('prospection', ['linkedin-board', sector], (c) => linkedInBoard(c.db, { sector: sector || null }));
@@ -78,7 +88,12 @@ export function LinkedInPage() {
                     <td>{r.stage ? <Pill tone={STAGE_TONE[r.stage]}>{LINKEDIN_KIND_LABELS[r.stage]}{r.stage === 'message_recu' && r.lastSentiment ? ` (${SENTIMENT_LABELS[r.lastSentiment]})` : ''}</Pill> : <span className="v-faint v-sm">Profil renseigné</span>}</td>
                     <td>{r.nextFollowUp ? <Pill tone={late ? 'warn' : undefined}>{late ? 'À faire · ' : ''}{formatDate(r.nextFollowUp.due)}</Pill> : <span className="v-faint">—</span>}</td>
                     <td className="v-sm">{r.lastAt ? formatDate(r.lastAt.slice(0, 10)) : '—'}</td>
-                    <td><Button size="sm" onClick={() => setOpen(r.id)}>Saisir une action</Button></td>
+                    <td>
+                      <div className="v-row" style={{ gap: 4, justifyContent: 'flex-end' }}>
+                        <Button size="sm" onClick={() => setOpen(r.id)}>Saisir une action</Button>
+                        <Button size="sm" variant="ghost" aria-label={`Supprimer ${r.name} de la liste LinkedIn`} onClick={() => remove(r.id, r.name)}>Supprimer</Button>
+                      </div>
+                    </td>
                   </tr>
                 );
               })}

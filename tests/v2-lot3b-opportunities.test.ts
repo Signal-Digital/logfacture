@@ -19,7 +19,7 @@ import { assertCanSend } from '@/domain/prospecting/sendGuard';
 import { addOptout } from '@/domain/prospecting/compliance';
 import {
   autoOpportunityCreationEnabled, buildBoard, createDeal, forecastByMonth, getDeal, idleDays, isStale, listDeals, markLost, markWon, moveDeal,
-  noRealDealReport, patchOpportunitySettings, restoreDeal, setAutoOpportunityCreation, totalsOf, updateDeal, weightedOf, wonPrefill, STALE_DAYS,
+  noRealDealReport, patchOpportunitySettings, removeDealFromPipeline, restoreDeal, setAutoOpportunityCreation, totalsOf, updateDeal, weightedOf, wonPrefill, STALE_DAYS,
 } from '@/domain/v2/opportunities';
 import type { DocLine } from '@/domain/docCommon';
 
@@ -236,5 +236,31 @@ describe('perte et gain', () => {
     await finalizeQuote(db, q);
     await acceptQuote(db, q, { via: 'manuel' });
     expect((await getDeal(db, id))!.status).toBe('won');
+  });
+});
+
+describe('supprimer un prospect du pipeline', () => {
+  it('opportunité et fiche prospect archivées (rien n’est effacé) ; client et prospect à plusieurs affaires conservés ; pas de recréation automatique', async () => {
+    const { db } = await newCtx();
+    const contact = await stageId(db, 'contacte');
+    const p = await company(db, 'Prospect À Retirer');
+    const deal = await createDeal(db, { company_id: p, title: 'Site (exemple)', amount_cents: 100000, stage_id: contact });
+    expect(await removeDealFromPipeline(db, deal)).toEqual({ companyArchived: true });
+    expect((await listDeals(db)).some((d) => d.id === deal)).toBe(false);
+    expect((await getCompany(db, p))!.archived_at).not.toBeNull();
+    expect(await getDeal(db, deal)).toBeTruthy(); // conservée en base
+    await setCommercialStatus(db, p, 'rdv');
+    expect((await db.get<{ n: number }>('SELECT COUNT(*) AS n FROM opportunities WHERE company_id = ? AND archived_at IS NULL', [p]))!.n).toBe(0);
+    // Prospect avec une autre affaire en cours : seule la carte part.
+    const q = await company(db, 'Prospect Deux Affaires');
+    const d1 = await createDeal(db, { company_id: q, title: 'A (exemple)', amount_cents: 1000, stage_id: contact });
+    await createDeal(db, { company_id: q, title: 'B (exemple)', amount_cents: 1000, stage_id: contact });
+    expect(await removeDealFromPipeline(db, d1)).toEqual({ companyArchived: false });
+    expect((await getCompany(db, q))!.archived_at).toBeNull();
+    // Client : la fiche n'est jamais archivée.
+    const cl = await company(db, 'Client Exemple', { kind: 'client' });
+    const d2 = await createDeal(db, { company_id: cl, title: 'C (exemple)', amount_cents: 1000, stage_id: contact });
+    expect(await removeDealFromPipeline(db, d2)).toEqual({ companyArchived: false });
+    expect((await getCompany(db, cl))!.archived_at).toBeNull();
   });
 });

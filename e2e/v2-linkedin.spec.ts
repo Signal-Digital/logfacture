@@ -27,7 +27,14 @@ test.describe('Prospection — LinkedIn', () => {
     await page.getByLabel('Secteur').selectOption('Ébénisterie');
     await expect(kpis).toContainText('Réponses positives1');
     await page.goto('/#/objectifs');
+    await expect(page.getByTestId('linkedin-goals').getByRole('row', { name: /aujourd’hui/ }).getByRole('cell').nth(1)).toHaveText('1');
+    await page.goto('/#/prospection/linkedin?periode=jour');
+    await page.getByRole('button', { name: 'Supprimer Atelier LinkedIn Exemple de la liste LinkedIn' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Supprimer' }).click();
+    await expect(page.getByRole('row', { name: /Atelier LinkedIn Exemple/ })).toHaveCount(0);
+    await expect(page.getByTestId('linkedin-kpis')).toContainText('Invitations envoyées0');
+    await page.goto('/#/objectifs');
     await expect(page.getByTestId('linkedin-goals')).toContainText('20 invitations par jour ouvré');
-    await expect(page.getByTestId('linkedin-goals').getByRole('row', { name: /aujourd’hui/ })).toContainText('1');
+    await expect(page.getByTestId('linkedin-goals').getByRole('row', { name: /aujourd’hui/ }).getByRole('cell').nth(1)).toHaveText('0');
   });
 });

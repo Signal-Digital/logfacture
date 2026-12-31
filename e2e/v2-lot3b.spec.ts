@@ -48,6 +48,13 @@ test.describe('Opportunités (V2)', () => {
     await page.keyboard.press('m');
     await expect(page.getByRole('menu', { name: /Déplacer « Refonte vitrine \(exemple\) » vers/ })).toBeVisible();
     await page.keyboard.press('Escape');
+    // Supprimer du pipeline (avec confirmation) : la carte disparaît, l'opportunité reste en base.
+    await page.getByRole('button', { name: 'Déplacer « Fiche Google (exemple) » vers…' }).click();
+    await page.getByRole('menuitem', { name: /Supprimer du pipeline/ }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Supprimer' }).click();
+    await expect(page.getByRole('link', { name: /Fiche Google \(exemple\)/ })).toHaveCount(0);
+    await expect(page.getByRole('link', { name: /Refonte vitrine/ })).toBeVisible();
+    expect(await inPage<number>(page, 'return (await ctx.db.get("SELECT COUNT(*) AS n FROM opportunities WHERE id = ? AND archived_at IS NOT NULL", [arg])).n', ids.unknown)).toBe(1);
   });
 
   test('fiche opportunité : « Gagnée » crée le projet pré-rempli ; « Perdue » exige un motif', async ({ page }) => {
