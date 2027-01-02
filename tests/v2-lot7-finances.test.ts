@@ -34,6 +34,8 @@ describe('synthèse', () => {
   it('CA signé, facturé, encaissé, créances et récurrent égaux aux modules sources (jeu de référence)', async () => {
     const ctx = await newCtx();
     await seedReferenceDataset(ctx.db);
+    // SQLite date l'acceptation avec l'horloge réelle, pas l'horloge simulée du test.
+    await ctx.db.run("UPDATE quotes SET accepted_at = ? WHERE accepted_at IS NOT NULL", [new Date(NOW).toISOString()]);
     const period = periodFor('mois');
     await saveExpense(ctx.db, { date: '2026-12-05', label: 'Hébergement', amount_cents: 2388, category: 'Hébergement et logiciels', recurring: 'mensuel' });
     await saveExpense(ctx.db, { date: '2026-12-17', label: 'Train', amount_cents: 1840 });

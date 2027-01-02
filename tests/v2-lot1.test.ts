@@ -61,6 +61,8 @@ describe('objectifs', () => {
     vi.setSystemTime(new Date(PILOT_NOW));
     const ctx = await newCtx();
     await loadDemoData(ctx.db, { allowed: true });
+    // SQLite date l'acceptation avec l'horloge réelle, pas l'horloge simulée du test.
+    await ctx.db.run("UPDATE quotes SET accepted_at = ? WHERE accepted_at IS NOT NULL", [new Date(PILOT_NOW).toISOString()]);
     const month = (await ctx.db.get<{ m: string }>("SELECT substr(accepted_at, 1, 7) AS m FROM quotes WHERE status = 'accepte' LIMIT 1"))!.m;
     const signed = (await ctx.db.get<{ v: number }>("SELECT SUM(total_ht_cents) AS v FROM quotes WHERE status = 'accepte'"))!.v;
     expect(await actualFor(ctx.db, 'ca_signe', 'mois', `${month}-01`)).toBe(signed);
