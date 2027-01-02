@@ -1430,6 +1430,53 @@ CREATE INDEX IF NOT EXISTS idx_linkedin_events_kind ON linkedin_events(kind, at)
 CREATE UNIQUE INDEX IF NOT EXISTS ux_linkedin_events_once ON linkedin_events(candidate_id, kind) WHERE kind IN ('invitation','acceptation','client');
 `,
   },
+  {
+    version: 26,
+    name: 'LinkedIn : qualification commerciale, interruption des relances, suivi manuel des publications',
+    sql: `
+CREATE TABLE IF NOT EXISTS linkedin_prospects (
+  candidate_id INTEGER PRIMARY KEY REFERENCES prospect_candidates(id) ON DELETE CASCADE,
+  need_at TEXT,
+  problem TEXT,
+  channel TEXT,
+  objection TEXT,
+  next_action TEXT,
+  notes TEXT,
+  followups_stopped_at TEXT,
+  stop_event_id INTEGER,
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE TABLE IF NOT EXISTS linkedin_posts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  published_on TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  url TEXT,
+  format TEXT NOT NULL DEFAULT 'texte' CHECK (format IN ('texte','image','carrousel','video','article','sondage','autre')),
+  note TEXT,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE TABLE IF NOT EXISTS linkedin_post_metrics (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  post_id INTEGER NOT NULL REFERENCES linkedin_posts(id) ON DELETE CASCADE,
+  checkpoint TEXT NOT NULL CHECK (checkpoint IN ('J+1','J+3','J+7','autre')),
+  measured_on TEXT NOT NULL,
+  impressions INTEGER CHECK (impressions IS NULL OR impressions >= 0),
+  reactions INTEGER CHECK (reactions IS NULL OR reactions >= 0),
+  comments INTEGER CHECK (comments IS NULL OR comments >= 0),
+  reposts INTEGER CHECK (reposts IS NULL OR reposts >= 0),
+  inbound_contacts INTEGER CHECK (inbound_contacts IS NULL OR inbound_contacts >= 0),
+  rdv INTEGER CHECK (rdv IS NULL OR rdv >= 0),
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX IF NOT EXISTS idx_linkedin_posts_date ON linkedin_posts(published_on);
+CREATE INDEX IF NOT EXISTS idx_linkedin_post_metrics_post ON linkedin_post_metrics(post_id, measured_on);
+INSERT OR IGNORE INTO linkedin_prospects (candidate_id, followups_stopped_at, stop_event_id)
+  SELECT e.candidate_id, e.at, e.id FROM linkedin_events e
+   WHERE e.kind = 'message_recu' AND e.sentiment = 'negative'
+     AND e.id = (SELECT x.id FROM linkedin_events x WHERE x.candidate_id = e.candidate_id AND x.kind = 'message_recu' ORDER BY x.at DESC, x.id DESC LIMIT 1)
+     AND NOT EXISTS (SELECT 1 FROM linkedin_events y WHERE y.candidate_id = e.candidate_id AND y.kind IN ('rdv','client'));
+`,
+  },
 ];
 
 /** Migrations en attente (pour sauvegarder la base avant de les appliquer). */

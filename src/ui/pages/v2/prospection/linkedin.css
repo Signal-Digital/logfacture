@@ -1,0 +1,74 @@
+/* Espace LinkedIn (prospection manuelle) — couleurs d'étape lisibles en thème clair et sombre. */
+:root, :root[data-theme='light'] {
+  --li-profil: #8A919B; --li-invitation: #64748B; --li-acceptation: #1D4ED8; --li-message: #6D28D9;
+  --li-reponse: #0F766E; --li-besoin: #B45309; --li-rdv: #BE185D; --li-client: #15803D; --li-non: #B91C1C;
+}
+:root[data-theme='dark'] {
+  --li-profil: #8B939D; --li-invitation: #94A3B8; --li-acceptation: #60A5FA; --li-message: #A78BFA;
+  --li-reponse: #2DD4BF; --li-besoin: #FBBF24; --li-rdv: #F472B6; --li-client: #4ADE80; --li-non: #F87171;
+}
+
+.li-manual { display: inline-flex; align-items: center; gap: 6px; height: 20px; padding: 0 8px; margin-right: 6px; border-radius: 10px;
+  background: var(--info-soft); color: var(--info); font-size: var(--fs-cap); font-weight: 600; }
+
+/* Étape : pastille colorée + libellé en couleur de texte (contraste garanti dans les deux thèmes). */
+.li-stage { --c: var(--li-profil); display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; border-radius: 11px;
+  font-size: var(--fs-cap); font-weight: 500; white-space: nowrap; color: var(--text);
+  background: color-mix(in srgb, var(--c) 12%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 35%, transparent); }
+.li-stage::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--c); flex: none; }
+.li-stage.invitation { --c: var(--li-invitation); } .li-stage.acceptation { --c: var(--li-acceptation); }
+.li-stage.message_envoye { --c: var(--li-message); } .li-stage.reponse { --c: var(--li-reponse); }
+.li-stage.besoin { --c: var(--li-besoin); } .li-stage.rdv { --c: var(--li-rdv); }
+.li-stage.client { --c: var(--li-client); } .li-stage.non_interesse { --c: var(--li-non); }
+.li-sent { font-size: var(--fs-cap); color: var(--text-3); }
+.li-sent.positive { color: var(--success); } .li-sent.negative { color: var(--danger); }
+
+.li-bar-f { display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap; margin-bottom: var(--s4); }
+.li-bar-f .v-select, .li-bar-f .v-input { width: auto; min-width: 0; }
+.li-bar-f .li-search { flex: 1 1 200px; max-width: 320px; }
+
+/* À traiter aujourd'hui */
+.li-today { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--s3); margin-bottom: var(--s5); }
+.li-todo { border: 1px solid var(--border); border-radius: var(--r-md); padding: var(--s3); background: var(--surface); min-width: 0; }
+.li-todo.hot { border-color: color-mix(in srgb, var(--warning) 55%, var(--border)); }
+.li-todo h3 { margin: 0 0 var(--s2); font-size: var(--fs-sm); font-weight: 600; display: flex; gap: 6px; align-items: baseline; }
+.li-todo h3 b { font-size: var(--fs-h2); font-variant-numeric: tabular-nums; }
+.li-todo ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.li-todo li button { all: unset; cursor: pointer; display: flex; gap: 6px; width: 100%; padding: 3px 4px; border-radius: var(--r-xs); font-size: var(--fs-sm); box-sizing: border-box; }
+.li-todo li button:hover { background: var(--hover); }
+.li-todo li button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.li-todo li button span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+
+/* Objectif du jour */
+.li-goal { display: flex; align-items: center; gap: var(--s3); margin-bottom: var(--s5); font-size: var(--fs-sm); }
+.li-goal .v-bar { flex: 1; max-width: 360px; }
+
+/* Statistiques compactes */
+.li-stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); border: 1px solid var(--border); border-radius: var(--r-md); margin: 0 0 var(--s5); padding: 0; list-style: none; overflow: hidden; }
+.li-stats li { padding: var(--s2) var(--s3); border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); margin: 0 -1px -1px 0; min-width: 0; }
+.li-stats .l { font-size: var(--fs-cap); color: var(--text-3); }
+.li-stats .v { font-size: var(--fs-h2); font-weight: 600; font-variant-numeric: tabular-nums; }
+.li-stats .f { font-size: 11.5px; color: var(--text-3); }
+
+/* Tableaux sans débordement horizontal (MacBook Air 13") */
+.li-tbl { table-layout: fixed; width: 100%; }
+.li-tbl td, .li-tbl th { overflow-wrap: anywhere; }
+.li-tbl .li-name { font-weight: 500; }
+.li-tbl .li-sub { display: block; font-size: var(--fs-cap); color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.li-tbl .li-act { display: flex; gap: 4px; justify-content: flex-end; align-items: center; }
+.li-tbl .v-num { font-variant-numeric: tabular-nums; }
+
+/* Saisie des actions */
+.li-next { display: flex; align-items: center; gap: var(--s3); flex-wrap: wrap; padding: var(--s3); border-radius: var(--r-md); background: var(--accent-soft); }
+.li-next .v-faint { flex: 1 1 160px; }
+.li-more { display: flex; gap: 6px; flex-wrap: wrap; }
+.li-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s3); }
+.li-fields .full { grid-column: 1 / -1; }
+.li-steps { display: grid; gap: var(--s2); }
+.li-steps label.li-check { display: flex; align-items: center; gap: var(--s2); font-size: var(--fs-sm); }
+.li-steps .li-step { display: grid; grid-template-columns: 200px auto; align-items: center; gap: var(--s2); }
+details.li-qual > summary { cursor: pointer; font-weight: 600; font-size: var(--fs-sm); padding: 4px 0; }
+
+@media (max-width: 1100px) {
+  .li-today { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
